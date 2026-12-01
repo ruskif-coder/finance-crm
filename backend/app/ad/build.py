@@ -591,10 +591,13 @@ def refresh_weights(db: Session, commit: bool = True, campaign_ids=None) -> dict
 
 
 def deal_publishers(db: Session, deal_id: int) -> set:
-    """Площадки РК — те, кого аккаунт завёл получателями в сделке (владелец 30.09.2026),
-    без архивных. Раньше РК наполнялась всеми площадками услуги из справочника, и в ней
-    стояли площадки, которых аккаунт в сделку не брал (в т.ч. ушедший в архив dialog.ru):
-    доли и индекс делились на площадки, которые крутить не будут.
+    """Площадки РК — те, кому мы РЕАЛЬНО адресовали креатив (владелец 01.12.2026), без архивных.
+
+    Признак адресования — цель попала в сет креатива (`launch_prep_set_target`) или получила пару
+    `креатив ↔ площадка` (`launch_prep_pair`). Раньше брались ВСЕ цели сделки, а цели — это
+    подстановка «все площадки услуги» при первом открытии сборки (`/targets/auto`, решение 27.08.2026):
+    аккаунт лишних снимает не всегда. На USMH8U (ноябрь 2026) так вышло 19 площадок в кабинете трафика
+    при двух адресованных — и 17 пустышек пять дней держали долю плана в удержании (`flight.HOLD_DAYS`).
 
     Площадки приоритезации (кроме отказавших) — тоже площадки РК (16.11.2026): по строке РК ночной сбор и итог файлом
     пишут показы площадки, а сверка с площадкой и итоговая сверка сделки видят их по площадкам, а не «РК целиком»."""
@@ -602,6 +605,8 @@ def deal_publishers(db: Session, deal_id: int) -> set:
         SELECT t.publisher_id FROM launch_prep_target t
           JOIN sales_publishers p ON p.id = t.publisher_id
          WHERE t.deal_id = :d AND p.status <> :arch
+           AND (EXISTS (SELECT 1 FROM launch_prep_set_target st WHERE st.target_id = t.id)
+                OR EXISTS (SELECT 1 FROM launch_prep_pair pr WHERE pr.target_id = t.id))
         UNION
         SELECT pp.publisher_id FROM prio_placements pp
           JOIN prio_requests r ON r.id = pp.request_id
@@ -624,17 +629,32 @@ _UNTOUCHED_SQL = """
 """
 
 
+def cleanup_allowed(camp_month: Optional[date], today: Optional[date] = None) -> bool:
+    """Можно ли убирать пустышки этой РК: только текущий и будущие месяцы.
+
+    Владелец 01.12.2026: «октябрь не трогаем». Прошлый месяц — закрытый период: по нему уже
+    считали доли, писали площадке и сводили факт, и удаление строк задним числом меняет картину,
+    по которой принимали решения. Синк при этом идёт по ВСЕМ РК (`sync_all`), поэтому без этой
+    отсечки первый же ночной прогон вычистил бы 116 пустышек в сентябре–октябре.
+    """
+    if camp_month is None:
+        return True
+    return camp_month >= (today or date.today()).replace(day=1)
+
+
 def sync_placements(db: Session, camp: AdCampaign, commit: bool = True) -> dict:
-    """Площадки РК = получатели сделки (`deal_publishers`). Недостающих добавляет,
+    """Площадки РК = адресованные получатели сделки (`deal_publishers`). Недостающих добавляет,
     лишних «без следа» убирает; площадку с креативами, статистикой или ручным статусом
-    не трогает никогда — её судьбу решает трафик."""
+    не трогает никогда — её судьбу решает трафик. Пустышки убираются только в текущем и
+    будущих месяцах (`cleanup_allowed`) — закрытый период не переписываем."""
     from app.ext_lock import lock_campaign_shares
     lock_campaign_shares(db, camp.id)       # до удаления и добавления строк площадок (07.10.2026)
     plan = deal_plan(db, camp.deal_id)
     keep = deal_publishers(db, camp.deal_id)
     weights = publisher_weights(db, plan["surfaces"])
-    drop = [r[0] for r in db.execute(text(_UNTOUCHED_SQL),
-                                     {"c": camp.id, "keep": list(keep) or [0], "wait": PLACEMENT_WAIT})]
+    drop = [] if not cleanup_allowed(camp.month) else [
+        r[0] for r in db.execute(text(_UNTOUCHED_SQL),
+                                 {"c": camp.id, "keep": list(keep) or [0], "wait": PLACEMENT_WAIT})]
     if drop:
         db.query(AdCampaignPlacement).filter(AdCampaignPlacement.id.in_(drop)).delete(
             synchronize_session=False)

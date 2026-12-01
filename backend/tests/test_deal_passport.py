@@ -52,22 +52,31 @@ def test_external_tag_marks_every_placement_pixel_ready():
 
 
 def test_rk_holds_only_deal_recipients_not_archived():
-    """Состав РК = получатели сделки без архивных (владелец 30.09.2026)."""
+    """Состав РК = адресованные получатели сделки без архивных (владелец 30.09.2026, уточнён 01.12.2026).
+
+    Проверяем на РК ТЕКУЩЕГО или будущего месяца: только в них синк убирает пустышки
+    (`build.cleanup_allowed`) — закрытый месяц не переписывается, и лишние строки в нём
+    остаются осознанно.
+    """
     from app.ad import build as B
     db = SessionLocal()
     db.commit = db.flush
     try:
-        cid, did = db.execute(text(
-            "SELECT a.id, a.deal_id FROM ad_campaign a WHERE EXISTS (SELECT 1 FROM launch_prep_target t "
-            "WHERE t.deal_id = a.deal_id) ORDER BY a.id LIMIT 1")).first()
+        row = db.execute(text(
+            "SELECT a.id, a.deal_id FROM ad_campaign a WHERE a.month >= date_trunc('month', current_date) "
+            "AND EXISTS (SELECT 1 FROM launch_prep_target t WHERE t.deal_id = a.deal_id) "
+            "ORDER BY a.id LIMIT 1")).first()
+        assert row, "нет РК текущего/будущего месяца с целями — прибор проверять нечего"
+        cid, did = row
         B.sync_placements(db, db.get(B.AdCampaign, cid), commit=False)
+        keep = B.deal_publishers(db, did)
         have = {r[0] for r in db.execute(text(
             "SELECT publisher_id FROM ad_campaign_placement WHERE campaign_id = :c AND status = :w "
             "AND NOT EXISTS (SELECT 1 FROM ad_campaign_creative c WHERE c.placement_id = ad_campaign_placement.id)"),
             {"c": cid, "w": B.PLACEMENT_WAIT})}
-        assert have <= B.deal_publishers(db, did)
+        assert have <= keep, "пустышка вне адресованных получателей сделки осталась в РК текущего месяца"
         arch = {r[0] for r in db.execute(text("SELECT id FROM sales_publishers WHERE status = 'АРХИВ'"))}
-        assert not (B.deal_publishers(db, did) & arch)
+        assert not (keep & arch)
     finally:
         db.rollback()
         db.close()
