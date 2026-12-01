@@ -64,6 +64,17 @@ export default function PremoderationPage() {
     } catch (e) { throw new Error(detail(e, 'Категория не сохранилась')) }
   }
 
+  // Разовый сбор очереди SSP по кнопке (админ). В SSP ничего не пишется — сервер только читает кабинет.
+  const onSync = async () => {
+    try {
+      const r = await api.post('/premod/sync', {}, auth())
+      await load()
+      return r.data
+    } catch (e) {
+      throw new Error(detail(e, 'Очередь из SSP не забралась'))
+    }
+  }
+
   const head = <Head><title>Премодерация · Трафики | SIMB-AD ERP</title></Head>
   if (!data && err) {
     return <>{head}<LoadErrorScreen title="Премодерация не загрузилась" nav={<Navbar />} text={err} onRetry={load} /></>
@@ -74,6 +85,7 @@ export default function PremoderationPage() {
       <Navbar />
       {data
         ? <Premoderation data={data} onDecide={onDecide} onBulkApprove={onBulkApprove} onSetCategory={onSetCategory}
+            onSync={data.can_sync ? onSync : undefined}
             onOpenSnapshot={url => { if (url) window.open(url, '_blank', 'noopener') }} />
         : <div style={{ padding: 40, fontFamily: UI, fontSize: 13, color: 'var(--text-muted)' }}>Загружаю очередь…</div>}
     </>

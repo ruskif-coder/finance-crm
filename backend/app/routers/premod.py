@@ -2,9 +2,11 @@
 """«Трафики → Премодерация» (07.11.2026, экран по макету 08.11): очередь креативов SSP пакетами и наше согласование.
 
 Права: `traffic_premod` — просмотр / правка (решение). Решения в SSP НЕ отправляются (владелец 07.11).
-Очередь заполняет крон `app.premod.sync`; ручки здесь только читают её и пишут наши решения.
+Очередь заполняет крон `app.premod.sync`; здесь только читаем её, пишем наши решения и — по кнопке админа —
+один раз забираем очередь из SSP (`POST /sync`, владелец 01.12.2026).
 """
 import logging
+import threading
 import time
 from typing import List, Optional
 
@@ -26,6 +28,10 @@ log = logging.getLogger("premod")
 
 VIEW = require_permission("traffic_premod", "view")
 EDIT = require_permission("traffic_premod", "edit")
+# Кнопка «Обновить» — своё право (владелец 01.12.2026): «отдельная настройка на доступ к ней».
+# Правка, а не просмотр: кнопка пишет строки очереди, и правило «ручка записи — не под просмотром»
+# проверяется прибором `test_write_routes_need_more_than_view`.
+SYNC = require_permission("traffic_premod_sync", "edit")
 VERDICT_IN = {"approved": APPROVED, "declined": DECLINED}
 
 _REASONS_TTL = 3600
@@ -52,8 +58,45 @@ def count(db: Session = Depends(get_db), current_user: User = Depends(VIEW)):
 @router.get("/board")
 def board(db: Session = Depends(get_db), current_user: User = Depends(VIEW)):
     """Весь экран одним ответом; контракт — `sampleData.js` макета."""
-    can_decide = get_permissions_for_user(db, current_user)["traffic_premod"]["edit"]
-    return B.board(db, can_decide, _reason_tree())
+    perms = get_permissions_for_user(db, current_user)
+    out = B.board(db, perms["traffic_premod"]["edit"], _reason_tree())
+    # Кнопка «Обновить» — по своему праву (правка в разделе «обновить из SSP»); экран не гадает по роли,
+    # а берёт ответ сервера.
+    out["can_sync"] = perms["traffic_premod_sync"]["edit"]
+    return out
+
+
+# Кнопка «Обновить» (владелец 01.12.2026: «чтобы не дёргать вручную»): разовый сбор очереди SSP.
+# В SSP НИЧЕГО не пишется — это тот же `app.premod.sync`, что запускает крон, только по кнопке.
+# Замок на процесс: второй клик получает 409, а не второй обход кабинета SSP (там ~120 запросов разметки).
+_SYNC_LOCK = threading.Lock()
+
+
+@router.post("/sync")
+def sync_now(db: Session = Depends(get_db), current_user: User = Depends(SYNC)):
+    """Забрать очередь SSP сейчас — кнопка «Обновить».
+
+    Доступ — отдельное право `traffic_premod_sync` («Трафики · Премодерация: обновить из SSP»),
+    владелец 01.12.2026: «отдельная настройка на доступ к ней». Права решать по креативам мало:
+    кнопка не ставит вердикт, но дёргает внешний кабинет, и её выдают не всем, кто согласует.
+    В SSP ничего не пишется — только чтение очереди.
+    """
+    from app.premod import sync as PS
+
+    if not ssp.configured():
+        raise HTTPException(409, "Кабинет SSP не настроен — синхронизация невозможна")
+    if not _SYNC_LOCK.acquire(blocking=False):
+        raise HTTPException(409, "Синхронизация уже идёт — подождите и обновите экран")
+    try:
+        stats = PS.sync(db)
+    except ssp.SspError as e:
+        log.warning("премодерация: ручная синхронизация не прошла: %s", e)
+        raise HTTPException(502, f"Кабинет SSP не ответил: {e}")
+    finally:
+        _SYNC_LOCK.release()
+    log_action(db, current_user, "premod_sync", "premod", None,
+               f"вручную: забрано {stats.get('seen')}, новых {stats.get('new')}, ошибок {stats.get('failed')}")
+    return {"stats": stats}
 
 
 class DecisionIn(BaseModel):

@@ -24,7 +24,7 @@ const LIMIT = 6;   // заявок видно сразу, остальные —
 const FG = { warning: 'var(--warning)', accent: 'var(--accent)', income: 'var(--income)', danger: 'var(--danger)' };
 const AGE_FG = { ok: ['var(--text-muted)', 'var(--text-faint)'], warn: ['var(--warning-fg)', 'var(--warning)'], bad: ['var(--danger-fg)', 'var(--danger)'] };
 
-export default function Premoderation({ data, onDecide, onBulkApprove, onOpenSnapshot, onSetCategory, renderCreative }) {
+export default function Premoderation({ data, onDecide, onBulkApprove, onOpenSnapshot, onSetCategory, onSync, renderCreative }) {
   const A = data.advertisers, P = data.places;
   const [pkgs, setPkgs] = useState(data.packages);           // локально применяем решения до перезагрузки
   useEffect(() => setPkgs(data.packages), [data.packages]);
@@ -41,6 +41,20 @@ export default function Premoderation({ data, onDecide, onBulkApprove, onOpenSna
   const [replay, setReplay] = useState(0);
   const [toast, setToast] = useState('');
   const tT = useRef(); const say = t => { setToast(t); clearTimeout(tT.current); tT.current = setTimeout(() => setToast(''), 2000); };
+  // «Обновить» — разовый сбор очереди SSP (владелец 01.12.2026). Кнопку видит только админ: страница
+  // передаёт onSync лишь ему, сервер проверяет то же право вторым контуром (require_admin).
+  const [syncing, setSyncing] = useState(false);
+  const runSync = async () => {
+    if (!onSync || syncing) return;
+    setSyncing(true);
+    try {
+      const r = await onSync();
+      const st = (r && r.stats) || {};
+      say(`Обновлено: забрано ${st.seen ?? 0} · новых ${st.new ?? 0}${st.failed ? ` · с ошибкой ${st.failed}` : ''}`);
+    } catch (e) {
+      say(e && e.message ? e.message : 'Очередь из SSP не забралась');
+    } finally { setSyncing(false); }
+  };
 
   const inFilter = (p, f) => p.status === f;
   const passSsp = p => ssp === 'all' || sspWaits(p);
@@ -106,9 +120,9 @@ export default function Premoderation({ data, onDecide, onBulkApprove, onOpenSna
               <Chip tone="warn" title="Решения сохраняются только у нас, в SSP не отправляются" style={{ fontSize: 12, padding: '3px 9px' }}>демо</Chip>
               <span title={sy.error ? `Крон app.premod.sync: ${sy.error.message}. Очередь может быть неполной.` : `Последний запуск: забрано ${sy.fetched}, новых ${sy.new}`}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 9px', borderRadius: 8, background: sy.error ? 'var(--danger-tint)' : 'var(--bg-card)', color: sy.error ? 'var(--danger-fg)' : 'var(--text-muted)', fontFamily: MONO, fontSize: 11.5, fontWeight: 700 }}>
-                <Dot c={sy.error ? 'var(--danger)' : 'var(--income)'} />{sy.error ? `синхронизация не прошла ${msk(sy.error.at).hm} · повтор ${msk(sy.error.retry_at).hm} · данные на ${msk(sy.last_at).hm}` : `синхронизация ${msk(sy.last_at).hm} · следующая ${msk(sy.next_at).hm}`}</span>
+                <Dot c={sy.error ? 'var(--danger)' : 'var(--income)'} />{sy.error ? `синхронизация не прошла ${msk(sy.error.at).hm} · данные на ${msk(sy.last_at).hm}` : `синхронизация ${msk(sy.last_at).hm} · обновить вручную`}</span>
             </span>
-            <span style={{ fontFamily: MONO, fontSize: 10.5, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>креативы SSP пакетами · синхронизация раз в 10 мин · решения в SSP не отправляются</span>
+            <span style={{ fontFamily: MONO, fontSize: 10.5, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>креативы SSP пакетами · очередь забирается кнопкой «Обновить» · решения в SSP не отправляются</span>
           </span>
           <span role="tablist" style={{ display: 'inline-flex', gap: 6, marginLeft: 18 }}>
             {FILTERS.map(([k, label, tone]) => { const on = filter === k, n = pkgs.filter(x => inFilter(x, k) && passSsp(x)).length;
@@ -118,7 +132,13 @@ export default function Premoderation({ data, onDecide, onBulkApprove, onOpenSna
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><Cap>у SSP</Cap>
             <Segmented value={ssp} onChange={setSsp} options={[['all', 'все', pkgs.filter(x => inFilter(x, filter)).length], ['wait', 'у SSP ждут', pkgs.filter(x => inFilter(x, filter) && sspWaits(x)).length]]} /></span>
-          <span style={{ marginLeft: 'auto', width: 340 }}><input className="pm-in" value={q} onChange={e => setQ(e.target.value)} placeholder="⌕  Заказчик, ИНН, ЕРИД или crid" aria-label="Поиск" /></span>
+          <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            {onSync && (
+              <Btn onClick={runSync} disabled={syncing}
+                title="Забрать очередь SSP сейчас: только чтение, в SSP ничего не пишется. Отдельное право — «Трафики · Премодерация: обновить из SSP»">{syncing ? 'Обновляю…' : 'Обновить'}</Btn>
+            )}
+            <span style={{ width: 340 }}><input className="pm-in" value={q} onChange={e => setQ(e.target.value)} placeholder="⌕  Заказчик, ИНН, ЕРИД или crid" aria-label="Поиск" /></span>
+          </span>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '500px minmax(0,1fr)', gap: 14, alignItems: 'start', animation: 'm-rise var(--dur-slow) var(--ease-out) 0.07s both' }}>
