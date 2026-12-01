@@ -34,6 +34,7 @@ class PermissionInput(BaseModel):
     can_delete: Optional[bool] = None
     can_view_operations: Optional[bool] = None
     can_approve: Optional[bool] = None   # согласование: креативы и очередь трафика
+    can_sync: Optional[bool] = None      # кнопка «Обновить» на экране премодерации — ромб ◆ (01.12.2026)
     deals_scope: Optional[str] = None   # all | own — для секции sales_dashboard
 
 

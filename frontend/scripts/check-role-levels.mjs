@@ -17,6 +17,7 @@ const plain = { key: 'contracts', actions: ['view', 'edit', 'delete'] }
 const scoped = { key: 'year_plan', actions: ['view', 'edit', 'delete'] }
 const scopedNoDelete = { key: 'sales_dashboard', actions: ['view', 'edit'] }
 const withApprove = { key: 'creatives', actions: ['view', 'edit', 'delete', 'approve'] }
+const withSync = { key: 'traffic_premod', actions: ['view', 'edit', 'sync'] }
 
 const errors = []
 const eq = (name, got, want) => {
@@ -28,6 +29,12 @@ eq('просмотр', flagsForLevel(plain, 'view'), { view: true, edit: false, 
 eq('правка (обычный раздел) включает всё', flagsForLevel(plain, 'edit'), { view: true, edit: true, delete: true })
 eq('правка включает и согласование', flagsForLevel(withApprove, 'edit'),
    { view: true, edit: true, delete: true, approve: true })
+eq('ромб ◆ «обновить из кабинета» включается правкой', flagsForLevel(withSync, 'edit'),
+   { view: true, edit: true, sync: true })
+eq('ромб ◆ не включается просмотром', flagsForLevel(withSync, 'view'),
+   { view: true, edit: false, sync: false })
+eq('нет снимает и ромб ◆', flagsForLevel(withSync, 'none'),
+   { view: false, edit: false, sync: false })
 eq('нет снимает всё', flagsForLevel(withApprove, 'none'),
    { view: false, edit: false, delete: false, approve: false })
 

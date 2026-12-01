@@ -28,10 +28,10 @@ log = logging.getLogger("premod")
 
 VIEW = require_permission("traffic_premod", "view")
 EDIT = require_permission("traffic_premod", "edit")
-# Кнопка «Обновить» — своё право (владелец 01.12.2026): «отдельная настройка на доступ к ней».
-# Правка, а не просмотр: кнопка пишет строки очереди, и правило «ручка записи — не под просмотром»
-# проверяется прибором `test_write_routes_need_more_than_view`.
-SYNC = require_permission("traffic_premod_sync", "edit")
+# Кнопка «Обновить» — ДОПОЛНИТЕЛЬНАЯ функция страницы (владелец 01.12.2026): отдельный ромб ◆ в строке
+# «Трафики · Премодерация» конструктора ролей. Правка, а не просмотр: кнопка пишет строки очереди, и правило
+# «ручка записи — не под просмотром» проверяется прибором `test_write_routes_need_more_than_view`.
+SYNC = require_permission("traffic_premod", "sync")
 VERDICT_IN = {"approved": APPROVED, "declined": DECLINED}
 
 _REASONS_TTL = 3600
@@ -60,9 +60,9 @@ def board(db: Session = Depends(get_db), current_user: User = Depends(VIEW)):
     """Весь экран одним ответом; контракт — `sampleData.js` макета."""
     perms = get_permissions_for_user(db, current_user)
     out = B.board(db, perms["traffic_premod"]["edit"], _reason_tree())
-    # Кнопка «Обновить» — по своему праву (правка в разделе «обновить из SSP»); экран не гадает по роли,
+    # Кнопка «Обновить» — ромб ◆ в том же праве премодерации (`traffic_premod:sync`); экран не гадает по роли,
     # а берёт ответ сервера.
-    out["can_sync"] = perms["traffic_premod_sync"]["edit"]
+    out["can_sync"] = perms["traffic_premod"]["sync"]
     return out
 
 
@@ -76,10 +76,9 @@ _SYNC_LOCK = threading.Lock()
 def sync_now(db: Session = Depends(get_db), current_user: User = Depends(SYNC)):
     """Забрать очередь SSP сейчас — кнопка «Обновить».
 
-    Доступ — отдельное право `traffic_premod_sync` («Трафики · Премодерация: обновить из SSP»),
-    владелец 01.12.2026: «отдельная настройка на доступ к ней». Права решать по креативам мало:
-    кнопка не ставит вердикт, но дёргает внешний кабинет, и её выдают не всем, кто согласует.
-    В SSP ничего не пишется — только чтение очереди.
+    Доступ — ромб ◆ `sync` в праве «Трафики · Премодерация» (владелец 01.12.2026: «доп. функционал
+    в рамках страницы, отдельным ромбом»). Права решать по креативам мало: кнопка не ставит вердикт,
+    но дёргает внешний кабинет, и её выдают не всем, кто согласует. В SSP ничего не пишется.
     """
     from app.premod import sync as PS
 

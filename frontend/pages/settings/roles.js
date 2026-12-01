@@ -76,7 +76,7 @@ function changesOf(d, o, sections) {
   if (d.master !== o.master) out.push('master')
   sections.forEach(s => {
     const a = d.perms[s.key] || {}, b = o.perms[s.key] || {}
-    if (levelOf(d, s) !== levelOf(o, s) || !!a.delete !== !!b.delete || !!a.approve !== !!b.approve) out.push(s.key)
+    if (levelOf(d, s) !== levelOf(o, s) || !!a.delete !== !!b.delete || !!a.approve !== !!b.approve || !!a.sync !== !!b.sync) out.push(s.key)
   })
   return out
 }
@@ -186,6 +186,7 @@ export default function SettingsRoles() {
       can_delete: s.actions.includes('delete') ? !!d.perms[s.key]?.delete : undefined,
       can_view_operations: s.actions.includes('view_operations') ? !!d.perms[s.key]?.view_operations : undefined,
       can_approve: s.actions.includes('approve') ? !!d.perms[s.key]?.approve : undefined,
+      can_sync: s.actions.includes('sync') ? !!d.perms[s.key]?.sync : undefined,
       deals_scope: isScoped(s) ? (d.scopes[SCOPE_GROUP[s.key]] || 'all') : undefined,
     })),
   })
@@ -303,7 +304,7 @@ export default function SettingsRoles() {
                 {k === 'edit_all' ? 'редактирование · все' : LOOK[k][0]}
               </span>
             ))}
-            <span style={{ fontSize: 11.5, color: 'var(--text-muted)', paddingLeft: 6 }}>клик по плашке — следующий уровень · ■ удаление · ◆ согласование · «свои» — сделки своей группы</span>
+            <span style={{ fontSize: 11.5, color: 'var(--text-muted)', paddingLeft: 6 }}>клик по плашке — следующий уровень · ■ удаление · ◆ согласование (зелёный) · ◆ обновить из кабинета (синий) · «свои» — сделки своей группы</span>
           </span>
           <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
             <span style={{ ...cap, paddingRight: 4 }}>Разделы</span>
@@ -380,6 +381,7 @@ export default function SettingsRoles() {
                         <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 4, flex: '0 0 auto' }}>
                           {s.actions.includes('delete') && <span title="У раздела есть право удаления" style={{ width: 7, height: 7, borderRadius: 2, background: 'var(--text-disabled)' }} />}
                           {s.actions.includes('approve') && <span title="У раздела есть право согласования" style={{ width: 7, height: 7, borderRadius: 2, background: 'var(--text-disabled)', transform: 'rotate(45deg)' }} />}
+                          {s.actions.includes('sync') && <span title="У раздела есть кнопка «Обновить» (сбор из внешнего кабинета)" style={{ width: 7, height: 7, borderRadius: 2, background: 'var(--text-disabled)', transform: 'rotate(45deg)' }} />}
                         </span>
                       </span>
                       {roles.map(r => {
@@ -392,6 +394,7 @@ export default function SettingsRoles() {
                         const p = d.perms[s.key] || {}
                         const canDelete = s.actions.includes('delete') && isEditLevel(lv)
                         const canApprove = s.actions.includes('approve') && (isEditLevel(lv) || !!p.approve)
+                        const canSync = s.actions.includes('sync') && (isEditLevel(lv) || !!p.sync)
                         const dirty = changes[r.id].includes(s.key)
                         return (
                           <span key={r.id} style={{ display: 'flex', alignItems: 'center', padding: '0 10px', borderRight: '1px solid var(--border-row)', minWidth: 0 }}>
@@ -402,6 +405,8 @@ export default function SettingsRoles() {
                                 title={p.delete ? 'Может удалять записи раздела — клик снимет' : 'Не может удалять: убрать вложение, отвязать связь или сбросить значение — это правка, а не удаление'} />}
                               {canApprove && <Flag on={!!p.approve} diamond color="var(--income)" onClick={() => setFlag(r.id, s, 'approve')}
                                 title={p.approve ? 'Может согласовывать, отклонять и архивировать — клик снимет' : 'Не может согласовывать'} />}
+                              {canSync && <Flag on={!!p.sync} diamond color="var(--attn)" onClick={() => setFlag(r.id, s, 'sync')}
+                                title={p.sync ? 'Может нажать «Обновить» на экране — очередь забирается из внешнего кабинета (в него ничего не пишется). Клик снимет' : 'Кнопки «Обновить» не видит'} />}
                             </span>
                           </span>
                         )

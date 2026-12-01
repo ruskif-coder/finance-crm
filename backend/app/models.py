@@ -30,6 +30,9 @@ class RolePermission(Base):
     can_delete = Column(Integer, default=0)
     can_view_operations = Column(Integer, default=0)  # counterparties: показывать операции в карточке
     can_approve = Column(Integer, default=0)          # согласование: креативы и очередь трафика (не МП — стейт-машина снята 30.08.2026)
+    # Кнопка «Обновить» на экране премодерации (01.12.2026): дополнительная функция внутри раздела,
+    # в конструкторе ролей — отдельный ромб ◆. Миграция `2026-12-01_role_permissions_can_sync.sql`.
+    can_sync = Column(Integer, default=0)
     # Видимость сделок: 'all' — все, 'own' — только свои (где пользователь сейлз/аккаунт
     # через SalesRep.user_id). Осмысленно для секции sales_dashboard.
     deals_scope = Column(String, default="all")
