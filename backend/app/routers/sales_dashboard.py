@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session, aliased
 from typing import Optional, List, Annotated
 from pydantic import BaseModel
 from datetime import date, datetime
+import json
 import os
 import re
 import uuid
@@ -2245,7 +2246,12 @@ def deal_campaign_png(deal_id: str, db: Session = Depends(get_db),
         "width": 1600,
     }
     try:
-        r = httpx.post(f"{pdf_url}/shot", json=payload, timeout=90.0)
+        # `json=` не умеет date: в ответе сводки и динамики есть даты (прод 02.12.2026 —
+        # снимок падал 500 на "Object of type date is not JSON serializable").
+        r = httpx.post(f"{pdf_url}/shot",
+                       content=json.dumps(payload, default=str, ensure_ascii=False).encode("utf-8"),
+                       headers={"content-type": "application/json; charset=utf-8"},
+                       timeout=90.0)
         r.raise_for_status()
     except httpx.HTTPError:
         raise HTTPException(status_code=502, detail="не удалось собрать снимок") from None
