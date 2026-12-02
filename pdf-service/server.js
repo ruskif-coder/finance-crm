@@ -72,6 +72,44 @@ app.post('/render', async (req, res) => {
   }
 });
 
+// Снимок экрана в PNG (02.12.2026): владельцу нужен «скриншот расхлопа РК» из карточки сделки
+// одного формата у всех. Механика та же, что у `/render`: данные инжектятся в страницу, она рисует
+// макет без навигации, сайдкар снимает её целиком при фиксированной ширине.
+// Ширина ограничена сверху: снимок шириной 4000 px весит мегабайты и не влезает в мессенджер.
+app.post('/shot', async (req, res) => {
+  const body = req.body || {};
+  const data = body.data;
+  if (data === undefined || data === null) return res.status(400).json({ error: 'data required' });
+  const path = body.path || '/deals/__code__/campaign/render';
+  if (!safePath(path)) return res.status(400).json({ error: 'path must be a relative path of our frontend' });
+  const key = body.key || '__RK_SHOT__';
+  const flag = body.flag || '__RK_SHOT_READY__';
+  const width = Math.max(320, Math.min(2400, Number(body.width) || 1600));
+  let ctx;
+  try {
+    const b = await getBrowser();
+    ctx = await b.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 2 });
+    const page = await ctx.newPage();
+    await page.addInitScript(([k, d]) => { window[k] = d; }, [key, data]);
+    await page.goto(`${FRONTEND}${path}`, { waitUntil: 'networkidle', timeout: 30000 });
+    await page.waitForFunction((f) => window[f] === true, flag, { timeout: 15000 }).catch(() => {});
+    await page.evaluate(() => (document.fonts ? document.fonts.ready : true));
+    await page.waitForTimeout(400);
+    // Снимок по содержимому: у страницы может остаться пустая полоса от min-height.
+    const sel = typeof body.selector === 'string' && body.selector ? body.selector : '#shot';
+    const el = await page.$(sel).catch(() => null);
+    const png = el
+      ? await el.screenshot({ type: 'png' })
+      : await page.screenshot({ fullPage: true, type: 'png' });
+    res.set('Content-Type', 'image/png').send(png);
+  } catch (e) {
+    console.error('shot error:', e);
+    res.status(500).json({ error: String(e && e.message || e) });
+  } finally {
+    if (ctx) await ctx.close().catch(() => {});
+  }
+});
+
 // Проверка доступности сайта настоящим браузером (владелец 30.09.2026): сайты с антиботом
 // режут простой запрос бэкенда 401/403, а браузер проходит. Бэкенд зовёт сюда только
 // адреса из своего списка площадок; принимаем лишь http(s). Внутренние адреса запрещены — и исходный, и любой запрос

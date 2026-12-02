@@ -55,3 +55,36 @@ export async function downloadFile(url, name, onError) {
     return false
   }
 }
+
+// Скачать файл и попутно положить его в буфер обмена (02.12.2026, снимок РК).
+//
+// Почему копирование вызывается ДО ожидания загрузки: браузер считает жест клика
+// израсходованным после первого await, и `navigator.clipboard.write` откажет. Поэтому
+// пишем сразу, отдавая ClipboardItem промис на blob, — а скачивание стартует, как только
+// blob придёт. Два действия друг от друга не зависят: не умеет копировать (Firefox) —
+// файл всё равно скачается.
+export async function downloadAndCopy(url, name, onError) {
+  const p = api.get(url, { ...auth(), responseType: 'blob' })
+  let copied = null
+  try {
+    const canCopy = typeof navigator !== 'undefined' && navigator.clipboard
+      && typeof navigator.clipboard.write === 'function' && typeof ClipboardItem !== 'undefined'
+    if (canCopy) {
+      copied = navigator.clipboard.write([
+        new ClipboardItem({ 'image/png': p.then(r => r.data) }),
+      ])
+    }
+  } catch (_) { copied = null }        // нет ClipboardItem или отказ политики — не беда
+
+  try {
+    const r = await p
+    saveResponse(r, name)
+    if (copied) await copied.catch(() => {})
+    return true
+  } catch (e) {
+    let msg = 'Не удалось скачать файл'
+    try { msg = JSON.parse(await e.response.data.text()).detail || msg } catch (_) { /* тело не JSON */ }
+    if (onError) onError(msg); else alert(msg)
+    return false
+  }
+}

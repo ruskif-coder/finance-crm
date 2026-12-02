@@ -42,6 +42,8 @@ const EXEMPT = [
   /^settings\/articles\.js$/, /^settings\/pipelines\.js$/,
   // редирект на /settings/notifications
   /^settings\/mail\.js$/,
+  // макет снимка расхлопа РК: грузит не api, а window (данные кладёт сайдкар)
+  /^deals\/\[code\]\/campaign\/render\.js$/,
 ]
 
 // Признак «экран читает данные»: любой из наших способов сходить на бэкенд.

@@ -100,6 +100,11 @@ function Docs({ d, now, links }) {
           {/* «XLS» — весь отчёт; календарик — за выбранные дни (владелец 17.11.2026) */}
           {d.report_ready ? (
             <>
+              {/* PNG (владелец 02.12.2026): снимок «расхлопа» одним форматом у всех — 1600 px,
+                  имя файла с сервера: бренд + период кампании */}
+              {/* клик = скачать + положить в буфер (владелец 02.12.2026); кэш не держим — нужно один раз */}
+              <BusyAct label="PNG" title="Скачать картинку и скопировать её в буфер — шапка, цифры, дни, итоги, динамика" style={ACT}
+                run={() => downloadAndCopy(`/sales/deals/${d.id}/campaign.png`)} />
               <BusyAct label="XLS" title="Отчёт клиенту в Excel — весь флайт" style={ACT}
                 run={() => downloadBlob(reportUrl(d.id))} />   {/* имя — с сервера: «…_по_<последний день данных>» */}
               <ReportDates dealId={d.id} startDate={d.report_from} groups={d.report_groups || []} style={{ ...ACT, padding: 0, width: 26 }} />

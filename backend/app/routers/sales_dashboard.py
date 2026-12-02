@@ -2161,6 +2161,111 @@ def deal_campaign(deal_id: str, db: Session = Depends(get_db),
     }
 
 
+@router.get("/deals/{deal_id}/campaign.png")
+def deal_campaign_png(deal_id: str, db: Session = Depends(get_db),
+                      current_user: User = Depends(require_permission("sales_registry", "view"))):
+    """Снимок блока «Рекламная кампания» карточки сделки в PNG шириной 1600 px (02.12.2026).
+
+    Зачем ручка, а не скриншот в браузере: владельцу нужен один и тот же формат у всех —
+    без навбара, кнопок и от ширины монитора. Рисует тот же сайдкар, что печатает PDF
+    (`PDF_SERVICE_URL`), страница `/deals/{id}/campaign/render` получает данные в `window`.
+
+    Данные берутся у тех же двух функций, что кормят экран: второй расчёт разошёлся бы
+    с первым при первой правке порогов.
+    """
+    import httpx
+    from datetime import date as _date
+    from fastapi import Response
+    from app.ad.models import AdCampaign
+
+    pdf_url = os.getenv("PDF_SERVICE_URL", "http://pdf:3001")
+
+    summary = deal_campaign(deal_id, db=db, current_user=current_user)
+    try:
+        stat = deal_campaign_stat(deal_id, "day", db=db, current_user=current_user)
+    except Exception:  # noqa: BLE001 — динамика не должна валить сам снимок
+        stat = {}
+
+    from app.sales.models import SalesBrand
+
+    deal = _deal_by_ref(db, deal_id)
+    if deal is None:
+        raise HTTPException(status_code=404, detail="Сделка не найдена")
+    _assert_deal_in_scope(db, current_user, deal)
+    brand = db.get(SalesBrand, deal.brand_id) if deal and deal.brand_id else None
+    camp = (db.query(AdCampaign).filter(AdCampaign.deal_id == deal.id)
+            .order_by(AdCampaign.id.desc()).first() if deal else None)
+    # Охват считает `client_report` (уники × (1 − повторы) × (1 − пересечение)); берём сумму
+    # охватов площадок-дней — та же цифра, что строка «Охват» в отчёте клиенту.
+    reach = None
+    try:
+        from app.ad import client_report as _cr
+        if camp:
+            _rep = _cr.build(db, camp.id, camp.date_start, camp.date_end)
+            total = 0
+            for _days in (getattr(_rep, "site_days", None) or {}).values():
+                for _v in _days.values():
+                    total += (_v[3] if len(_v) > 3 else 0) or 0
+            reach = int(total)
+    except Exception:  # noqa: BLE001 — охват не должен валить снимок
+        reach = None
+
+    # Рекламодатель, агентство, вид работ и площадка — из шапки кампании и названия сделки:
+    # в макете они стоят второй строкой («ДА · еФарм WEB · октябрь 2026»).
+    info = {}
+    if camp:
+        try:
+            from app.ad import client_report as _cr2
+            info = _cr2.head_of(db, camp.id) or {}
+        except Exception:  # noqa: BLE001 — шапка не должна валить снимок
+            info = {}
+    _parts = [p.strip() for p in str(info.get("title") or (deal.title if deal else "") or "").split("|")]
+    _kind = _parts[2] if len(_parts) >= 4 else ""
+    _place = _parts[3] if len(_parts) >= 4 else ""
+    _m_from = camp.date_start if camp else None
+    from app.periods import month_label as _month_label
+    head = {
+        "reach": reach,
+        "code": (deal.code if deal else "") or "",
+        "title": (deal.title if deal else "") or "",
+        "advertiser": info.get("advertiser") or "",
+        "brand": info.get("brand") or (brand.name if brand else ""),
+        "agency": info.get("agency") or "",
+        "kind": _kind,
+        "place": _place,
+        "month": _month_label(_m_from.strftime("%Y-%m")) if _m_from else "",
+        "from": camp.date_start.isoformat() if camp and camp.date_start else None,
+        "to": camp.date_end.isoformat() if camp and camp.date_end else None,
+        "status": (camp.status if camp else "") or "",
+    }
+    payload = {
+        "data": {"summary": summary, "stat": stat, "head": head,
+                 "who": current_user.name, "today": _date.today().isoformat()},
+        "path": f"/deals/{deal_id}/campaign/render",
+        "width": 1600,
+    }
+    try:
+        r = httpx.post(f"{pdf_url}/shot", json=payload, timeout=90.0)
+        r.raise_for_status()
+    except httpx.HTTPError:
+        raise HTTPException(status_code=502, detail="не удалось собрать снимок") from None
+    # Имя файла — бренд + период кампании (владелец 02.12.2026): «Ромашка 01.10-31.10.png».
+    # В Content-Disposition кириллица только в filename*: старые клиенты читают ASCII-версию.
+    brand_name = ((brand.name if brand else "") or (deal.title if deal else "") or "РК").strip()
+    safe = re.sub(r"[\\/:*?\"<>|]+", " ", brand_name)[:60].strip() or "РК"
+    if camp and camp.date_start and camp.date_end:
+        period = f"{camp.date_start.strftime('%d.%m')}-{camp.date_end.strftime('%d.%m.%Y')}"
+    else:
+        period = _date.today().strftime("%d.%m.%Y")
+    cyr = f"{safe} {period}.png"
+    from urllib.parse import quote
+
+    ascii_name = f"rk-{period.replace('.', '-')}.png"
+    return Response(content=r.content, media_type="image/png",
+                    headers={"Content-Disposition":
+                             f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(cyr)}"})
+
+
 @router.get("/deals/{deal_id}/campaign/stat")
 def deal_campaign_stat(deal_id: str, grain: str = "day",
                        db: Session = Depends(get_db),
