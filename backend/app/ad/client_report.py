@@ -27,7 +27,7 @@ from typing import Dict, List, Optional
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.ad.stat_sources import COMBAT
+from app.ad.stat_sources import OWN
 
 NO_PLACEMENT = "без площадки"
 
@@ -67,6 +67,26 @@ def head_of(db: Session, campaign_id: int) -> Optional[dict]:
     return dict(r) if r else None
 
 
+def _spread_int(total: int, weights: list) -> list:
+    """Разложить целое по весам так, чтобы сумма сошлась ровно.
+
+    Остаток от округления раздаётся по одному самым крупным долям — иначе блоки
+    креативов в сумме не сходятся с итогом площадки на единицы показов.
+    """
+    total = int(round(total))
+    if total <= 0 or not weights:
+        return [0] * len(weights)
+    base = sum(weights)
+    if base <= 0:
+        return [0] * len(weights)
+    raw = [total * w / base for w in weights]
+    out = [int(x) for x in raw]
+    order = sorted(range(len(raw)), key=lambda i: (raw[i] - out[i], weights[i]), reverse=True)
+    for i in range(total - sum(out)):
+        out[order[i % len(order)]] += 1
+    return out
+
+
 def period_of(*, start, end, first, last, date_from=None, date_to=None) -> dict:
     """Период отчёта и правый край колонок дней (ревью 05.10.2026).
 
@@ -85,25 +105,45 @@ def period_of(*, start, end, first, last, date_from=None, date_to=None) -> dict:
     return {"from": d1, "to": d2, "days_to": days_to}
 
 
+# Дни с данными: факт системы ИЛИ отчёт площадки по креативам (`ad_creative_stat`).
+# У площадки вне нашей DSP (Купер) факта в `ad_campaign_stat` нет вовсе, и раньше отчёт
+# считался пустым: «Первый день показов» не наступал, выгрузка отказывала (02.12.2026).
+_DAYS_SQL = """
+    SELECT {agg}(d) FROM (
+      SELECT {agg}(date) AS d FROM ad_campaign_stat
+       WHERE campaign_id = :c AND source = ANY(:s) AND shows > 0
+      UNION ALL
+      SELECT {agg}(s.date) FROM ad_creative_stat s
+        JOIN ad_campaign_creative cr ON cr.id = s.creative_id
+       WHERE cr.campaign_id = :c AND s.shows > 0
+    ) t"""
+
+
 def first_data_day(db: Session, campaign_id: int) -> Optional[date]:
-    return db.execute(text(
-        "SELECT min(date) FROM ad_campaign_stat WHERE campaign_id = :c AND source = ANY(:s) "
-        "AND shows > 0"), {"c": campaign_id, "s": list(COMBAT)}).scalar()
+    return db.execute(text(_DAYS_SQL.format(agg="min")),
+                      {"c": campaign_id, "s": list(OWN)}).scalar()
 
 
 def last_data_day(db: Session, campaign_id: int) -> Optional[date]:
-    return db.execute(text(
-        "SELECT max(date) FROM ad_campaign_stat WHERE campaign_id = :c AND source = ANY(:s) "
-        "AND shows > 0"), {"c": campaign_id, "s": list(COMBAT)}).scalar()
+    return db.execute(text(_DAYS_SQL.format(agg="max")),
+                      {"c": campaign_id, "s": list(OWN)}).scalar()
 
 
 def deal_report_ready(db: Session, deal_id: int) -> bool:
     """Отчёт клиенту доступен, только когда у РК сделки есть статистика хотя бы за день
     (владелец 05.10.2026) — пустой отчёт клиенту не отправляют."""
-    return bool(db.execute(text("""
+    has_fact = db.execute(text("""
         SELECT 1 FROM ad_campaign c JOIN ad_campaign_stat s ON s.campaign_id = c.id
          WHERE c.deal_id = :d AND s.source = ANY(:s) AND s.shows > 0 LIMIT 1"""),
-        {"d": deal_id, "s": list(COMBAT)}).first())
+        {"d": deal_id, "s": list(OWN)}).first()
+    if has_fact:
+        return True
+    # Креативы площадки без нашего факта (Купер): отчёт клиенту тоже возможен.
+    return bool(db.execute(text("""
+        SELECT 1 FROM ad_campaign c
+          JOIN ad_campaign_creative cr ON cr.campaign_id = c.id
+          JOIN ad_creative_stat s ON s.creative_id = cr.id
+         WHERE c.deal_id = :d AND s.shows > 0 LIMIT 1"""), {"d": deal_id}).first())
 
 
 def _creative_labels(db: Session, campaign_id: int) -> Dict[int, tuple]:
@@ -162,7 +202,7 @@ def build(db: Session, campaign_id: int, date_from: Optional[date] = None,
                      first=first_data_day(db, campaign_id), last=last,
                      date_from=date_from, date_to=date_to)
     d1, d2 = per_["from"], per_["to"]
-    src = list(COMBAT)
+    src = list(OWN)
 
     # ── площадки и дни: факт системы ────────────────────────────────────────
     rows = db.execute(text("""
@@ -174,14 +214,52 @@ def build(db: Session, campaign_id: int, date_from: Optional[date] = None,
           LEFT JOIN sales_publishers p ON p.id = pl.publisher_id
          WHERE s.campaign_id = :c AND s.source = ANY(:s) AND s.date BETWEEN :a AND :b
          GROUP BY 1, 2"""), {"c": campaign_id, "s": src, "a": d1, "b": d2}).mappings().all()
+    rows = [dict(r) for r in rows]
     # ── креативы: DSP-сырьё + разбивка Adfox ────────────────────────────────
     labels = _creative_labels(db, campaign_id)
     per: Dict[tuple, list] = dict(_dsp_creative_days(db, dsp_db, camp, d1, d2))
+    # Отчёт площадки по креативам (`ad_creative_stat`, файл Купера) ЗАМЕНЯЕТ пару
+    # «креатив × день», а не складывается с сырьём DSP (02.12.2026). Это один и тот же
+    # показ, посчитанный двумя системами: 27.11 у cr9 сырьё дало 1 784, отчёт площадки —
+    # 337, и сумма 2 121 уезжала в выгрузку клиенту. Ровно то же правило уже работает
+    # в отчёте РК (`rk_analysis.creative_days_of`) — иначе экран и Excel расходятся.
+    plat = db.execute(text("""
+        SELECT cr.id, s.date, s.shows, s.clicks FROM ad_creative_stat s
+          JOIN ad_campaign_creative cr ON cr.id = s.creative_id
+         WHERE cr.campaign_id = :c AND s.date BETWEEN :a AND :b"""),
+        {"c": campaign_id, "a": d1, "b": d2}).all()
+    covered = set()
+    plat_site_day: Dict[tuple, list] = defaultdict(lambda: [0, 0])
+    for cid, day, shows, clicks in plat:
+        per[(cid, day)] = [int(shows or 0), int(clicks or 0)]
+        covered.add((cid, day))
+        if cid in labels:
+            acc = plat_site_day[(labels[cid][2], day)]
+            acc[0] += int(shows or 0)
+            acc[1] += int(clicks or 0)
+
+    # Площадка-день по отчёту площадки: у Купера факта в `ad_campaign_stat` нет вовсе, и без
+    # этого его строки не доходили до итогов вовсе (02.12.2026, «отчёт в Excel не бьётся»).
+    if plat_site_day:
+        by_key = {(r["site"] or NO_PLACEMENT, r["date"]): r for r in rows}
+        for (site, day), v in plat_site_day.items():
+            r = by_key.get((site, day))
+            if r is None:
+                r = {"date": day, "site": site, "shows": 0, "clicks": 0,
+                     "adfox_shows": 0, "adfox_uniques": None}
+                rows.append(r)
+                by_key[(site, day)] = r
+            r["shows"] = v[0]
+            if not model:
+                r["clicks"] = v[1]
+
     for cid, day, shows, clicks in db.execute(text("""
         SELECT a.creative_id, a.date, a.shows, a.clicks FROM adfox_creative_stat a
           JOIN ad_campaign_creative cr ON cr.id = a.creative_id
          WHERE cr.campaign_id = :c AND a.date BETWEEN :a AND :b"""),
             {"c": campaign_id, "a": d1, "b": d2}).all():
+        if (cid, day) in covered:      # пара уже посчитана отчётом площадки
+            continue
         acc = per.setdefault((cid, day), [0, 0])
         acc[0] += shows or 0
         acc[1] += clicks or 0
@@ -203,8 +281,12 @@ def build(db: Session, campaign_id: int, date_from: Optional[date] = None,
     rest_keep = (1 - report_coef.mid_reach(settings)[0] / 100) * (1 - report_coef.mid_reach(settings)[1] / 100)
     pair_site_day: Dict[tuple, list] = defaultdict(lambda: [0, 0, 0, 0])
     pairs_at: Dict[tuple, list] = defaultdict(list)
+    # Креативы площадки за весь период: вес для остатка, у которого в этот день пар нет
+    # (у Купера данные за 27–30.11 пришли «руками», без разбивки по креативам).
+    site_weight: Dict[str, Dict[int, float]] = defaultdict(lambda: defaultdict(float))
     for (cid, day), v in per.items():
         pairs_at[(labels[cid][2], day)].append((cid, day))
+        site_weight[labels[cid][2]][cid] += v[0] or 0
         acc = pair_site_day[(labels[cid][2], day)]
         for i, x in enumerate(v):
             acc[i] += x or 0
@@ -222,7 +304,40 @@ def build(db: Session, campaign_id: int, date_from: Optional[date] = None,
     for r in rows:
         site, day, sh = r["site"] or NO_PLACEMENT, r["date"], r["shows"] or 0
         pv = pair_site_day.get((site, day), [0, 0, 0, 0])
+        # Обратный случай: пары креативов БОЛЬШЕ площадки-дня (у Купера 27.11 сырьё DSP дало
+        # 3 586, а день — 1 066, потому что остальное пришло ручной правкой). Ужимаем пары до
+        # дня, иначе блоки креативов в сумме больше итога на ту же разницу (02.12.2026).
+        keys_here = pairs_at.get((site, day), ())
+        if keys_here and pv[0] > sh:
+            weights = [max(per[k][0], 0) for k in keys_here]
+            for k, val in zip(keys_here, _spread_int(sh, weights)):
+                was = per[k][0]
+                if was and not model:
+                    per[k][1] *= val / was
+                per[k][0] = val
+            pv = pair_site_day[(site, day)] = [sh, pv[1], pv[2], pv[3]]
         rest = max(0, sh - pv[0])
+        # Остаток, не разнесённый по креативам (ручная правка объёма, верификатор, площадка
+        # без разбивки по дням): делим по фактическим долям того же дня. Без этого блоки
+        # креативов в сумме меньше итога — у Купера 27–30.11 данные пришли «руками», и в
+        # креативах их не было вовсе (владелец 02.12.2026).
+        if rest > 0:
+            keys = pairs_at.get((site, day)) or [(cid, day) for cid in site_weight.get(site, {})]
+            weights = [max(per[k][0], 0) for k in keys] if pairs_at.get((site, day)) \
+                else [max(site_weight[site][cid], 0) for cid, _ in keys]
+            shares = _spread_int(rest, weights)
+            ck_rest = (rest * settings["ctr_base"] / 100.0) if model \
+                else max(0.0, float(r["clicks"] or 0) - pv[1])
+            un_rest = (rest / freq_base) if freq_base else 0.0
+            wsum = float(sum(weights)) or 1.0
+            for k, add in zip(keys, shares):
+                acc = per.setdefault(k, [0, 0, 0, 0])   # дня у креатива могло не быть вовсе
+                acc[0] += add
+                part = add / wsum
+                if ck_rest:
+                    acc[1] += ck_rest * part
+                if un_rest:
+                    acc[2] += un_rest * part
         ck = (pv[1] + rest * settings["ctr_base"] / 100) if model else (r["clicks"] or 0)
         rest_un = rest / freq_base if freq_base else 0
         un_model = pv[2] + rest_un
