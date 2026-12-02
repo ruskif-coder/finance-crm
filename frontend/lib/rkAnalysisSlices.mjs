@@ -109,13 +109,16 @@ export function tableModel(ix, { slice, ids, days, drill }) {
     rows = bucketsOf(scopeDays, view).map(b => {
       const t = sumOf(ix, scopeIds, b.days), pv = planFor(ix, scopeIds, b.days)
       const d = wrDiff(t.wrOwn, t.wrPlaces ? t.wrVer : null)
-      return { id: b.key, label: b.key, days: b.days, dsp: t.dsp, adf: t.adf, fact: t.fact, plan: pv, pct: pv ? t.fact / pv * 100 : null,
+      return { id: b.key, label: b.key, days: b.days, dsp: t.dsp, adf: t.adf, pub: t.pub, fact: t.fact, plan: pv, pct: pv ? t.fact / pv * 100 : null,
         wr: t.wr, wrd: d, wrLevel: wrLevel(d, limit), clk: t.clk, ctr: t.fact ? t.clk / t.fact * 100 : null, uni: t.uni,
         off: t.off || null, spend: t.spend, cpm: cpmOf(ix, scopeIds, b.days),
         boost: view === 'day' ? (ix.boostPct && ix.boostPct[b.key]) || null : null,
         drill: view === 'day' && drill?.type !== 'placement' ? { type: 'day', id: b.key } : null }
     })
-    cols = [['label', view === 'day' ? 'День' : 'Неделя', 'date'], ['dsp', 'DSP', 'num'], ['adf', 'Adfox', 'num'], ['fact', 'Факт', 'num'],
+    // Колонка «Площадка» — только когда у РК есть показы по отчёту площадки (ручной ввод, Купер):
+    // пустой столбец в остальных сорока РК не нужен.
+    const pubCol = rows.some(r => (r.pub || 0) > 0) ? [['pub', 'Площадка', 'num']] : []
+    cols = [['label', view === 'day' ? 'День' : 'Неделя', 'date'], ['dsp', 'DSP', 'num'], ['adf', 'Adfox', 'num'], ...pubCol, ['fact', 'Факт', 'num'],
       ['plan', 'План', 'num'], ['pct', '% плана', 'pct'], ['wr', 'Weborama', 'num'], ['wrd', 'Δ WR', 'wrd'], ['clk', 'Клики', 'num'],
       ['ctr', 'CTR', 'ctr'], ['uni', 'Уники', 'num'], ['off', 'Предложено', 'num'], ['spend', 'Расход', 'rub'], ['cpm', 'CPM', 'rub']]
   } else if (view === 'placement') {
@@ -124,7 +127,7 @@ export function tableModel(ix, { slice, ids, days, drill }) {
       ? { id, label: ix.pById[id].domain, ...crRow(ix, r => own(r) && r.placement_id === id && sD.has(r.date)) }
       : { ...placementRow(id, scopeDays), drill: drill ? null : { type: 'placement', id, view: 'day' } })
     cols = own
-      ? [['label', 'Площадка', 'text'], ['fact', 'Показы DSP', 'num'], ['clk', 'Клики', 'num'], ['ctr', 'CTR', 'ctr'], ['uni', 'Уники', 'num'], ['off', 'Предложено', 'num'], ['spend', 'Расход', 'rub'], ['cpm', 'CPM', 'rub']]
+      ? [['label', 'Площадка', 'text'], ['fact', 'Показы', 'num'], ['clk', 'Клики', 'num'], ['ctr', 'CTR', 'ctr'], ['uni', 'Уники', 'num'], ['off', 'Предложено', 'num'], ['spend', 'Расход', 'rub'], ['cpm', 'CPM', 'rub']]
       : [['label', 'Площадка', 'text'], ['status', 'Код', 'text'], ['share', 'Доля', 'pct1'], ['plan', 'План к дате', 'num'], ['fact', 'Факт', 'num'],
         ['pct', '% плана', 'pct'], ['wr', 'Weborama', 'num'], ['wrd', 'Δ WR', 'wrd'], ['clk', 'Клики', 'num'], ['ctr', 'CTR', 'ctr'],
         ['uni', 'Уники', 'num'], ['off', 'Предложено', 'num'], ['offPct', 'Взято', 'pct'], ['spend', 'Расход', 'rub'], ['cpm', 'CPM', 'rub']]
@@ -134,7 +137,7 @@ export function tableModel(ix, { slice, ids, days, drill }) {
       .map(n => ({ id: n, label: `№${n} · ${sets[n]}`, ...crRow(ix, r => r.set_no === n && only.has(r.placement_id) && sD.has(r.date)),
         drill: drill ? null : { type: 'creative', id: n } }))
       .filter(r => r.fact > 0)
-    cols = [['label', 'Комплект', 'text'], ['pl', 'Площадок', 'num'], ['fact', 'Показы DSP', 'num'], ['clk', 'Клики', 'num'], ['ctr', 'CTR', 'ctr'],
+    cols = [['label', 'Комплект', 'text'], ['pl', 'Площадок', 'num'], ['fact', 'Показы', 'num'], ['clk', 'Клики', 'num'], ['ctr', 'CTR', 'ctr'],
       ['uni', 'Уники', 'num'], ['off', 'Предложено', 'num'], ['spend', 'Расход', 'rub'], ['cpm', 'CPM', 'rub']]
   } else if (view === 'group') {
     const only = drill?.type === 'placement' ? new Set([drill.id]) : sI
@@ -145,7 +148,7 @@ export function tableModel(ix, { slice, ids, days, drill }) {
         ...crRow(ix, r => r.group === g && only.has(r.placement_id) && sD.has(r.date)),
         drill: drill ? null : { type: 'group', id: g } }
     }).filter(r => r.fact > 0)
-    cols = [['label', 'Группа', 'text'], ['sets', 'Креативы', 'text'], ['pl', 'Площадок', 'num'], ['fact', 'Показы DSP', 'num'], ['clk', 'Клики', 'num'],
+    cols = [['label', 'Группа', 'text'], ['sets', 'Креативы', 'text'], ['pl', 'Площадок', 'num'], ['fact', 'Показы', 'num'], ['clk', 'Клики', 'num'],
       ['ctr', 'CTR', 'ctr'], ['uni', 'Уники', 'num'], ['off', 'Предложено', 'num'], ['spend', 'Расход', 'rub'], ['cpm', 'CPM', 'rub']]
   } else {
     const keys = new Set()
@@ -155,12 +158,12 @@ export function tableModel(ix, { slice, ids, days, drill }) {
       return { id: k, set: `№${n}`, label: ix.pById[id].domain, ...crRow(ix, r => r.set_no === n && r.placement_id === id && sD.has(r.date)),
         drill: { type: 'placement', id, view: 'creative' } }
     })
-    cols = [['set', 'Комплект', 'text'], ['label', 'Площадка', 'text'], ['fact', 'Показы DSP', 'num'], ['clk', 'Клики', 'num'], ['ctr', 'CTR', 'ctr'],
+    cols = [['set', 'Комплект', 'text'], ['label', 'Площадка', 'text'], ['fact', 'Показы', 'num'], ['clk', 'Клики', 'num'], ['ctr', 'CTR', 'ctr'],
       ['uni', 'Уники', 'num'], ['off', 'Предложено', 'num'], ['spend', 'Расход', 'rub'], ['cpm', 'CPM', 'rub']]
   }
   // Итог считается из своих сумм, а не складывает проценты строк.
   const tot = {}
-  ;['dsp', 'adf', 'fact', 'plan', 'wr', 'clk', 'off', 'spend', 'uni'].forEach(k => { tot[k] = rows.reduce((a, r) => a + (r[k] || 0), 0) })
+  ;['dsp', 'adf', 'pub', 'fact', 'plan', 'wr', 'clk', 'off', 'spend', 'uni'].forEach(k => { tot[k] = rows.reduce((a, r) => a + (r[k] || 0), 0) })
   tot.pct = tot.plan ? tot.fact / tot.plan * 100 : null
   const allT = sumOf(ix, scopeIds, scopeDays)
   tot.wrd = wrDiff(allT.wrOwn, allT.wrPlaces ? allT.wrVer : null)

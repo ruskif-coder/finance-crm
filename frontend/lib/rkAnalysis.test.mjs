@@ -262,3 +262,24 @@ test('разрез «по группам» складывает креативы
   assert.equal(dr.view, 'placement')
   assert.deepEqual(dr.rows.map(r => [r.label, r.fact]), [['a.ru', 3000]])
 })
+
+// Ручной отчёт площадки (Купер, источник `manual`): наш факт, но не наш счётчик.
+// Показ идёт в «Факт» и в «Расход», в сверку с Weborama — нет (02.12.2026).
+test('показы площадки по её отчёту — в факт и расход, но не в сверку с Weborama', () => {
+  const d = fixture()
+  d.stat.push({ placement_id: 2, date: day(1), source: 'manual', shows: 400, clicks: 4 })
+  const ix = indexData(d)
+  const t = sumOf(ix, [1, 2], [day(1)])
+  assert.equal(t.pub, 400)
+  assert.equal(t.fact, 1900)                      // 1000 DSP + 500 Adfox + 400 площадки
+  assert.equal(t.wrOwn, 1500)                     // сверка — только DSP + Adfox
+  assert.equal(t.clk, 14)                         // клики площадки тоже наши
+  assert.equal(Math.round(t.spend * 100) / 100, 244)   // 1000×100/1000 + 900×160/1000
+  const k = kpis(ix, [1, 2])
+  assert.equal(k.pub, 400)
+  const m = tableModel(ix, { slice: 'day', ids: [1, 2], days: ix.days })
+  assert.ok(m.cols.some(c => c.key === 'pub'), 'колонка «Площадка» появилась')
+  assert.equal(m.tot.pub, 400)
+  assert.equal(m.rows[0].pub, 400)
+})
+

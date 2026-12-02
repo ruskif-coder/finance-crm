@@ -36,6 +36,7 @@ docker exec finance_backend python -m scripts.<имя> [аргументы]
 | `mp_build_template.py` | генератор стартового Excel-шаблона медиаплана |
 | `mp_tokenize_template.py` | обратная сборка: выгрузка МП → шаблон с токенами |
 | `load_sales_from_xlsm.py` | шаг 2 импорта продаж из «Дашборд по продажам.xlsm» |
+| `load_publisher_creative_stat.py` | суточный отчёт площадки по креативам (xlsx Купера) → `ad_creative_stat`; креатив находится по `ms_title`, повторный запуск не удваивает |
 
 Удалены 03.10.2026 вместе с интеграцией (Битрикс больше не источник): `import_new_deals.py`
 (довоз новых сделок из Битрикса), `load_pipeline_stages.py` (первичная загрузка воронок и

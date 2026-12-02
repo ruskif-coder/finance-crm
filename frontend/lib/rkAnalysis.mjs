@@ -22,19 +22,22 @@ export function flightDays(head) {
   return out
 }
 
-/** Индекс: площадка → день → {dsp, adf, wr, clk, off, uni}; креативы; события с датой. */
+/** Индекс: площадка → день → {dsp, adf, pub, wr, clk, off, uni}; креативы; события с датой.
+ *  `pub` — показы площадки по её собственному отчёту (источник `manual` в ad_campaign_stat): это наш
+ *  факт, но не наш счётчик, поэтому отдельная корзина — в сверку с Weborama она не идёт. */
 export function indexData(d) {
   const days = flightDays(d.head)
   const asOf = d.head.as_of
   const P = {}
   const pById = {}
   d.placements.forEach(p => { P[p.id] = {}; pById[p.id] = p })
-  const cell = (pid, dt) => (P[pid][dt] = P[pid][dt] || { dsp: 0, adf: 0, wr: 0, clk: 0, off: 0, uni: 0 })
+  const cell = (pid, dt) => (P[pid][dt] = P[pid][dt] || { dsp: 0, adf: 0, pub: 0, wr: 0, clk: 0, off: 0, uni: 0 })
   d.stat.forEach(r => {
     if (!P[r.placement_id] || r.date > asOf) return
     const c = cell(r.placement_id, r.date)
     if (r.source === 'dsp') { c.dsp += r.shows; c.clk += r.clicks || 0; c.off += r.offered || 0 }
     else if (r.source === 'adfox') { c.adf += r.shows; c.clk += r.clicks || 0 }
+    else if (r.source === 'manual') { c.pub += r.shows; c.clk += r.clicks || 0 }
     else if (r.source === 'weborama') c.wr += r.shows
   })
   ;(d.model_uniques || []).forEach(r => { if (P[r.placement_id] && r.date <= asOf) cell(r.placement_id, r.date).uni += r.uniques })
@@ -59,21 +62,22 @@ export const elapsedDays = (ix) => ix.days.filter(x => x <= ix.asOf)
 
 /** Сумма по набору площадок и дней. `wrOwn/wrVer` — СОПОСТАВИМЫЕ: только площадки, у которых за эти дни есть и наш факт, и WR. */
 export function sumOf(ix, pids, dates) {
-  const t = { dsp: 0, adf: 0, wr: 0, clk: 0, off: 0, offDsp: 0, spend: 0, priced: 0, uni: 0, wrOwn: 0, wrVer: 0, wrPlaces: 0 }
+  const t = { dsp: 0, adf: 0, pub: 0, wr: 0, clk: 0, off: 0, offDsp: 0, spend: 0, priced: 0, uni: 0, wrOwn: 0, wrVer: 0, wrPlaces: 0 }
   pids.forEach(id => {
     let own = 0, ver = 0
     const cpm = ix.pById[id]?.cpm
     dates.forEach(dt => {
       const c = ix.P[id]?.[dt]
       if (!c) return
-      t.dsp += c.dsp; t.adf += c.adf; t.wr += c.wr; t.clk += c.clk; t.off += c.off; t.uni += c.uni
+      t.dsp += c.dsp; t.adf += c.adf; t.pub += c.pub || 0; t.wr += c.wr; t.clk += c.clk; t.off += c.off; t.uni += c.uni
       if (c.off) t.offDsp += c.dsp
-      if (cpm) { t.spend += (c.dsp + c.adf) * cpm / 1000; t.priced += c.dsp + c.adf }
+      if (cpm) { t.spend += (c.dsp + c.adf + (c.pub || 0)) * cpm / 1000; t.priced += c.dsp + c.adf + (c.pub || 0) }
+      // В сверку с Weborama идёт только НАШ счётчик (DSP + Adfox): показы площадки по её отчёту — другое измерение.
       own += c.dsp + c.adf; ver += c.wr
     })
     if (own > 0 && ver > 0) { t.wrOwn += own; t.wrVer += ver; t.wrPlaces += 1 }
   })
-  t.fact = t.dsp + t.adf
+  t.fact = t.dsp + t.adf + t.pub
   return t
 }
 
@@ -107,7 +111,7 @@ export function kpis(ix, pids) {
   const plan = planTotal(ix, pids)
   const forecast = E ? (REST ? t.fact / E * D : t.fact) : null
   return {
-    plan, fact: t.fact, dsp: t.dsp, adf: t.adf, wr: t.wr, clicks: t.clk, spend: t.spend, uni: t.uni,
+    plan, fact: t.fact, dsp: t.dsp, adf: t.adf, pub: t.pub, wr: t.wr, clicks: t.clk, spend: t.spend, uni: t.uni,
     forecast, under: forecast == null ? null : Math.max(0, plan - forecast),
     need: REST ? Math.max(0, plan - t.fact) / REST : null,
     avg: E ? t.fact / E : null, days: D, elapsed: E, rest: REST,

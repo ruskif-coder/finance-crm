@@ -2,7 +2,7 @@
 """«Разбор РК» (11.10.2026): сервер отдаёт данные в мелком зерне, правила — общие с остальной системой.
 Проверяем права (как у дашборда трафика), ответы на кривой ввод, состав ответа на живой РК стенда,
 выгрузку среза и то, что уники модели те же, что в отчёте клиенту."""
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -68,7 +68,9 @@ def test_payload_is_fine_grained_and_cut_at_the_fact_date(client, code):
     assert {"head", "placements", "stat", "model_uniques", "creative_days", "events", "checks", "prev"} <= set(d)
     as_of = d["head"]["as_of"]
     assert all(r["date"] <= as_of for r in d["stat"])
-    assert {r["source"] for r in d["stat"]} <= {"dsp", "adfox", "weborama"}
+    # `manual` — ручной ввод площадки (отчёт Купера): такой же наш факт, просто не боевой.
+    # Пока его здесь не было, отчёт по РК показывал меньше дашборда на всю ручную часть.
+    assert {r["source"] for r in d["stat"]} <= {"dsp", "adfox", "manual", "weborama"}
     pids = {p["id"] for p in d["placements"]}
     assert all(r["placement_id"] in pids for r in d["stat"])
     assert d["head"]["wr_limit"] > 0
@@ -236,4 +238,39 @@ def test_finished_report_plan_ignores_the_fact_even_when_it_is_known(monkeypatch
         got = sum(p["plan_show"] for p in A.placements_of(db, cid))
         assert got <= plan * 1.001 + len(ids), f"план в отчёте {got:.0f} при плане РК {plan:.0f} — взят факт"
     finally:
+        db.close()
+
+
+def test_publisher_creative_rows_reach_the_report():
+    """Отчёт площадки по креативам (`ad_creative_stat`) доходит до блоков «Креатив №N».
+
+    У Купера нет сырья DSP, и до 02.12.2026 функция возвращала пусто на всю РК — блоки креативов
+    показывали только DSP (`adfox_creative_stat` не годится: там нет источника, строки Купера
+    стали бы неотличимы от Adfox). Строка источника ЗАМЕНЯЕТ сырьё за ту же пару, а не
+    складывается: одно и то же число, посчитанное двумя системами.
+    """
+    db = SessionLocal()
+    try:
+        row = db.execute(text("""
+            SELECT c.id, d.code FROM ad_campaign c JOIN sales_deals d ON d.id = c.deal_id
+             WHERE EXISTS (SELECT 1 FROM ad_campaign_creative cr WHERE cr.campaign_id = c.id)
+             ORDER BY c.id DESC LIMIT 1""")).first()
+        if row is None:
+            pytest.skip("на стенде нет РК с креативами")
+        head = A.head_of(db, row[1])
+        cid = db.execute(text("SELECT id FROM ad_campaign_creative WHERE campaign_id = :c ORDER BY id LIMIT 1"),
+                         {"c": head["id"]}).scalar()
+        day = head["date_start"] or date.today()
+        db.execute(text("""
+            INSERT INTO ad_creative_stat (creative_id, date, source, shows, clicks, uniques)
+            VALUES (:c, :d, 'manual', 4321, 43, 432)
+            ON CONFLICT (creative_id, date, source) DO UPDATE SET shows = 4321"""), {"c": cid, "d": day})
+        db.flush()
+        rows = A.creative_days_of(db, None, head, day + timedelta(days=1))
+        mine = [r for r in rows if r["shows"] == 4321]
+        assert mine, "строка отчёта площадки не дошла до creative_days"
+        assert {"date", "placement_id", "set_no", "shows", "clicks", "spend"} <= set(mine[0])
+        assert "creative_id" not in mine[0], "служебный ключ не должен уезжать в ответ"
+    finally:
+        db.rollback()
         db.close()

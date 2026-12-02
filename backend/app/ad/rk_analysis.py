@@ -5,7 +5,9 @@
 страница (`frontend/lib/rkAnalysis.mjs`): так выключение площадки пересчитывает всё мгновенно.
 Здесь нет своих правил — только сбор из того, что уже считается в системе:
 
-* факт площадка × день × источник — `ad_campaign_stat` (DSP, Adfox, Weborama; `offered` с 06.10);
+* факт площадка × день × источник — `ad_campaign_stat` (DSP, Adfox, Weborama; `offered` с 06.10).
+  Источники — ВСЕ наши (`fact_sources`, включая ручной ввод площадки: отчёт Купера лежит как `manual`),
+  иначе отчёт показывал меньше дашборда: за 28–30.11.2026 у Купера другого факта нет вовсе;
 * креатив × день с расходом — сырьё DSP `dsp_stat_raw` через `stat_store.hash_map`;
 * уники — модель SIMB ID, та же, что в «Отчёте клиенту с поправкой» (`client_report.build(model=True)`):
   коэффициенты пары «площадка × креатив» за день фиксируются разово, поэтому страница и Excel клиенту
@@ -26,7 +28,7 @@ from typing import Dict, List, Optional
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.ad.stat_sources import COMBAT, VERIFIER, goal_limit
+from app.ad.stat_sources import VERIFIER, fact_sources, goal_limit
 
 TECH = "tech"
 # действие журнала → вид события на оси
@@ -106,15 +108,24 @@ def _plans_without_boost(db: Session, campaign_id: int) -> Dict[int, float]:
 
 
 def stat_of(db: Session, campaign_id: int, until: date) -> List[dict]:
-    """Факт площадка × день × источник (наш боевой факт и верификатор)."""
+    """Факт площадка × день × источник (весь наш факт и верификатор).
+
+    Набор источников — `fact_sources()` (тот же, что у дашборда), а не `COMBAT`: ручной ввод
+    площадки (`manual`, отчёт Купера) — такой же наш факт, только не боевой. Пока здесь стоял
+    `COMBAT`, отчёт по РК 5T7LXJ показывал 454 410 при 497 118 на дашборде: 42 708 показов
+    Купера за 27–30.11.2026 не попадали ни в площадку, ни в день, ни в шапку (02.12.2026).
+    """
     rows = db.execute(text("""
         SELECT placement_id, date, source, shows, clicks, uniques, offered FROM ad_campaign_stat
          WHERE campaign_id = :c AND placement_id IS NOT NULL AND date <= :u AND source = ANY(:s)
          ORDER BY date, placement_id"""),
-        {"c": campaign_id, "u": until, "s": list(COMBAT) + list(VERIFIER)}).mappings().all()
+        {"c": campaign_id, "u": until, "s": list(fact_sources()) + list(VERIFIER)}).mappings().all()
     out = []
     for r in rows:
-        src = "weborama" if r["source"] in VERIFIER else ("dsp" if r["source"] in ("dsp", "ms") else "adfox")
+        src = ("weborama" if r["source"] in VERIFIER
+               else "dsp" if r["source"] in ("dsp", "ms")
+               else "manual" if r["source"] == "manual"
+               else "adfox")
         out.append({"placement_id": r["placement_id"], "date": _iso(r["date"]), "source": src,
                     "shows": int(r["shows"] or 0), "clicks": int(r["clicks"] or 0),
                     "uniques": r["uniques"], "offered": r["offered"]})
@@ -122,31 +133,58 @@ def stat_of(db: Session, campaign_id: int, until: date) -> List[dict]:
 
 
 def creative_days_of(db: Session, dsp_db, head: dict, until: date) -> List[dict]:
-    """Креатив × день из сырья DSP: показы, клики, расход, предложено. Нет сырья — пусто."""
-    if dsp_db is None or not head.get("ms_campaign_xxhash"):
-        return []
-    from app.dsp import stat_store
-    from app.dsp.client import PROD, MsClient
-    cl = MsClient(contour=PROD)
-    hmap = stat_store.hash_map(db, dsp_db, [head["id"]], contour=cl.contour, partner=cl.partner_xxhash)
+    """Креатив × день: сырьё DSP плюс отчёт площадки по креативам (`ad_creative_stat`).
+
+    Отчёт площадки (`source = 'manual'`, файл Купера) ЗАМЕНЯЕТ сырьё DSP за ту же пару
+    «креатив × день», а не складывается с ним: это один и тот же показ, посчитанный двумя
+    системами. 27.11.2026 у cr9 сырьё дало 1 784, отчёт Купера — 337; сложение показало бы
+    2 121 там, где показов было 337.
+    """
     labels = {r[0]: (r[1], r[2], r[3], r[4]) for r in db.execute(text("""
         SELECT cr.id, cr.placement_id, coalesce(cs.no, cr.creative_no), cs.title, cs.report_group
           FROM ad_campaign_creative cr LEFT JOIN launch_prep_creative_set cs ON cs.id = cr.root_set_id
          WHERE cr.campaign_id = :c"""), {"c": head["id"]}).all()}
     out = []
-    for day, cr, shows, clicks, spend, offered in dsp_db.execute(text("""
-        SELECT (ts AT TIME ZONE 'Europe/Moscow')::date, ms_creative_xxhash, shows, clicks, spend, offered
-          FROM dsp_stat_raw
-         WHERE ms_campaign_xxhash = :h AND ms_source_key IS NULL AND ms_creative_xxhash IS NOT NULL
-           AND (ts AT TIME ZONE 'Europe/Moscow')::date <= :u"""),
-            {"h": head["ms_campaign_xxhash"].upper(), "u": until}).all():
-        rid = hmap.rows.get((cr or "").upper())
-        if rid is None or rid not in labels:
-            continue
-        pid, no, title, grp = labels[rid]
-        out.append({"date": _iso(day), "placement_id": pid, "set_no": no, "set_title": title or "", "group": grp,
-                    "shows": int(shows or 0), "clicks": int(clicks or 0),
-                    "spend": float(spend) if spend is not None else 0.0, "offered": offered})
+    # Сырьё DSP есть не у всякой площадки: у внешней (Купер) его нет вовсе, и раньше функция
+    # возвращала пусто на всю РК, хотя отчёт площадки лежал в базе.
+    if dsp_db is not None and head.get("ms_campaign_xxhash"):
+        from app.dsp import stat_store
+        from app.dsp.client import PROD, MsClient
+        cl = MsClient(contour=PROD)
+        hmap = stat_store.hash_map(db, dsp_db, [head["id"]], contour=cl.contour, partner=cl.partner_xxhash)
+        for day, cr, shows, clicks, spend, offered in dsp_db.execute(text("""
+            SELECT (ts AT TIME ZONE 'Europe/Moscow')::date, ms_creative_xxhash, shows, clicks, spend, offered
+              FROM dsp_stat_raw
+             WHERE ms_campaign_xxhash = :h AND ms_source_key IS NULL AND ms_creative_xxhash IS NOT NULL
+               AND (ts AT TIME ZONE 'Europe/Moscow')::date <= :u"""),
+                {"h": head["ms_campaign_xxhash"].upper(), "u": until}).all():
+            rid = hmap.rows.get((cr or "").upper())
+            if rid is None or rid not in labels:
+                continue
+            pid, no, title, grp = labels[rid]
+            out.append({"creative_id": rid, "date": _iso(day), "placement_id": pid, "set_no": no,
+                        "set_title": title or "", "group": grp,
+                        "shows": int(shows or 0), "clicks": int(clicks or 0),
+                        "spend": float(spend) if spend is not None else 0.0, "offered": offered})
+    pub = db.execute(text("""
+        SELECT cr.id AS creative_id, s.date, cr.placement_id,
+               coalesce(cs.no, cr.creative_no) AS set_no, cs.title, cs.report_group AS grp,
+               s.shows, s.clicks
+          FROM ad_creative_stat s
+          JOIN ad_campaign_creative cr ON cr.id = s.creative_id
+          LEFT JOIN launch_prep_creative_set cs ON cs.id = cr.root_set_id
+         WHERE cr.campaign_id = :c AND s.date <= :u
+         ORDER BY s.date, cr.id"""), {"c": head["id"], "u": until}).mappings().all()
+    if pub:
+        covered = {(r["creative_id"], r["date"]) for r in pub}
+        out = [r for r in out if (r["creative_id"], r["date"]) not in covered]
+        for r in pub:
+            out.append({"creative_id": r["creative_id"], "date": _iso(r["date"]), "placement_id": r["placement_id"],
+                        "set_no": r["set_no"], "set_title": r["title"] or "", "group": r["grp"],
+                        "shows": int(r["shows"] or 0), "clicks": int(r["clicks"] or 0),
+                        "spend": 0.0, "offered": None})
+    for r in out:
+        r.pop("creative_id", None)   # служебный ключ сопоставления, наружу не нужен
     return out
 
 
@@ -249,7 +287,7 @@ def prev_options(db: Session, head: dict) -> List[dict]:
            AND EXISTS (SELECT 1 FROM ad_campaign_stat s WHERE s.campaign_id = c.id AND s.source = ANY(:own) AND s.shows > 0)
          ORDER BY c.date_start DESC, c.id DESC LIMIT 12"""),
         {"a": head["advertiser_id"], "b": head["brand_id"], "c": head["id"], "s": head["date_start"],
-         "own": list(COMBAT)}).mappings().all()
+         "own": list(fact_sources())}).mappings().all()
     return [{"campaign_id": r["id"], "code": r["code"], "title": r["title"],
              "date_start": _iso(r["date_start"]), "date_end": _iso(r["date_end"])} for r in rows]
 
@@ -265,7 +303,7 @@ def prev_flight(db: Session, campaign_id: int) -> Optional[dict]:
           FROM ad_campaign_stat s JOIN ad_campaign_placement p ON p.id = s.placement_id
           JOIN sales_publishers pb ON pb.id = p.publisher_id
          WHERE s.campaign_id = :c AND s.source = ANY(:s) GROUP BY 1, 2, 3"""),
-        {"c": campaign_id, "s": list(COMBAT) + list(VERIFIER)}).mappings().all()
+        {"c": campaign_id, "s": list(fact_sources()) + list(VERIFIER)}).mappings().all()
     length = (h["date_end"] - h["date_start"]).days + 1 if h["date_end"] else None
     return {"campaign_id": campaign_id, "plan_show": float(h["plan_show"] or 0), "length": length,
             "stat": [{"domain": r["domain"], "day_no": (r["date"] - h["date_start"]).days + 1,

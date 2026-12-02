@@ -10,7 +10,8 @@ const btnL = { display: 'inline-flex', alignItems: 'center', gap: 7, height: 32,
 export default function RkHead({ head, k, partial, ix, checks, onExport, exporting }) {
   const items = [
     ['План', nf(k.plan), 'var(--text-primary)', 'показов на флайт', 'сумма планов включённых площадок' + partial],
-    ['Факт', nf(k.fact), 'var(--income-fg)', pf(k.plan ? k.fact / k.plan * 100 : null) + ' плана', `DSP ${nf(k.dsp)} · Adfox ${nf(k.adf)}`],
+    ['Факт', nf(k.fact), 'var(--income-fg)', pf(k.plan ? k.fact / k.plan * 100 : null) + ' плана',
+      `DSP ${nf(k.dsp)} · Adfox ${nf(k.adf)}${k.pub ? ' · Площадка ' + nf(k.pub) : ''}`],
     ['Прогноз', nf(k.forecast), 'var(--accent)', pf(k.plan && k.forecast ? k.forecast / k.plan * 100 : null, 0) + ' плана',
       k.rest ? `темп ${nf(k.avg)}/дн × ${k.days} дн.` : 'флайт закрыт — прогноз равен факту'],
     ['Недокрут', k.under ? '−' + nf(k.under) : '0', k.under ? 'var(--danger-fg)' : 'var(--income-fg)',
