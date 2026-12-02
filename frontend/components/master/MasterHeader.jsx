@@ -86,7 +86,16 @@ export default function MasterHeader({ m, locked, busy, onAdd, onRemove, canEdit
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" aria-hidden><path d="M6 6l12 12M18 6L6 18" /></svg></button>}</span>
         </div>
       ))}
-      {!locked && (
+      {/* Стартовый пакет — одна сделка, объединения нет (владелец 02.11.2026). Раньше здесь
+          висел «+ сделка» с пустым списком кандидатов и без причины: человек не понимал,
+          почему добавить некого. Говорим словами и отправляем туда, где объединение есть. */}
+      {!locked && m.issued_at_start && (
+        <div style={{ paddingTop: 9, fontSize: 12, color: 'var(--text-muted)', maxWidth: 620, lineHeight: 1.5 }}>
+          Пакет со стартовым ДС: одна сделка — один ДС, объединение недоступно.
+          Чтобы собрать несколько сделок, отправьте их в ДО из карточки сделки — там создаётся обычный пакет.
+        </div>
+      )}
+      {!locked && !m.issued_at_start && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, paddingTop: 9 }}>
           <span data-pop-root style={{ position: 'relative', display: 'inline-flex' }}>
             <button type="button" disabled={busy} onClick={() => setPop(p => !p)}
