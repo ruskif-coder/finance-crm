@@ -104,8 +104,7 @@ function Docs({ d, now, links }) {
               {/* PNG (владелец 02.12.2026): снимок «расхлопа» одним форматом у всех — 1600 px,
                   имя файла с сервера: бренд + период кампании */}
               {/* клик = скачать + положить в буфер (владелец 02.12.2026); кэш не держим — нужно один раз */}
-              <BusyAct label="PNG" title="Скачать картинку и скопировать её в буфер — шапка, цифры, дни, итоги, динамика" style={ACT}
-                run={() => downloadAndCopy(`/sales/deals/${d.id}/campaign.png`)} />
+              <PngAct dealId={d.id} />
               <BusyAct label="XLS" title="Отчёт клиенту в Excel — весь флайт" style={ACT}
                 run={() => downloadBlob(reportUrl(d.id))} />   {/* имя — с сервера: «…_по_<последний день данных>» */}
               <ReportDates dealId={d.id} startDate={d.report_from} groups={d.report_groups || []} style={{ ...ACT, padding: 0, width: 26 }} />
@@ -209,7 +208,20 @@ function NowBody({ now, err, row, d, canEdit, onAction, onSnooze, onReload, wide
  * `layout="row"` — расхлоп строки в три колонки; `layout="modal"` — модалка режима «Карточки» (экран 12 хендоффа v5): слева
  * «Сейчас» и «Последнее», справа команда, медиаплан и документы, деньги. Части одни и те же.
  */
-export default function DealNow({ row, deal, canEdit, onAction, onSnooze, onReload, wide = true, layout = 'row' }) {
+export default /** PNG-кнопка отчёта: свой отказ показываем строкой рядом, а не модалкой браузера. */
+function PngAct({ dealId }) {
+  const [err, setErr] = useState('')
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      <BusyAct label="PNG" title="Скачать картинку и скопировать её в буфер — шапка, цифры, дни, итоги, динамика"
+        style={ACT}
+        run={() => { setErr(''); return downloadAndCopy(`/sales/deals/${dealId}/campaign.png`, '', setErr) }} />
+      {err ? <span style={{ fontSize: 10.5, color: 'var(--danger-fg)' }}>{err}</span> : null}
+    </span>
+  )
+}
+
+function DealNow({ row, deal, canEdit, onAction, onSnooze, onReload, wide = true, layout = 'row' }) {
   const modal = layout === 'modal'
   const [now, setNow] = useState(null)
   const [hist, setHist] = useState(null)

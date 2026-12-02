@@ -51,7 +51,7 @@ export async function downloadFile(url, name, onError) {
     // так выгрузка ДС молчала бы о незаполненных реквизитах подписанта.
     let msg = 'Не удалось скачать файл'
     try { msg = JSON.parse(await e.response.data.text()).detail || msg } catch (_) { /* тело не JSON */ }
-    if (onError) onError(msg); else alert(msg)
+    if (onError) onError(msg); else console.error('Скачивание:', msg)
     return false
   }
 }
@@ -72,7 +72,7 @@ export async function downloadAndCopy(url, name, onError) {
     if (canCopy) {
       copied = navigator.clipboard.write([
         new ClipboardItem({ 'image/png': p.then(r => r.data) }),
-      ])
+      ]).catch(() => null)      // отказ буфера не должен всплывать ошибкой страницы
     }
   } catch (_) { copied = null }        // нет ClipboardItem или отказ политики — не беда
 
@@ -84,7 +84,7 @@ export async function downloadAndCopy(url, name, onError) {
   } catch (e) {
     let msg = 'Не удалось скачать файл'
     try { msg = JSON.parse(await e.response.data.text()).detail || msg } catch (_) { /* тело не JSON */ }
-    if (onError) onError(msg); else alert(msg)
+    if (onError) onError(msg); else console.error('Скачивание:', msg)
     return false
   }
 }
