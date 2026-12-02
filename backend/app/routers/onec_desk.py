@@ -339,7 +339,12 @@ def desk_upd_xml(kit_id: int, db: Session = Depends(get_db), user: User = Depend
     from app.onec_desk import board as BD
     req = BD.request_for(db, m, k) or {"contract": {"no": None}, "basis": None}
     try:
-        return XP.parse(OF.read(OF.get(db, m, k, xml["id"])), req["contract"]["no"], req["basis"])
+        raw = OF.read(OF.get(db, m, k, xml["id"]))
+        out = XP.parse(raw, req["contract"]["no"], req["basis"])
+        # строки документа — отдельно от parse(): экран сверяет строки XML со строками ДС (`xmlCheck`), а `parse`
+        # отдаёт только реквизиты. Без этого экран видел 0 строк и блокировал внесение (01.12.2026, M-0004).
+        out["lines"] = (XP.upd_document(raw) or {}).get("lines") or []
+        return out
     except SV.DeskError as e:
         _err(e)
 

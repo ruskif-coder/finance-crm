@@ -36,15 +36,39 @@ def _ds(db: Session, deal_id: int) -> list:
 
 
 def _kits(db: Session, deal_id: int) -> list:
+    """Комплекты пакета, к которому относится сделка.
+
+    Правило (перепроверено 01.12.2026): комплект принадлежит **мастер-сделке**, а не отдельной сделке. Разбивка
+    `master_deal_upds.deals` — только уточнение доли, когда она известна. Если разбивки нет (комплекты до 13.11.2026),
+    комплект всё равно показываем: он существует и сделка участвует в пакете. Долю в этом случае не выдумываем:
+    у пакета из одной сделки она равна сумме комплекта, у пакета из нескольких — неизвестна (`split_unknown`)."""
     from app.onec_desk import files as OF
     from app.master_deal.models import MasterDeal, MasterDealUpd
+    mids = [r[0] for r in db.execute(text("SELECT master_deal_id FROM master_deal_items WHERE deal_id = :d"),
+                                     {"d": deal_id})]
+    if not mids:
+        return []
+    deals_in_master = {m: [r[0] for r in db.execute(
+        text("SELECT deal_id FROM master_deal_items WHERE master_deal_id = :m"), {"m": m})] for m in mids}
     rows = (db.query(MasterDealUpd, MasterDeal.code)
             .join(MasterDeal, MasterDeal.id == MasterDealUpd.master_deal_id)
-            .filter(MasterDealUpd.deals.contains([{"deal_id": deal_id}]))
+            .filter(MasterDealUpd.master_deal_id.in_(mids))
             .order_by(MasterDeal.id, MasterDealUpd.upd_no).all())
     out = []
     for k, code in rows:
-        share = next((x for x in k.deals if x.get("deal_id") == deal_id), {})
+        deals = k.deals or []
+        share = next((x for x in deals if x.get("deal_id") == deal_id), None)
+        if deals and share is None:
+            continue                     # комплект собран из строк других сделок пакета
+        alone = len(deals_in_master.get(k.master_deal_id, [])) == 1
+        split_unknown = not deals
+        total_gross = r2(k.onec_gross if k.onec_gross is not None else k.gross or 0)
+        if share:
+            share_net, share_gross = r2(share.get("net") or 0), r2(share.get("gross") or 0)
+        elif split_unknown and alone:
+            share_net, share_gross = r2(k.net or 0), total_gross   # пакет из одной сделки — комплект целиком её
+        else:
+            share_net = share_gross = None                          # доля неизвестна: не приписываем сделке
         m = db.get(MasterDeal, k.master_deal_id)
         files = OF.files_of(db, m, k)
         out.append({
@@ -52,9 +76,9 @@ def _kits(db: Session, deal_id: int) -> list:
             "invoice_no": k.onec_invoice_no, "invoice_date": k.onec_invoice_date,
             "upd_no_1c": k.onec_upd_no, "upd_date": k.onec_upd_date,
             "in_1c": k.onec_state == "внесён", "sign_state": k.sign_state,
-            "share_net": r2(share.get("net") or 0), "share_gross": r2(share.get("gross") or 0),
-            "total_gross": r2(k.onec_gross if k.onec_gross is not None else k.gross or 0),
-            "shared_with": sorted(x.get("code") for x in k.deals if x.get("deal_id") != deal_id),
+            "share_net": share_net, "share_gross": share_gross, "total_gross": total_gross,
+            "split_unknown": split_unknown,
+            "shared_with": sorted(x.get("code") for x in deals if x.get("deal_id") != deal_id),
             "files": {slot: f["id"] for slot, f in files.items() if slot in ("invoice", "upd")},
         })
     return out

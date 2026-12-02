@@ -50,6 +50,11 @@ function dsRows(docs, line) {
 function kitRows(docs, line) {
   return docs.kits.map(k => {
     const nums = [k.invoice_no && `Счёт № ${k.invoice_no}`, k.upd_no_1c && `УПД № ${k.upd_no_1c}`].filter(Boolean)
+    // Разбивка по сделкам пишется с 13.11.2026. У более старых комплектов её нет: долю не выдумываем — показываем
+    // сумму комплекта целиком (пакет из одной сделки) или честную пометку, что разбивка не сохранилась (01.12.2026).
+    const share = k.split_unknown
+      ? (k.share_gross == null ? `разбивка по сделкам не сохранилась · ${rub2(k.total_gross)}` : rub2(k.total_gross))
+      : shareText(k.share_gross, k.total_gross, k.shared_with)
     const file = (slot, name) => k.files[slot] && (
       <span onClick={() => downloadBlob(`/master-deals/${k.master_code}/files/${k.files[slot]}`, name)} style={ACT}
         title={`Скачать ${name}`}>{slot === 'invoice' ? 'Счёт' : 'УПД'}</span>)
@@ -57,7 +62,7 @@ function kitRows(docs, line) {
       key: `kit-${k.master_code}-${k.upd_no}`,
       ok: k.in_1c,
       title: nums.length ? nums.join(' · ') : `Счёт и УПД ${k.upd_no} · ждём 1С`,
-      meta: [k.brand, k.service, shareText(k.share_gross, k.total_gross, k.shared_with)].filter(Boolean).join(' · '),
+      meta: [k.brand, k.service, share].filter(Boolean).join(' · '),
       right: (
         <span style={{ display: 'inline-flex', gap: 5, alignItems: 'center' }}>
           {file('invoice', `Счёт ${k.invoice_no || k.upd_no}.pdf`)}
