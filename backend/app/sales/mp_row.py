@@ -22,6 +22,7 @@
 Для CPM поле не нужно и не спрашивается: там показы гарантированы договором и равны
 объёму — разрешить править их отдельно значило бы разрешить им разойтись с суммой.
 """
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Optional
 
 
@@ -88,14 +89,27 @@ def rub(v) -> float:
     return round(_f(v), 2)
 
 
+def money(x) -> float:
+    """Деньги до копеек, половина копейки — ВВЕРХ.
+
+    `round()` в Python банковский, а на float ещё и попадает мимо: 1 085 969 × 365 / 1000 =
+    396 378,685 давало 396 378,68 вместо 396 378,69. Из-за этого сумма пакета выходила
+    599 999,99 вместо 600 000,00 — «на копейку», и массово: любая строка ровно на половине
+    копейки теряла её (владелец 02.12.2026).
+    """
+    return float(Decimal(str(x)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
 def row_net(model, volume, unit_price, discount=0) -> float:
     """Бюджет строки до НДС. Единственная формула на все документы и витрины."""
-    div = 1000.0 if is_cpm(model) else 1.0
+    div = 1000 if is_cpm(model) else 1
     # До копеек, а не до рубля. Округление до целого съедало копейки на самом обычном
     # случае: 2 927 400 показов по 250,50 ₽ за тысячу это 733 313,70 ₽, а не 733 314.
     # В конструкторе это выглядело как «поле не даёт вводить копейки»: человек вписывал
     # бюджет с копейками, а поле возвращалось к целому (владелец 16.09.2026).
-    return round(_f(volume) * _f(unit_price) * (1 - _f(discount)) / div, 2)
+    raw = (Decimal(str(_f(volume))) * Decimal(str(_f(unit_price)))
+           * (Decimal(1) - Decimal(str(_f(discount)))))
+    return money(raw / Decimal(div))
 
 
 def row_imp(model, volume, forecast: Optional[dict] = None) -> float:
