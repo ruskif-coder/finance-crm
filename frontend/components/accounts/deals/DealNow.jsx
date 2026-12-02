@@ -204,11 +204,7 @@ function NowBody({ now, err, row, d, canEdit, onAction, onSnooze, onReload, wide
   )
 }
 
-/**
- * `layout="row"` — расхлоп строки в три колонки; `layout="modal"` — модалка режима «Карточки» (экран 12 хендоффа v5): слева
- * «Сейчас» и «Последнее», справа команда, медиаплан и документы, деньги. Части одни и те же.
- */
-export default /** PNG-кнопка отчёта: свой отказ показываем строкой рядом, а не модалкой браузера. */
+/** PNG-кнопка отчёта: свой отказ показываем строкой рядом, а не модалкой браузера. */
 function PngAct({ dealId }) {
   const [err, setErr] = useState('')
   return (
@@ -221,7 +217,11 @@ function PngAct({ dealId }) {
   )
 }
 
-function DealNow({ row, deal, canEdit, onAction, onSnooze, onReload, wide = true, layout = 'row' }) {
+/**
+ * `layout="row"` — расхлоп строки в три колонки; `layout="modal"` — модалка режима «Карточки» (экран 12 хендоффа v5): слева
+ * «Сейчас» и «Последнее», справа команда, медиаплан и документы, деньги. Части одни и те же.
+ */
+export default function DealNow({ row, deal, canEdit, onAction, onSnooze, onReload, wide = true, layout = 'row' }) {
   const modal = layout === 'modal'
   const [now, setNow] = useState(null)
   const [hist, setHist] = useState(null)
