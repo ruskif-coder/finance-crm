@@ -334,5 +334,9 @@ def now(db: Session, deal, today: date) -> dict:
         if out["campaign"] is None:
             from app.final_recon import closing as CL
             st = CL.compute(db, deal)
-            out["own"] = own_run(st.get("plan_shows"), _r(st.get("base_plan_net")), deal.period_from, deal.period_to, today)
+            # Единицы плана — те же, что у сверки (03.12.2026): у CPC план в кликах, у фикса в пакетах, у CPM в показах.
+            unit = {"clicks": "клики", "fix": "пакеты"}.get(
+                CL._unit_of([ln for ln in st.get("lines") or [] if ln.get("kind") == "base"]), "показы")
+            out["own"] = {**own_run(st.get("plan_shows"), _r(st.get("base_plan_net")), deal.period_from, deal.period_to, today),
+                          "unit": unit}
     return out

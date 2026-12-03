@@ -136,21 +136,26 @@ def test_path_to_ds(env, service):
 
 def _inject_fact(db, d, pct):
     """Полный цикл с фактом (владелец 19.10: «просто подставь данные»): РК сделки (нет — заводим), план из МП, строка статистики DSP
-    на `pct` % плана. Всё в той же транзакции — откатывается вместе с тестом."""
+    на `pct` % плана. У CPC факт сверки — КЛИКИ (03.12.2026), поэтому подставляем их, а показы — справочно.
+    Всё в той же транзакции — откатывается вместе с тестом."""
     from app.ad.models import AdCampaign
     from app.sales import mp_row
     from app.sales.annex import plan_rows
-    plan = sum(float(r["volume"] or 0) for r in plan_rows(db, [d.id]) if r.get("kind") != "extra" and mp_row.is_cpm(r.get("model")))
-    plan = plan or sum(float(r["volume"] or 0) for r in plan_rows(db, [d.id]) if r.get("kind") != "extra")
+    rows = plan_rows(db, [d.id])
+    base = [r for r in rows if r.get("kind") != "extra"]
+    plan = sum(float(r["volume"] or 0) for r in base if mp_row.is_cpm(r.get("model")))
+    plan = plan or sum(float(r["volume"] or 0) for r in base)
     camp = db.query(AdCampaign).filter(AdCampaign.deal_id == d.id).first()
     if camp is None:
         camp = AdCampaign(deal_id=d.id, status="запущена", date_start=d.period_from, date_end=d.period_to or d.period_from)
         db.add(camp)
     camp.plan_show = int(plan)
     db.flush()
+    # CPC: на деньги и на сверку идут клики; у CPM и видео — показы.
+    clicks = int(plan * pct / 100) if CL._unit_of(base) == "clicks" else 0
     db.execute(text("INSERT INTO ad_campaign_stat (campaign_id, placement_id, date, shows, clicks, source) "
-                    "VALUES (:c, NULL, :d, :s, 0, 'dsp')"),
-               {"c": camp.id, "d": camp.date_start or d.period_from, "s": int(plan * pct / 100)})
+                    "VALUES (:c, NULL, :d, :s, :k, 'dsp')"),
+               {"c": camp.id, "d": camp.date_start or d.period_from, "s": int(plan * pct / 100), "k": clicks})
     db.flush()
     return plan
 

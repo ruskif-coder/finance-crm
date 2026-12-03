@@ -223,8 +223,13 @@ def _close_on_signed(db: Session, m: MasterDeal, prim, lay: dict, user=None) -> 
     return [{"id": prim.id, "kind": "primary_signed", "number": prim.number or "первичный ДС"}]
 
 
-def revert(db: Session, m: MasterDeal, user=None) -> int:
-    """«Вернуть в раскладку»: удалить черновики ДС пакета. Нельзя, если ДС подтверждён или по нему открыта заявка юристу."""
+def revert(db: Session, m: MasterDeal, user=None, *, report: Optional[list] = None) -> int:
+    """«Вернуть в раскладку»: удалить черновики ДС пакета. Нельзя, если ДС подтверждён или по нему открыта заявка юристу.
+
+    Сделки пакета при этом РАЗМОРАЖИВАЮТСЯ и возвращаются на «Итоговую сверку» (03.12.2026, U5VYYQ): возврат в раскладку
+    значит «ДС будет собран заново», а замороженная сверка (`sent_at`) не давала ни подтвердить цифры, ни собрать ДС —
+    блок показывал «Отправлено в ДО» и прятал кнопки, и переделать сверку было нечем. В 1С на этом шаге ничего не ушло
+    (ДС не подтверждён), так что фиксировать цифры нечем и незачем."""
     from app.sales.models import SalesAnnex
     PK._editable(db, m)
     from app.master_deal import start as SP
@@ -255,7 +260,34 @@ def revert(db: Session, m: MasterDeal, user=None) -> int:
     m.status, m.updated_at = "черновик", datetime.utcnow()
     db.flush()
     DST.align(db, m, user)                              # сделки пакета — обратно на «Подготовку ДС» (13.11.2026)
+    _reopen_closing(db, m, user, report)                # ...и на «Итоговую сверку»: сверку переделывают, а не читают
     return len(rows)
+
+
+def _reopen_closing(db: Session, m: MasterDeal, user, report: Optional[list] = None) -> list:
+    """Разморозить сверку сделок пакета и вернуть их на «Итоговую сверку» → коды переделанных сделок.
+
+    Только те сделки, у которых сверка ДЕЙСТВИТЕЛЬНО отправлена (`sent_at`): прицепленные к пакету, но ещё не
+    отправленные, стоят там, где стояли, и трогать их незачем."""
+    from app.master_deal.models import MasterDealItem
+    from app.sales import stage_move
+    from app.sales.catalog import Catalog
+    from app.sales.models import SalesDeal
+    cat = Catalog(db)
+    recon = next((x for x in cat.stages if x.name == MS.RECON_STAGE), None)
+    out = []
+    for it in db.query(MasterDealItem).filter(MasterDealItem.master_deal_id == m.id).order_by(MasterDealItem.id):
+        d = db.get(SalesDeal, it.deal_id)
+        if not d or not CL.reopen(db, d):
+            continue
+        cur = cat.by_id.get(d.our_stage_id)
+        if recon is not None and cur is not None and cur.name == DST.STAGE["черновик"]:
+            stage_move.apply_move(db, d, recon, user, reason=f"{m.code}: возврат в раскладку — сверка заново", catalog=cat)
+        out.append(d.code)
+        if report is not None:
+            report.append(d.code)
+    db.flush()
+    return out
 
 
 def _revert_signed_start(db: Session, m: MasterDeal, user=None) -> int:

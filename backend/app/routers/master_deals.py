@@ -322,14 +322,17 @@ def master_to_annex(code: str, db: Session = Depends(get_db), user: User = Depen
 
 @router.post("/{code}/revert")
 def master_revert(code: str, db: Session = Depends(get_db), user: User = Depends(MD_EDIT)):
-    """«Вернуть в раскладку»: удалить черновики ДС пакета — пока ни один не подтверждён и по ним нет заявок юристу."""
+    """«Вернуть в раскладку»: удалить черновики ДС пакета — пока ни один не подтверждён и по ним нет заявок юристу.
+    Сверка сделок пакета при этом размораживается (03.12.2026): пакет соберётся заново, значит и цифры — заново."""
     m = _master_rw(db, code, user)
+    reopened: list = []
     try:
-        n = TA.revert(db, m, user)
+        n = TA.revert(db, m, user, report=reopened)
     except MS.MasterError as e:
         db.rollback()
         _err(e)
-    return _done(db, user, m, "master_deal_revert", f"возврат в раскладку, удалено черновиков ДС: {n}")
+    tail = f"; сверка заново: {', '.join(reopened)}" if reopened else ""
+    return _done(db, user, m, "master_deal_revert", f"возврат в раскладку, удалено черновиков ДС: {n}{tail}")
 
 
 # ── возврат стадии и «Обновить из сделки» (владелец 12.11.2026) ─────────────────────────────────────

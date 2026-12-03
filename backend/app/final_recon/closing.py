@@ -31,7 +31,10 @@ _r2 = M.r2      # одно округление на сверку, раскла�
 
 
 def bonus_shows(mode: Optional[str], value, plan_shows: float, base_net: float) -> float:
-    """Бонус в показах: % от плана, количество как есть, сумма — по CPM плана. Не заказан — 0."""
+    """Бонус в единицах плана: % от плана, количество как есть, сумма — по цене единицы плана. Не заказан — 0.
+
+    Цена единицы = сумма МП / план, поэтому одна формула годится и для показов (там это CPM / 1000), и для кликов
+    CPC, и для пакетов фикса: «сумма» всегда переводится в те единицы, в которых задан план."""
     v = float(value or 0)
     if not mode or v <= 0:
         return 0.0
@@ -40,8 +43,8 @@ def bonus_shows(mode: Optional[str], value, plan_shows: float, base_net: float) 
     if mode == "qty":
         return v
     if mode == "rub":
-        cpm = (base_net / plan_shows * 1000.0) if plan_shows else 0.0
-        return v / cpm * 1000.0 if cpm else 0.0
+        per = (base_net / plan_shows) if plan_shows else 0.0
+        return v / per if per else 0.0
     return 0.0
 
 
@@ -63,7 +66,7 @@ def verdict(plan: float, fact: Optional[float], bonus: float) -> dict:
     if fact is None:
         return {"code": "no_fact", "tone": "off", "text": "Факта ещё нет"}
     if not plan:
-        return {"code": "no_plan", "tone": "off", "text": "Плана показов нет"}
+        return {"code": "no_plan", "tone": "off", "text": "Плана нет"}
     pct = fact / plan * 100
     if pct < UNDER_PCT:
         return {"code": "under", "tone": "bad",
@@ -114,14 +117,21 @@ def _freshness(db: Session, deal) -> Optional[dict]:
 
 
 def _facts(db: Session, deal) -> tuple:
-    """(план показов, факт показов | None) по РК сделки; без РК — план из CPM-строк МП, факта нет."""
+    """(план показов, факт показов | None, факт кликов | None) по РК сделки; без РК — план из CPM-строк МП, факта нет.
+
+    Показы нужны CPM и видео, клики — строке CPC: у неё план и факт живут в кликах (макет «Закрытие по услугам»,
+    14.10.2026: «CPC — клики, на сумму влияют клики»). До 03.12.2026 блок брал показы для ВСЕХ моделей и подписывал
+    их «клики»: у U5VYYQ (CPC, план 8 412 клика) сверка показывала «план 1 051 500 кликов» и считала сумму по доле
+    показов вместо кликов."""
     from app.sales.deal_delivery import campaigns_by_deal
     from app.traffic import delivery_facts as td
     camp = campaigns_by_deal(db, [deal.id]).get(deal.id)
     if not camp:
-        return None, None
-    f = td._facts(db, [camp.id]).get(camp.id)
-    return float(camp.plan_show or 0), (float(f["shows"]) if f and f.get("shows") is not None else None)
+        return None, None, None
+    f = td._facts(db, [camp.id]).get(camp.id) or {}
+    shows = f.get("shows")
+    clicks = f.get("clicks")
+    return float(camp.plan_show or 0), (float(shows) if shows is not None else None), (float(clicks) if clicks is not None else None)
 
 
 # Что вводит аккаунт — по МОДЕЛИ строки МП, не по названию услуги (макет «Закрытие по услугам» 14.10, владелец 19.10.2026):
@@ -280,26 +290,55 @@ def save_cost(db: Session, deal, cost: Optional[float], user) -> dict:
     return compute(db, deal, rec=rec)
 
 
+def _unit_of(base: list) -> Optional[str]:
+    """В каких единицах считать сверку: 'clicks' (все базовые строки CPC), 'fix' (все «Фикс/Пакет»), None — показы.
+
+    Правило из макета «Закрытие по услугам» (14.10.2026, раздел 5): у CPM и видео деньги идут по показам, у CPC — по
+    кликам, у фикса — по пакетам; показы фикса справочные и на сумму не влияют. Смешанный состав (CPM + CPC) остаётся
+    в показах: одной цифрой его не описать, а доля каждой строки и так считается по её объёму в `_lines`."""
+    from app.sales import mp_row
+    models = [(r.get("model") or "").strip().upper() for r in base]
+    if not models:
+        return None
+    if all(mp_row.is_cpc(m) for m in models):
+        return "clicks"
+    if all(m in FIX_MODELS for m in models):
+        return "fix"
+    return None
+
+
 def _plan_fact(db: Session, deal, rec, base: list, base_net: float) -> dict:
-    """План, факт и бонус в показах. Контур аккаунта (владелец 19.10.2026): факт вводит аккаунт — решает ЦИКЛ услуги, а не наличие РК
-    (у части таких сделок стадии заводят пустую РК, и по ней «факта нет» навсегда). Отправленная в ДО сверка — замороженные числа."""
+    """План, факт и бонус в единицах СТРОКИ. Контур аккаунта (владелец 19.10.2026): факт вводит аккаунт — решает ЦИКЛ
+    услуги, а не наличие РК (у части таких сделок стадии заводят пустую РК, и по ней «факта нет» навсегда). Отправленная
+    в ДО сверка — замороженные числа (в тех же единицах, в каких считали на момент отправки)."""
     from app.final_recon import flow as FLOW
     from app.sales import mp_row
-    plan_mp = float(sum((r["volume"] or 0) for r in base if mp_row.is_cpm(r.get("model"))))
     account = FLOW.is_account(db, deal)
-    plan_rk, fact = (None, None) if account else _facts(db, deal)
+    unit = _unit_of(base)
     frozen = bool(rec and rec.sent_at)
     entry = _fact_entry(db, deal, base, not account, frozen)
-    source = "stats" if fact is not None else None
-    if account and entry["complete"]:
-        plan_mp, fact, source = entry["plan"], entry["total"], "entered"
+    plan_rk, fact_shows, fact_clicks = (None, None, None) if account else _facts(db, deal)
+    plan_mp = float(sum((r["volume"] or 0) for r in base if mp_row.is_cpm(r.get("model"))))
+    if unit:
+        # Единицы строки: план — объём МП в этих единицах, факт — клики из статистики (CPC). У фикса факта из
+        # статистики нет вовсе: пакеты ведёт аккаунт, и без его ввода сверка честно остаётся без факта.
+        plan = float(sum((r.get("volume") or 0) for r in base))
+        fact = fact_clicks if unit == "clicks" else None
+        source = "stats" if fact is not None else None
+        if account and entry["complete"]:
+            plan, fact, source = entry["plan"], entry["total"], "entered"
+    else:
+        source = "stats" if fact_shows is not None else None
+        fact = fact_shows
+        if account and entry["complete"]:
+            plan_mp, fact, source = entry["plan"], entry["total"], "entered"
+        plan = plan_rk or plan_mp
     if frozen:
         plan, fact = float(rec.plan_shows or 0), (float(rec.fact_shows) if rec.fact_shows is not None else None)
         bonus = float(rec.bonus_shows or 0)
     else:
-        plan = plan_rk or plan_mp
         bonus = bonus_shows(deal.bonus_traffic_mode, deal.bonus_traffic_value, plan, base_net)
-    return {"plan": plan, "fact": fact, "bonus": bonus, "source": source, "entry": entry, "frozen": frozen}
+    return {"plan": plan, "fact": fact, "bonus": bonus, "source": source, "entry": entry, "frozen": frozen, "unit": unit}
 
 
 def _money(db: Session, deal, rec, pf: dict, base_net: float, base: list, extras: list, *, plan_only: bool = False) -> dict:
@@ -606,6 +645,23 @@ def freeze(db: Session, deal, user) -> dict:
     rec.sent_by = getattr(user, "id", None)
     db.flush()
     return compute(db, deal, rec=rec)
+
+
+def reopen(db: Session, deal) -> bool:
+    """Снять заморозку сверки — когда пакет вернули в раскладку (03.12.2026, U5VYYQ): ДС пакета удалены, в 1С ничего
+    не ушло, значит и фиксировать цифры нечем. Снимок (план/факт/бонус/сумма) стирается: собранная ранее сверка должна
+    считаться заново, по свежей статистике. Пин режима остаётся — это осознанный выбор аккаунта, а не состояние отправки.
+    Подтверждение снимается: цифры могли измениться, и подтверждать их должен человек. → True, если размораживали."""
+    rec = _rec(db, deal.id)
+    if not rec.sent_at:
+        return False
+    rec.sent_at = rec.sent_by = None
+    rec.plan_shows = rec.fact_shows = rec.bonus_shows = None
+    rec.base_net = None
+    rec.confirmed_at = rec.confirmed_by = None
+    rec.updated_at = datetime.utcnow()
+    db.flush()
+    return True
 
 
 def confirm(db: Session, deal, on: bool, user) -> dict:

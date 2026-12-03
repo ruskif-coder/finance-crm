@@ -101,7 +101,7 @@ export function Campaign({ c, wide, endIn, now }) {
 export function OwnRun({ o, flow }) {
   // Сделка, которую аккаунт запускает сам: РК в нашей DSP нет — план из МП и ход периода; факт — на сверке (владелец 13.11.2026).
   const m = [
-    ['План показов', o.plan ? grp(o.plan) : '—', o.plan ? '' : 'не CPM-план'],
+    ['План · ' + (o.unit || 'показы'), o.plan ? grp(o.plan) : '—', o.plan ? '' : 'плана нет'],
     ['Сумма плана', o.plan_sum != null ? rub0(o.plan_sum) : '—', 'до НДС'],
     ['Период', o.days ? `день ${o.day} из ${o.days}` : '—', ''],
     ['Осталось', o.over ? 'период закончился' : o.left != null ? `${o.left} дн.` : '—', '', o.over ? 'var(--warning-fg)' : null],

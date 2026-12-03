@@ -99,7 +99,7 @@ def plan_volume(db: Session, deal) -> int:
     from app.final_recon import closing as CL
     from app.sales import annex as annex_mod
     from app.sales import mp_row
-    plan_rk, _ = CL._facts(db, deal)
+    plan_rk, _, _ = CL._facts(db, deal)
     if plan_rk:
         return int(plan_rk)
     rows = annex_mod.plan_rows(db, [deal.id])

@@ -105,7 +105,8 @@ def _deal_stages(db, m):
 
 def test_creating_and_reverting_ds_moves_package_deals(env):
     """Сделки пакета идут за статусом и на ранних шагах (владелец 13.11.2026): «В конструктор ДС» → «Согласование ДС»,
-    «Вернуть в раскладку» → «Подготовка ДС». Поломка: create/revert меняют статус пакета, не трогая сделки."""
+    «Вернуть в раскладку» → «Итоговая сверка» (03.12.2026: возврат значит «сверку переделываем», а не «читаем снимок»).
+    Поломка: create/revert меняют статус пакета, не трогая сделки."""
     from sqlalchemy import text
     db, deals, u = env
     m = _package(db, deals, u, {"addons_mode": "together", "bonus_addons": "hide"})
@@ -116,7 +117,34 @@ def test_creating_and_reverting_ds_moves_package_deals(env):
     TA.create(db, m, u)
     assert _deal_stages(db, m) == {"Согласование ДС"}
     TA.revert(db, m, u)
-    assert _deal_stages(db, m) == {"Подготовка ДС"}
+    assert _deal_stages(db, m) == {"Итоговая сверка"}
+
+
+def test_revert_unfreezes_the_closing_and_lets_it_be_redone(env):
+    """«Вернуть в раскладку» снимает заморозку сверки у сделок пакета (U5VYYQ 03.12.2026: после возврата блок писал
+    «Отправить в ДО», кнопок «Подтвердить сверку» и «Собрать ДС» не было — переделать сверку было нечем).
+    Ждём: заморозки нет, снимок стёрт, подтверждение снято, сделка снова на «Итоговой сверке», а в отчёте — её код."""
+    from app.master_deal.models import MasterDealItem
+    from app.sales.models import SalesDeal
+    db, deals, u = env
+    m = _package(db, deals, u, {"addons_mode": "together", "bonus_addons": "hide"})
+    TA.create(db, m, u)
+    db.flush()
+    for it in db.query(MasterDealItem).filter(MasterDealItem.master_deal_id == m.id):
+        d = db.get(SalesDeal, it.deal_id)
+        assert CL.compute(db, d)["frozen"], "к этому моменту сверка отправлена в ДО — иначе проверять нечего"
+    report = []
+    TA.revert(db, m, u, report=report)
+    db.flush()
+    items = db.query(MasterDealItem).filter(MasterDealItem.master_deal_id == m.id).all()
+    codes = {db.get(SalesDeal, it.deal_id).code for it in items}
+    assert set(report) == codes, "в отчёте — ровно те сделки, у которых сняли заморозку"
+    for it in items:
+        d = db.get(SalesDeal, it.deal_id)
+        st = CL.compute(db, d)
+        assert not st["frozen"] and st["sent_at"] is None, f"{d.code}: сверка осталась замороженной"
+        assert not st["confirmed"], f"{d.code}: подтверждение должно сниматься — цифры пересчитаются"
+    assert _deal_stages(db, m) == {"Итоговая сверка"}, "сделку возвращают туда, где сверку подтверждают"
 
 
 def test_to_annex_refusals(env):
