@@ -154,12 +154,24 @@ def add_deal(db: Session, m: MasterDeal, deal, user) -> None:
 
 
 def remove_deal(db: Session, m: MasterDeal, deal_id: int) -> None:
-    """× — убрать сделку из пакета; пакет можно опустошить до нуля. Сверка сделки не трогается."""
+    """× — убрать сделку из пакета; пакет можно опустошить до нуля. Сверка сделки не трогается.
+
+    Опустевший пакет НЕ держит номер ДС. Номер до выпуска — бронь: `effective_start_no`
+    берёт `start_no + 1` у пакетов без выпущенного ДС, и следующий пакет договора получает
+    номер за ним. Бронь без единой сделки — просто дырка в нумерации (владелец 03.12.2026:
+    «если я удаляю все сделки из мастер-сделки — должен высвобождаться номер ДС?»).
+    Выпущенный ДС — другое: его номер в документе, и `_editable` такого пакета не пустит.
+    """
     _editable(db, m)
     it = db.query(MasterDealItem).filter(MasterDealItem.master_deal_id == m.id, MasterDealItem.deal_id == deal_id).first()
     if not it:
         raise MS.MasterError(404, "Сделки нет в пакете")
     db.delete(it)
+    db.flush()
+    left = db.query(MasterDealItem).filter(MasterDealItem.master_deal_id == m.id).count()
+    if left == 0:
+        # черновики ДС без номера номер не занимают — снимаем бронь, чтобы номер вернулся договору
+        m.start_no = None
     m.updated_at = datetime.utcnow()
     db.flush()
 
