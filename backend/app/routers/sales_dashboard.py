@@ -2112,6 +2112,11 @@ def deal_campaign(deal_id: str, db: Session = Depends(get_db),
     return {
         "has": True,
         "campaign_id": c.id,
+        # Отчёт по РК прямо в карточке (владелец 03.12.2026: «продублировать в карточку»):
+        # те же три поля, что у строки дашборда аккаунта, — второй расчёт разошёлся бы.
+        "report_ready": _report_ready(db, deal.id),
+        "report_from": _report_from(db, deal.id),
+        "report_groups": _report_groups(db, deal.id),
         "status": effective_campaign_status(c.status, td._campaign_chain(db, c)) if c.status else None,
         "date_start": c.date_start, "date_end": c.date_end,
         "plan_show": c.plan_show, "fact_shows": fact_shows, "fact_clicks": all_clicks,

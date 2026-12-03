@@ -24,6 +24,7 @@ import Section from '@/components/deal/Section'
 import { Dynamics, GOAL_LABELS, MISMATCH_FG, PaceBar, StatusPill, pctTone } from '@/components/traffic/dashboardKit'
 import { grp } from '@/lib/salesFormat'
 import WrLinkRow from '@/components/traffic/WrLinkRow'
+import ReportActions from '@/components/campaign/ReportActions'
 import { can, getPermissions } from '@/lib/auth'
 import api, { auth } from '@/lib/api'
 import { detailText } from '@/lib/loadError'
@@ -293,7 +294,8 @@ const Goals = ({ d }) => {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap',
       background: 'var(--bg-subtle)', border: '1px solid var(--border-card)',
-      borderRadius: 12, padding: '9px 12px' }}>
+      borderRadius: 12, padding: '0 12px', minHeight: 38, height: '100%', flex: 1,
+      boxSizing: 'border-box' }}>
       <span style={CAP}>цель · kpi приёмки</span>
       {goals.length ? goals.map(([k, label]) => (
         <span key={k} style={{ display: 'inline-flex', alignItems: 'baseline', gap: 5,
@@ -322,12 +324,25 @@ const Goals = ({ d }) => {
 }
 
 /** Сводка РК: шесть чисел, полоса выполнения, цели приёмки. Одна на карточку сделки и на
- * раскрытую строку дашборда аккаунта — вторая копия разошлась бы с первой. */
-const Headline = ({ d }) => (
+ * раскрытую строку дашборда аккаунта — вторая копия разошлась бы с первой.
+ *
+ * `dealId` передаётся только карточкой: там справа от целей приёмки стоит «Отчёт по РК»
+ * (PNG, XLS, календарь) — владелец 03.12.2026: «подвинь плашку с KPI левее, в
+ * освободившееся место вставь такой же блок». В расхлопе дашборда отчёт уже есть отдельной
+ * строкой, второй ему там не место. */
+const Headline = ({ d, dealId }) => (
   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
     <Numbers d={d} />
     <Pace d={d} />
-    <Goals d={d} />
+    <div style={{ display: 'flex', alignItems: 'stretch', gap: 12, flexWrap: 'wrap' }}>
+      <div style={{ flex: '1 1 420px', minWidth: 0, display: 'flex' }}><Goals d={d} /></div>
+      {dealId ? (
+        <div style={{ flex: '0 0 auto', display: 'flex' }}>
+          <ReportActions dealId={dealId} ready={d.report_ready} from={d.report_from}
+            groups={d.report_groups || []} />
+        </div>
+      ) : null}
+    </div>
   </div>
 )
 
@@ -395,7 +410,7 @@ export default function CampaignSummary({ dealId, title = 'Рекламная к
   /* Сводка видна В ОБОИХ состояниях — и свёрнутом, и раскрытом: это не подробности,
      а то, ради чего блок существует. Поэтому она отдаётся секции и как `collapsed`,
      и первой строкой раскрытого вида. */
-  const head = <Headline d={data} />
+  const head = <Headline d={data} dealId={dealId} />
 
   /* Заголовок и стрелка — из общей `Section` карточки сделки, а не свои: у соседних
      блоков («Медиаплан», «ОРД», «Креативы») шрифт, капс и шеврон слева, и вторая

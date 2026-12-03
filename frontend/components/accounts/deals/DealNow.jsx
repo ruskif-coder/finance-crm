@@ -11,10 +11,9 @@ import { MONO } from '@/components/salesTableKit'
 import { contrastTone, useThemeKey } from '@/lib/theme'
 import PersonChip from '@/components/PersonChip'
 import BusyAct from '@/components/BusyAct'
-import ReportDates, { reportUrl } from '@/components/ReportDates'
+import ReportActions from '@/components/campaign/ReportActions'
 import { downloadMp } from '@/lib/mpDownload'
-import { downloadBlob, downloadDealCreatives } from '@/lib/dealDocs'
-import { downloadAndCopy } from '@/lib/download'
+import { downloadDealCreatives } from '@/lib/dealDocs'
 import { fmtDateTimeShort } from '@/lib/dates'
 import MasterDocs from '@/components/deal/MasterDocs'
 import ClosingCompact from '@/components/closing/ClosingCompact'
@@ -96,21 +95,9 @@ function Docs({ d, now, links }) {
           <span onClick={() => downloadDealCreatives(d.id)} style={ACT} title="Архив со всеми креативами">↓</span>
         </div>)}
       {(now?.slot === 'live' || now?.slot === 'recon') && (
-        <div style={ROW_BOX}>
-          <span style={{ fontSize: 12.5, fontWeight: 700, flex: 1, color: d.report_ready ? 'var(--text-primary)' : 'var(--text-muted)' }}>Отчёт по РК</span>
-          {/* «XLS» — весь отчёт; календарик — за выбранные дни (владелец 17.11.2026) */}
-          {d.report_ready ? (
-            <>
-              {/* PNG (владелец 02.12.2026): снимок «расхлопа» одним форматом у всех — 1600 px,
-                  имя файла с сервера: бренд + период кампании */}
-              {/* клик = скачать + положить в буфер (владелец 02.12.2026); кэш не держим — нужно один раз */}
-              <PngAct dealId={d.id} />
-              <BusyAct label="XLS" title="Отчёт клиенту в Excel — весь флайт" style={ACT}
-                run={() => downloadBlob(reportUrl(d.id))} />   {/* имя — с сервера: «…_по_<последний день данных>» */}
-              <ReportDates dealId={d.id} startDate={d.report_from} groups={d.report_groups || []} style={{ ...ACT, padding: 0, width: 26 }} />
-            </>
-          ) : <span style={{ fontSize: 11, color: 'var(--text-faint)' }}>после первого дня показов</span>}
-        </div>)}
+        <ReportActions dealId={d.id} ready={d.report_ready} from={d.report_from}
+          groups={d.report_groups || []} />
+      )}
       {(now?.slot === 'recon' || d.master_docs?.master) && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <MasterDocs docs={d.master_docs || null}
@@ -201,19 +188,6 @@ function NowBody({ now, err, row, d, canEdit, onAction, onSnooze, onReload, wide
           background: 'var(--bg-card)', color: 'var(--text-secondary)', fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>⏱ Отложить</button>
       </div>
     </div>
-  )
-}
-
-/** PNG-кнопка отчёта: свой отказ показываем строкой рядом, а не модалкой браузера. */
-function PngAct({ dealId }) {
-  const [err, setErr] = useState('')
-  return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-      <BusyAct label="PNG" title="Скачать картинку и скопировать её в буфер — шапка, цифры, дни, итоги, динамика"
-        style={ACT}
-        run={() => { setErr(''); return downloadAndCopy(`/sales/deals/${dealId}/campaign.png`, '', setErr) }} />
-      {err ? <span style={{ fontSize: 10.5, color: 'var(--danger-fg)' }}>{err}</span> : null}
-    </span>
   )
 }
 
