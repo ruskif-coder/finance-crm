@@ -762,6 +762,20 @@ def deal_assembly(deal_id: int, db: Session = Depends(get_db),
     _assert_deal_in_scope(db, current_user, deal)
 
     fr = resolve_final(db, deal)
+    # Единственного кандидата ЗАПОМИНАЕМ в сделке: карточка его и так показывает как
+    # выбранный, а поле оставалось пустым — и всё, что читает `ord_final_contract_id`
+    # (агентские условия, СК, сборка ДС), считало, что договора нет. Пишем только когда
+    # выбор однозначен и сделка не против: спорный случай по-прежнему решает человек.
+    if (getattr(deal, "ord_final_contract_id", None) is None
+            and fr.reason_code == "ok" and fr.contract is not None):
+        deal.ord_final_contract_id = fr.contract.id
+        db.commit()
+        # В тестах приходят подставные сделка и пользователь — журналу нужны настоящие id.
+        if getattr(deal, "id", None) is not None and getattr(current_user, "id", None) is not None:
+            log_action(db, current_user, "ord_final_auto", "sales_deal", deal.id,
+                       f"доходный договор {fr.contract.contract_number or fr.contract.id} — "
+                       f"единственный у плательщика, проставлен автоматически")
+        fr = resolve_final(db, deal)
     bound = (db.query(OrdInitialContract)
                .filter(OrdInitialContract.id == deal.ord_initial_contract_id).first()
              if deal.ord_initial_contract_id else None)
