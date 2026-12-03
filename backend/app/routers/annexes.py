@@ -746,7 +746,9 @@ def list_annexes(db: Session = Depends(get_db), user: User = Depends(VIEW), cont
                        # Вид базового шаблона ДС выводится из формата договора (макет 13.10.2026).
                        "cooperation_format": c.cooperation_format,
                        "deals": deals.get(a.id, []),
-                       "master_code": masters.get(a.master_deal_id)}
+                       "master_code": masters.get(a.master_deal_id),
+                       # Пакет расформирован (03.12.2026): ДС остался документом договора, реестр пишет код и пометку.
+                       "dissolved_master": a.dissolved_master}
                       for a, c, cp in rows]}
 
 

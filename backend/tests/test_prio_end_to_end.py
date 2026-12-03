@@ -160,7 +160,9 @@ def test_paid_prioritization_to_ds(db):
     CL.set_mode(db, d, "fact", None, _U(), privileged=True)
     CL.confirm(db, d, True, _U())
     m = db.get(MasterDeal, MS.send_with(db, d, [], _U(), target="new")["master"]["id"])
-    PK.set_start_no(db, m, max((x["no"] for x in PK.issued(db, m.contract_id)), default=0), _U())
+    # Номер — не ниже «ДС с» договора: на боевых данных нумерация ушла вперёд
+    from app.models import Contract
+    PK.set_start_no(db, m, max([db.get(Contract, m.contract_id).annex_start_no or 0] + [x["no"] for x in PK.issued(db, m.contract_id)]), _U())
     lay = LY.layout(db, m)
     made = TA.create(db, m, _U())
     st = CL.compute(db, d)

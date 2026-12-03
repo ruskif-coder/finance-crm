@@ -697,6 +697,9 @@ class SalesAnnex(Base):
     # (скан ДС мастер-сделки) или ссылка на документ, ранее выгруженный в ЭДО.
     origin = Column(String(12), nullable=False, default="система", server_default="система")
     edo_link = Column(Text)
+    # Пакет расформирован (2026-12-03_annex_dissolved_master.sql): ДС остался документом договора, связи с пакетом нет —
+    # здесь код бывшего пакета, чтобы реестр писал «M-0021 · расформирован» (03.12.2026, Д2 плана «пустые мастер-сделки»).
+    dissolved_master = Column(String(20))
     items = relationship("SalesAnnexItem", back_populates="annex",
                          cascade="all, delete-orphan")
 

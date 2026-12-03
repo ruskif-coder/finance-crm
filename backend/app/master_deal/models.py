@@ -98,7 +98,8 @@ class MasterDealFile(Base):
     привязка — 2026-10-19_master_deal_scans_per_doc.sql)."""
     __tablename__ = "master_deal_files"
     id = Column(Integer, primary_key=True)
-    master_deal_id = Column(Integer, ForeignKey("master_deals.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Пусто — пакет расформирован, а скан остался у ДС (по `annex_id`): 2026-12-03_annex_dissolved_master.sql.
+    master_deal_id = Column(Integer, ForeignKey("master_deals.id", ondelete="CASCADE"), nullable=True, index=True)
     kind = Column(String(32), nullable=False, default="скан ДС", server_default="скан ДС")   # скан ДС | скан УПД
     annex_id = Column(Integer, ForeignKey("sales_annexes.id", ondelete="CASCADE"))      # скан ДС (2026-10-19_master_deal_scans_per_doc.sql)
     upd_no = Column(Integer)                                                           # скан УПД № в пакете

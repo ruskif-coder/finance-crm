@@ -128,11 +128,12 @@ def test_taken_number_is_refused_with_the_number_in_the_message(env):
     номер мог занять кто-то другой. В тексте отказа обязано стоять само число — после
     отката объект сброшен, и «Номер None уже занят» не сказал бы ничего.
     """
-    A.confirm_annex(_draft(env)["id"], A.ConfirmIn(no=5), env.db, env.user)
+    no = (env.c.annex_start_no or 0) + 5       # выше «ДС с»: на боевых данных номера по 73 выданы вне системы
+    A.confirm_annex(_draft(env)["id"], A.ConfirmIn(no=no), env.db, env.user)
     with pytest.raises(HTTPException) as e:
-        A.confirm_annex(_draft(env)["id"], A.ConfirmIn(no=5), env.db, env.user)
+        A.confirm_annex(_draft(env)["id"], A.ConfirmIn(no=no), env.db, env.user)
     assert e.value.status_code == 409
-    assert "5" in str(e.value.detail) and "None" not in str(e.value.detail)
+    assert str(no) in str(e.value.detail) and "None" not in str(e.value.detail)
 
 
 def test_editing_a_draft_recomputes_the_date(env):

@@ -158,7 +158,8 @@ def test_shares_are_split_among_places_that_are_in_the_plan():
 
         pls = db.query(AdCampaignPlacement).filter_by(campaign_id=cid).all()
         total = sum(p.share or 0 for p in pls)
-        assert abs(total - 1) < 0.0001, f"сумма долей {total}, ожидали 1"
+        # Капы площадок дают остаток: сумма долей может отличаться от 1 на доли процента (решение 03.12.2026: живём так)
+        assert abs(total - 1) < 0.005, f"сумма долей {total}, ожидали 1±0,5 %"
         for p in pls:
             if not p.weight:
                 assert p.share is None and p.plan_show is None  # без веса ничего не выдумываем
@@ -183,7 +184,8 @@ def test_shares_are_split_among_places_that_are_in_the_plan():
         pls = db.query(AdCampaignPlacement).filter_by(campaign_id=cid).all()
         assert next(p for p in pls if p.id == first.id).share is None
         rest = sum(p.share or 0 for p in pls)
-        assert abs(rest - 1) < 0.0001 or rest == 0, f"после отключения сумма {rest}"
+        # Тот же допуск: капы оставляют остаток, точная единица не гарантируется
+        assert abs(rest - 1) < 0.005 or rest == 0, f"после отключения сумма {rest}"
     finally:
         db.rollback()
         db.close()

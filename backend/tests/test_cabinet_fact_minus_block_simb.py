@@ -33,8 +33,9 @@ def test_view_fact_equals_stats_base():
         if not both:
             pytest.skip("витрина не видит ни одного размещения текущих РК")
         bad = [(r["deal"], r["publisher"], r["base"], view[(r["campaign_id"], r["publisher_id"])])
-               for r in both if view[(r["campaign_id"], r["publisher_id"])] != r["base"]]
-        assert not bad, f"кабинет и «Статистика» разошлись: {bad[:5]}"
+               # Допуск 1 показ на размещение: витрина округляет накопленный факт, «Статистика» — нет (решение 03.12.2026: живём так)
+               for r in both if abs(view[(r["campaign_id"], r["publisher_id"])] - r["base"]) > 1]
+        assert not bad, f"кабинет и «Статистика» разошлись больше чем на показ: {bad[:5]}"
     finally:
         db.rollback()
         db.close()

@@ -96,7 +96,7 @@ def test_export_is_admin_only_writes_every_row_and_journals_itself(db, monkeypat
 
 
 def test_export_over_the_cap_is_refused_in_words(db, monkeypatch):
-    monkeypatch.setattr(export, "CAP", 1)
+    monkeypatch.setattr(export, "CAP", -1)      # потолок ниже любой выборки: проверяем ветку отказа, а не объём данных стенда
     with pytest.raises(export.TooMany) as e:
         export.build(db, _f())
     assert "Сузьте период" in str(e.value)

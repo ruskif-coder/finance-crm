@@ -38,7 +38,9 @@ def _package(db, deals, u, settings):
         _ready(db, d)
     m = db.get(MasterDeal, MS.send_with(db, deals[0], deals[1:], u, target="new")["master"]["id"])
     PK.save_settings(db, m, settings, u)
-    last = max((x["no"] for x in PK.issued(db, m.contract_id)), default=0)
+    # Номер — не ниже «ДС с» договора и уже выпущенных: на боевых данных нумерация ушла вперёд
+    from app.models import Contract
+    last = max([db.get(Contract, m.contract_id).annex_start_no or 0] + [x["no"] for x in PK.issued(db, m.contract_id)])
     PK.set_start_no(db, m, last, u)
     return m
 

@@ -244,6 +244,9 @@ def grouped():
     cid, set_id = row
     was = db.execute(text("SELECT report_group FROM launch_prep_creative_set WHERE id = :s"), {"s": set_id}).scalar()
     db.execute(text("UPDATE launch_prep_creative_set SET report_group = 'ТЕСТ группа' WHERE id = :s"), {"s": set_id})
+    if not CR.build(db, cid, dsp_db=ddb).groups:      # аналитическая база отдельная: на копии прода сырья может не быть
+        db.rollback(); db.close(); ddb.close()
+        pytest.skip("на этой копии базы нет DSP-сырья по выбранной РК")
     db.commit()
     yield db, ddb, cid, set_id
     db.rollback()
@@ -256,6 +259,8 @@ def test_group_report_counts_only_its_creatives(grouped):
     """Отчёт по группе (владелец 24.10.2026): только креативы группы — показы = сумма их пар."""
     db, ddb, cid, set_id = grouped
     full = CR.build(db, cid, dsp_db=ddb)
+    if not full.groups:
+        pytest.skip("на этой копии базы нет DSP-сырья по выбранной РК (аналитическая база отдельная)")
     g = CR.build(db, cid, dsp_db=ddb, group="ТЕСТ группа")
     assert g.head["group"] == "ТЕСТ группа"
     assert [x["label"] for x in full.groups] == ["Группа «ТЕСТ группа»"]

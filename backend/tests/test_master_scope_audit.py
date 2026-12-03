@@ -19,7 +19,10 @@ def test_all_in_scope(monkeypatch):
 
 
 def test_candidates_hide_foreign_packages(monkeypatch):
-    pk = [SimpleNamespace(id=10, code="M-0010"), SimpleNamespace(id=11, code="M-0011")]
+    # Статус и флаг старта нужны правилу «пакет можно дополнить» (`package.may_fill`, 03.12.2026): обычный черновик
+    # принимает сделку, стартовый — только пока в нём нет ДС.
+    pk = [SimpleNamespace(id=10, code="M-0010", status="черновик", issued_at_start=False),
+          SimpleNamespace(id=11, code="M-0011", status="черновик", issued_at_start=False)]
 
     class _Q:
         def filter(self, *a):

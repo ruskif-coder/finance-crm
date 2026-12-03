@@ -58,11 +58,15 @@ def test_own_ds_creates_master_and_moves_stage(env):
 
 
 def test_second_deal_sees_open_master_and_joins(env):
+    """Второе дело видит открытый пакет и присоединяется к нему. На стенде рядом могут стоять другие открытые пакеты
+    того же договора и месяца (в том числе стартовые без ДС — с 03.12.2026 они тоже кандидаты), поэтому проверяем
+    именно отправленный пакет, а не «единственный в списке»."""
     db, (d1, d2), u = env
     code = MS.send(db, d1, u, target="new")["master"]["code"]
     f = MS.fork(db, d2)
-    assert [c["code"] for c in f["candidates"]] == [code]
-    out = MS.send(db, d2, u, target="join", master_id=f["candidates"][0]["id"])
+    cand = {c["code"]: c for c in f["candidates"]}
+    assert code in cand, f"отправленный пакет {code} не виден второму делу: {sorted(cand)}"
+    out = MS.send(db, d2, u, target="join", master_id=cand[code]["id"])
     assert out["master"]["code"] == code
 
 

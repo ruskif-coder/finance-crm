@@ -21,6 +21,7 @@ def _pair(db, channel, archive=True, fmt="HTML"):
          WHERE s.placement_channel = :ch AND coalesce(s.creative_format, 'HTML') = :f AND p.withdrawn_at IS NULL
            AND {'' if archive else 'NOT '}EXISTS (SELECT 1 FROM launch_prep_creative_file f
                         WHERE f.set_id = p.set_id AND f.is_archive AND f.sandbox_token IS NOT NULL)
+           AND NOT EXISTS (SELECT 1 FROM dsp_banner_check c WHERE c.pair_id = p.id)   -- уже проверенную пару не берём: на проде такие есть
          ORDER BY p.id DESC LIMIT 1"""), {"ch": channel, "f": fmt}).scalar()
 
 

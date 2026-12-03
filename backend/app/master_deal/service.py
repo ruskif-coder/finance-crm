@@ -38,10 +38,13 @@ def candidates(db: Session, deal, own=None) -> list:
     per = period_of(deal)
     if not (deal.ord_final_contract_id and per):
         return []
-    # Пакет со стартовым ДС — одна сделка, без объединения (владелец 02.11.2026).
+    from app.master_deal import start as SP
     rows = (db.query(MasterDeal).filter(MasterDeal.contract_id == deal.ord_final_contract_id, MasterDeal.period == per,
-                                        MasterDeal.status.in_(OPEN), MasterDeal.issued_at_start.is_(False))
+                                        MasterDeal.status.in_(OPEN))
             .order_by(MasterDeal.id).all())
+    # Стартовый пакет — одна сделка, один ДС (владелец 02.11.2026), но только пока ДС на старте выпущен: до этого он
+    # обычный черновик и принимает сделки (03.12.2026, M-0065).
+    rows = [m for m in rows if SP.may_join(db, m)]
     if own is not None:
         from app.master_deal import scope as SC
         rows = [m for m in rows if SC.all_in_scope(db, m, own)]
@@ -118,9 +121,17 @@ def _taken(db: Session, deal, m, user) -> None:
 
 
 def attach(db: Session, deal, m, user) -> None:
-    """Прикрепить сделку к пакету без перехода и заморозки — её сверка закончится позже, своей кнопкой."""
+    """Прикрепить сделку к пакету без перехода и заморозки — её сверка закончится позже, своей кнопкой.
+
+    Стартовый пакет принимает сделку, только пока по нему не выпущено ни одного ДС (`start.may_join`): объединять в нём
+    ещё нечего, и от добавления он перестаёт быть стартовым — ДС по нему будет закрывающим (03.12.2026, M-0065)."""
+    from app.master_deal import package as PK
+    from app.master_deal import start as SP
+    if not PK.may_fill(db, m):
+        raise MasterError(409, f"{m.code} — не черновик или в нём ДС, описывающий состав: сделку не добавить. "
+                               f"Верните пакет в раскладку — черновики ДС снимутся")
     if getattr(m, "issued_at_start", False):
-        raise MasterError(409, f"{m.code} — пакет со стартовым ДС одной сделки, к нему не присоединяют")
+        SP.stop_start(db, m)
     if item_of(db, deal.id):
         raise MasterError(409, f"{deal.code} уже в пакете")
     db.add(MasterDealItem(master_deal_id=m.id, deal_id=deal.id, added_by=getattr(user, "id", None)))

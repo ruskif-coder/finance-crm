@@ -107,9 +107,14 @@ def test_adfox_archive_endpoint_on_stand_pair(monkeypatch):
     from app.routers import traffic as T
     db = SessionLocal()
     try:
-        pid = db.execute(text("""SELECT pr.id FROM launch_prep_pair pr
+        # Файл архива обязан быть и на диске: в копии прода uploads может не хватать
+        import os
+
+        from app.files_safe import safe_upload_path
+        rows = db.execute(text("""SELECT pr.id, f.path FROM launch_prep_pair pr
             JOIN launch_prep_creative_file f ON f.set_id = pr.set_id AND f.is_archive
-            ORDER BY pr.id DESC LIMIT 1""")).scalar()
+            ORDER BY pr.id DESC LIMIT 50""")).fetchall()
+        pid = next((r[0] for r in rows if r[1] and os.path.exists(safe_upload_path(r[1]))), None)
         admin = db.execute(text("""SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id
             WHERE r.key = 'admin' AND u.is_active = 1 LIMIT 1""")).scalar()
         if not (pid and admin):

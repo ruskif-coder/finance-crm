@@ -1858,9 +1858,14 @@ def _realloc_view(db: Session, c: AdCampaign) -> dict:
     out = realloc.propose(rows, days_left)
     out["plan"] = c.plan_show
     out["has_manual"] = any(r.get("fixed_plan") is not None for r in rows)
+    # Фикса — ручной план ИЛИ объём по креативам: при ней переносы запрещены, пока не снимут (владелец 03.12.2026)
+    fixed_rows = [r for r in rows if r.get("fixed_plan") is not None or r.get("fixed")]
+    out["has_fix"] = bool(fixed_rows)
+    out["fix_names"] = [r["name"] for r in fixed_rows[:5]]
     from app.ad import boost as boost_mod
     out["boost_live"] = boost_mod.is_live(boost_mod.active(db, c.id))
-    out["can_apply"] = c.status not in build.CAMPAIGN_CLOSED and days_left > 0 and not out["boost_live"]
+    out["can_apply"] = (c.status not in build.CAMPAIGN_CLOSED and days_left > 0
+                        and not out["boost_live"] and not out["has_fix"])
     # Сценарии-кнопки (владелец 26.10.2026): готовые действия вместо ручной таблицы; таблица остаётся «подробнее».
     # Хендофф 26.10.2026: график «Динамика по дням» и история перераспределений РК.
     out["daily"] = realloc.daily_of(db, c)

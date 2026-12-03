@@ -172,6 +172,71 @@ def master_view(code: str, db: Session = Depends(get_db), user: User = Depends(M
     return _view(db, m, user)
 
 
+class TakeDsIn(BaseModel):
+    annex_id: int
+
+
+@router.post("/{code}/take-ds")
+def master_take_ds(code: str, payload: TakeDsIn, db: Session = Depends(get_db), user: User = Depends(MD_EDIT)):
+    """Взять в пакет осиротевший ДС (пакет расформирован, 03.12.2026): документом — если состав совпал, иначе номером —
+    если ДС не подписан (старый документ аннулируется, номер уходит новому ДС)."""
+    from app.master_deal import package as PK
+    m = _master_rw(db, code, user)
+    try:
+        out = PK.take_ds(db, m, payload.annex_id, user)
+    except MS.MasterError as e:
+        db.rollback()
+        _err(e)
+    what = (f"взят документ ДС № {out['no']}" if out["mode"] == "document"
+            else f"взят номер ДС № {out['no']} (старый ДС аннулирован)")
+    return _done(db, user, m, "master_deal_take_ds", what)
+
+
+class RebuildIn(BaseModel):
+    deal_ids: List[int]
+    reason: constr(max_length=500)
+
+
+@router.post("/{code}/rebuild")
+def master_rebuild(code: str, payload: RebuildIn, db: Session = Depends(get_db), user: User = Depends(MD_EDIT)):
+    """«Пересобрать пакет» (03.12.2026, Д3): админ меняет состав сделок, ДС пересобираются с теми же номерами и датами.
+    Осознанное исключение: подписанный документ меняет содержимое — поэтому причина обязательна и всё в журнале."""
+    if getattr(getattr(user, "role", None), "key", None) != "admin":
+        raise HTTPException(403, "Пересобрать пакет может только администратор")
+    from app.master_deal import rebuild as RB
+    m = _master_rw(db, code, user)
+    try:
+        out = RB.rebuild(db, m, payload.deal_ids, payload.reason, user)
+    except MS.MasterError as e:
+        db.rollback()
+        _err(e)
+    nums = ", ".join(f"№ {x['no']}" for x in out["annexes"] if x.get("no") is not None) or "черновики"
+    return _done(db, user, m, "master_deal_rebuild",
+                 f"состав: {', '.join(out['deals'])}; ДС: {nums}; причина: {payload.reason.strip()}")
+
+
+@router.post("/{code}/disband")
+def master_disband(code: str, db: Session = Depends(get_db), user: User = Depends(MD_EDIT)):
+    """«Расформировать пакет» (03.12.2026): пустой черновик убирается из реестра, подтверждённые ДС остаются
+    документами договора с пометкой «расформирован» (номер не освобождается — он в документе). Только администратор:
+    действие необратимое."""
+    if getattr(getattr(user, "role", None), "key", None) != "admin":
+        raise HTTPException(403, "Расформировать пакет может только администратор")
+    from app.master_deal import package as PK
+    m = _master_rw(db, code, user)
+    try:
+        out = PK.disband(db, m)
+    except MS.MasterError as e:
+        db.rollback()
+        _err(e)
+    db.commit()
+    nums = ", ".join(f"№ {x['no']}" for x in out["detached"] if x["no"] is not None)
+    det = f"; ДС остались без пакета: {nums}" if nums else ""
+    dr = f"; удалено черновиков ДС: {out['drafts']}" if out["drafts"] else ""
+    log_action(db, user, "master_deal_disband", "master_deal", out["id"], f"{out['code']}: пакет расформирован{det}{dr}")
+    return {"ok": True, "code": out["code"], "detached": out["detached"], "drafts": out["drafts"]}
+
+
 @router.get("/{code}/efficiency")
 def master_efficiency(code: str, db: Session = Depends(get_db),
                       user: User = Depends(require_permission("master_deals_finance", "view"))):
@@ -288,11 +353,13 @@ def master_add_deal(code: str, payload: AddDealIn, db: Session = Depends(get_db)
     from app.master_deal import package as PK
     m = _master_rw(db, code, user)
     d = _deal(db, payload.deal_id, user)
+    was_start = bool(m.issued_at_start)
     try:
         PK.add_deal(db, m, d, user)
     except MS.MasterError as e:
         _err(e)
-    return _done(db, user, m, "master_deal_deals", f"+ {d.code}")
+    tail = "" if not (was_start and not m.issued_at_start) else " · стартовый пакет стал закрывающим: ДС на старте по нему не выпускается"
+    return _done(db, user, m, "master_deal_deals", f"+ {d.code}{tail}")
 
 
 @router.delete("/{code}/deals/{deal_id}")

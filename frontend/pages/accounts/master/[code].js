@@ -22,6 +22,7 @@ import { can, getPermissions } from '@/lib/auth'
 import LayoutPanel from '@/components/master/LayoutPanel'
 import DsCard from '@/components/master/DsCard'
 import ChangesModal from '@/components/annex/ChangesModal'
+import RebuildPack from '@/components/master/RebuildPack'
 import { CARD, Note, plural } from '@/components/master/kit'
 import { createdAnnexes } from '@/lib/masterSteps'
 import { detailText } from '@/lib/loadError'
@@ -53,6 +54,7 @@ export default function MasterDealPage() {
   const [mayEdit, setMayEdit] = useState(false)
   const { confirm } = useDialogs()
   const [refreshing, setRefreshing] = useState(false)  // окно «Обновить из сделки» с «было → станет»
+  const [rebuild, setRebuild] = useState(false)        // «Пересобрать пакет» админом (03.12.2026)
   const [picked, setPicked] = useState(null)          // скан какого документа грузим: a<annex_id> | u<upd_no>
   const pickScan = (k) => { setPicked(k); document.querySelector('[data-scans]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }) }     // право «Мастер-сделки · редактирование»; без него — только смотреть
   useEffect(() => { setMayEdit(can(getPermissions(), 'master_deals', 'edit')) }, [])
@@ -158,6 +160,16 @@ export default function MasterDealPage() {
           canEdit={mayEdit} onApply={apply}
           onScans={() => document.querySelector('[data-scans]')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
           onAdd={(c) => call(() => api.post(`/master-deals/${m.code}/deals`, { deal_id: c.id }, auth()))}
+          onRebuild={() => setRebuild(true)}
+          onDisband={async () => {
+            // Пустой пакет уходит из реестра; ДС остаются документами договора с пометкой «расформирован».
+            if (!await confirm(`Расформировать ${m.code}? Пустой пакет уйдёт из реестра, его ДС останутся в реестре с пометкой «расформирован». Номер ДС не освобождается — он в документе.`, { danger: true, confirmLabel: 'Расформировать' })) return
+            setBusy(true); setErr('')
+            try {
+              await api.post(`/master-deals/${m.code}/disband`, {}, auth())
+              router.push('/accounts/master')
+            } catch (e) { setErr(detailText(e, 'Не удалось расформировать')) } finally { setBusy(false) }
+          }}
           onRemove={async (d) => { if (await confirm(`Убрать ${d.code} из пакета ${m.code}?`, { danger: true })) call(() => api.delete(`/master-deals/${m.code}/deals/${d.id}`, auth())) }} />
         {!!err && <div style={{ marginBottom: 12, fontSize: 12.5, color: 'var(--danger-fg)' }}>{err}</div>}
         <div style={{ display: 'grid', gridTemplateColumns: '330px minmax(0,1fr)', gap: 16, alignItems: 'start' }}>
@@ -167,7 +179,8 @@ export default function MasterDealPage() {
             onRevert={() => { setDraft(m.settings); setPreview(null) }}
             onStartNo={(no, word) => call(() => api.put(`/master-deals/${m.code}/start-no`,
               word === undefined ? { no } : { no, annex_word: word }, auth()))}
-            onTakePrev={() => changeDraft({ ...m.prev.settings, moved: [] })} />
+            onTakePrev={() => changeDraft({ ...m.prev.settings, moved: [] })}
+            onTakeDs={(annexId) => call(() => api.post(`/master-deals/${m.code}/take-ds`, { annex_id: annexId }, auth()))} />
           <div>
             {!m.deals.length ? (
               <div style={{ ...CARD, padding: 28, border: '1px dashed var(--border-hover)', boxShadow: 'none', color: 'var(--text-muted)', textAlign: 'center' }}>
@@ -190,6 +203,16 @@ export default function MasterDealPage() {
             {refreshing && (
               <ChangesModal title="Обновить ДС и комплекты из сделки" applyLabel="Обновить" onClose={() => setRefreshing(false)}
                 load={loadRefresh} apply={async (reason) => apply((await api.post(`/master-deals/${m.code}/refresh`, reason ? { reason } : {}, auth())).data)} />
+            )}
+            {rebuild && (
+              <RebuildPack m={m} busy={busy} onClose={() => setRebuild(false)}
+                onSave={async (ids, reason) => {
+                  setBusy(true); setErr('')
+                  try {
+                    apply((await api.post(`/master-deals/${m.code}/rebuild`, { deal_ids: ids, reason }, auth())).data)
+                    setRebuild(false)
+                  } catch (e) { setErr(detailText(e, 'Не удалось пересобрать')) } finally { setBusy(false) }
+                }} />
             )}
             {/* ДС на старте (02.11.2026): пакет одной сделки, раскладка по МП, после подтверждения ждёт итоговой сверки. */}
             {!!m.issue?.start?.phase && (

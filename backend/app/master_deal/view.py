@@ -91,9 +91,19 @@ def card(db: Session, m, user, deals: list) -> dict:
         "payer": {"id": payer.id, "name": payer.name, "inn": payer.inn} if payer else None,
         "deals": out_deals, "deals_total_net": round(sum((d["total_net"] or 0) for d in out_deals), 2),
         **({"efficiency": eff} if eff is not None else {}),
-        # Пакет со стартовым ДС — одна сделка, без объединения (02.11.2026): кандидатов ему не предлагаем.
-        "candidates": [] if m.issued_at_start else PK.candidates(db, m), "settings": LY.settings_of(m),
+        # Пакет со стартовым ДС — одна сделка, без объединения (02.11.2026) — пока ДС на старте не выпущен: до этого
+        # он обычный черновик и принимает сделки, становясь закрывающим (03.12.2026, M-0065). Пустой обычный пакет
+        # принимает сделки всегда — это и есть «переиспользовать пустую мастер-сделку» (Д1 плана 03.12.2026).
+        "candidates": PK.candidates(db, m) if PK.may_fill(db, m) else [], "settings": LY.settings_of(m),
         "issued_at_start": bool(m.issued_at_start),
+        "start_open": SP.may_join(db, m),
+        "may_fill": PK.may_fill(db, m),
+        # Пустой пакет можно расформировать (03.12.2026): только админу и только когда в нём нет ничего, кроме ДС.
+        "may_disband": PK.may_disband(db, m) and getattr(getattr(user, "role", None), "key", None) == "admin",
+        # Осиротевшие ДС договора (пакет расформирован): «взять документ» или «взять номер» (03.12.2026, Д2).
+        "orphans": PK.orphans(db, m) if m.status == MST.DRAFT else [],
+        # Пересборка состава админом (Д3): ДС пересобираются с теми же номерами, причина обязательна.
+        "may_rebuild": (m.status != MST.ARCHIVE and getattr(getattr(user, "role", None), "key", None) == "admin"),
         "saved": {"by": _who(db, m.saved_by), "at": m.updated_at} if m.saved_by else None,
         "start_no": m.start_no, "start_no_auto": PK.effective_start_no(db, m) if m.start_no is None else None,
         "issued": issued_list, "last_issued": max((x["no"] for x in issued_list), default=None),

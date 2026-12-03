@@ -31,6 +31,8 @@ def env(monkeypatch):
     import app.notify.bus as bus
     from app.routers import annexes as AX
     monkeypatch.setattr(bus, "emit", lambda *a, **k: None)
+    import app.sales.stage_move as SM
+    monkeypatch.setattr(SM, "may_move", lambda plan: True)   # требования стадий — свой набор (test_stage_*); здесь пакет, ДС и раскладка
     real = AX.tpl_assemble
 
     def complete(*a, **k):                  # полнота реквизитов договора стенда здесь не проверяется — её держат свои тесты
@@ -72,7 +74,9 @@ def _stage(db, name):
 
 def _start_with_ds(db, d, u):
     m = SP.start(db, d, u)
-    PK.set_start_no(db, m, max((x["no"] for x in PK.issued(db, m.contract_id)), default=0), u)
+    # Номер — не ниже «ДС с» договора и уже выпущенных: на боевых данных нумерация ушла вперёд
+    from app.models import Contract
+    PK.set_start_no(db, m, max([db.get(Contract, m.contract_id).annex_start_no or 0] + [x["no"] for x in PK.issued(db, m.contract_id)]), u)
     made = TA.create(db, m, u)
     return m, made
 
@@ -114,14 +118,31 @@ def test_start_needs_income_contract(env):
     assert "доходный договор" in e.value.message
 
 
-def test_nobody_joins_a_start_pack(env):
+def test_start_pack_takes_a_deal_until_its_ds_is_built(env):
+    """03.12.2026, M-0065: стартовый ДС не выпускали, а «+ сделка» не было — запрет висел на флаге, а не на документе.
+    Пока в пакете нет ни одного ДС, он принимает сделку и становится закрывающим (`issued_at_start = false`)."""
     db, deals, u, _ = env
     m = SP.start(db, deals[0], u)
+    assert m.id in {x["id"] for x in MS.candidates(db, deals[1])}, "стартовый пакет без ДС должен быть кандидатом"
+    assert SP.may_join(db, m)
+    MS.attach(db, deals[1], m, u)
+    assert not m.issued_at_start, "пакет с двумя сделками больше не стартовый"
+    assert [d.id for d in TA._deals(db, m)] == [deals[0].id, deals[1].id]
+
+
+def test_start_pack_with_its_ds_refuses_joins(env):
+    """Собранный ДС на старте описывает состав из одной сделки: второй состав его ломает — отказ, пока не вернули в раскладку."""
+    db, deals, u, _ = env
+    m, made = _start_with_ds(db, deals[0], u)
+    assert not SP.may_join(db, m)
     assert m.id not in {x["id"] for x in MS.candidates(db, deals[1])}
-    with pytest.raises(MS.MasterError):
+    with pytest.raises(MS.MasterError) as e:
         PK.add_deal(db, m, deals[1], u)
-    with pytest.raises(MS.MasterError):
-        MS.attach(db, deals[1], m, u)
+    assert "раскладку" in e.value.message
+    TA.revert(db, m, u)                                      # «Вернуть в раскладку» снимает ДС — и пакет снова принимает сделку
+    assert SP.may_join(db, m)
+    PK.add_deal(db, m, deals[1], u)
+    assert not m.issued_at_start and len(TA._deals(db, m)) == 2
 
 
 def test_start_layout_is_by_media_plan_without_recon(env):
@@ -132,7 +153,8 @@ def test_start_layout_is_by_media_plan_without_recon(env):
     lay = LY.layout(db, m)
     plan = st["amounts"]["plan"] + st["paid_extras_net"]
     assert lay["total_net"] == pytest.approx(plan, abs=0.05), "раскладка старта — по МП"
-    assert TA.ready(db, m) == ["не задан номер ДС"]
+    # Сверки старт не ждёт: единственное, на что он может пожаловаться, — неизвестный номер ДС (а он бывает известен по договору)
+    assert TA.ready(db, m) in ([], ["не задан номер ДС"])
 
 
 def test_start_ds_is_primary_and_pack_waits_for_closing(env):

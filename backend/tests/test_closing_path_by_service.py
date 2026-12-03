@@ -22,10 +22,18 @@ from app.master_deal.models import MasterDeal
 SERVICES = ["еФарм", "eFMCG", "Приоритезация", "Клик-аут", "Альфарм-Таргет", "Polza", "OLV"]
 
 
+def _last_no(db, contract_id):
+    """Последний номер ДС договора — не ниже «ДС с» и выпущенных: на боевых данных нумерация ушла вперёд."""
+    from app.models import Contract
+    return max([db.get(Contract, contract_id).annex_start_no or 0] + [x["no"] for x in PK.issued(db, contract_id)])
+
+
 @pytest.fixture
 def env(monkeypatch):
     import app.notify.bus as bus
     monkeypatch.setattr(bus, "emit", lambda *a, **k: None)
+    import app.sales.stage_move as SM
+    monkeypatch.setattr(SM, "may_move", lambda plan: True)   # требования стадий — свой набор (test_stage_*); здесь пакет, ДС и раскладка
     from app.database import SessionLocal
     from app.models import User
     db = SessionLocal()
@@ -116,7 +124,7 @@ def test_path_to_ds(env, service):
     out = MS.send_with(db, d, [], u, target="new")
     m = db.get(MasterDeal, out["master"]["id"])
     assert CL.compute(db, d)["frozen"], f"{d.code}: «Собрать ДС» не заморозил сверку"
-    last = max((x["no"] for x in PK.issued(db, m.contract_id)), default=0)
+    last = _last_no(db, m.contract_id)
     PK.set_start_no(db, m, last, u)
 
     lay = LY.layout(db, m)
@@ -184,7 +192,7 @@ def test_full_cycle_with_fact_to_ds(env, service, pct):
     by_fact = round(min(st["fact_shows"], st["plan_shows"]) / st["plan_shows"] * st["base_plan_net"], 2)
     assert st["base_ds_net"] == pytest.approx(by_fact, abs=0.05), "«По факту» — факт, но не больше плана"
     m = db.get(MasterDeal, MS.send_with(db, d, [], u, target="new")["master"]["id"])
-    PK.set_start_no(db, m, max((x["no"] for x in PK.issued(db, m.contract_id)), default=0), u)
+    PK.set_start_no(db, m, _last_no(db, m.contract_id), u)
     made = TA.create(db, m, u)
     total = sum(float(tpl_doc.live(db, c, tpl_doc.resolve(db, c)[0], db.get(SalesAnnex, x["id"]), [d.id])["table"]["totals"]["net"]) for x in made)
     assert total == pytest.approx(st["total_net"], abs=0.05)

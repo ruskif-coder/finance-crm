@@ -39,6 +39,135 @@ def _editable(db: Session, m: MasterDeal) -> None:
         raise MS.MasterError(409, f"ДС № {ds['no']} выпущен — раскладка закреплена; изменить — через отзыв ДС у юриста")
 
 
+def items_count(db: Session, m: MasterDeal) -> int:
+    return db.query(MasterDealItem).filter(MasterDealItem.master_deal_id == m.id).count()
+
+
+def may_fill(db: Session, m: MasterDeal) -> bool:
+    """Можно ли доложить сделку в этот пакет (03.12.2026, Д1 плана «пустые мастер-сделки»).
+
+    Общее правило вместо стартового частного: пакет принимает сделки, пока он черновик и пока в нём нет ДС, который
+    описывает состав. Выпущенный (подтверждённый) ДС держит состав — это решает `_editable`; у СТАРТОВОГО пакета
+    строже: он вообще не принимает никого, пока в нём есть хоть один ДС (черновик старта описывает одну сделку).
+    Пустой обычный пакет принимает сделку всегда — в этом и смысл Д1: пустые пакеты можно переиспользовать."""
+    from app.master_deal import status as ST
+    if m.status != ST.DRAFT:
+        return False
+    if getattr(m, "issued_at_start", False):
+        return not db.execute(text("SELECT 1 FROM sales_annexes WHERE master_deal_id = :m LIMIT 1"),
+                              {"m": m.id}).first()
+    return True
+
+
+def orphans(db: Session, m: MasterDeal) -> list:
+    """Осиротевшие ДС договора — от расформированных пакетов (03.12.2026, Д2): что можно взять в этот пакет.
+
+    «Взять документ» — если все сделки ДС уже в пакете (тогда он снова документ пакета, номер не меняется).
+    «Взять номер» — если ДС не подписан и не ушёл клиенту: документ аннулируется (номер уходит новому ДС).
+    Подписанный ДС чужих сделок взять нельзя: номер в документе у контрагента."""
+    rows = db.execute(text("""
+        SELECT a.id, a.no, a.number, a.sign_state, a.total_amount, a.dissolved_master
+          FROM sales_annexes a
+         WHERE a.contract_id = :c AND a.master_deal_id IS NULL AND a.dissolved_master IS NOT NULL AND a.no IS NOT NULL
+         ORDER BY a.no"""), {"c": m.contract_id}).mappings().all()
+    mine = {i.deal_id for i in db.query(MasterDealItem).filter(MasterDealItem.master_deal_id == m.id)}
+    out = []
+    for r in rows:
+        alloc = {x[0] for x in db.execute(text("SELECT deal_id FROM sales_deal_annex_allocation WHERE annex_id = :a"),
+                                          {"a": r["id"]}).fetchall()}
+        codes = [x[0] for x in db.execute(text("SELECT code FROM sales_deals WHERE id = ANY(:i)"), {"i": list(alloc) or [0]}).fetchall()]
+        signed = bool((r["sign_state"] or "").strip())
+        attachable = bool(alloc) and alloc <= mine
+        out.append({**dict(r), "signed": signed, "deals": codes,
+                    "attachable": attachable, "reusable": not signed and not attachable})
+    return out
+
+
+def take_ds(db: Session, m: MasterDeal, annex_id: int, user) -> dict:
+    """Взять осиротевший ДС в пакет: документом (состав совпал) или его номером (ДС не подписан — аннулируем)."""
+    from app.sales.models import SalesAnnex
+    a = db.get(SalesAnnex, annex_id)
+    if a is None or a.master_deal_id is not None:
+        raise MS.MasterError(404, "Этот ДС не осиротевший — он уже в пакете")
+    if a.contract_id != m.contract_id:
+        raise MS.MasterError(409, "ДС другого договора — взять нельзя")
+    if a.no is None:
+        raise MS.MasterError(409, "У этого ДС нет номера — брать нечего")
+    if issued_ds(db, m) is not None:
+        raise MS.MasterError(409, f"В пакете {m.code} уже есть выпущенный ДС — номер не переиспользуем")
+    mine = {i.deal_id for i in db.query(MasterDealItem).filter(MasterDealItem.master_deal_id == m.id)}
+    alloc = {x[0] for x in db.execute(text("SELECT deal_id FROM sales_deal_annex_allocation WHERE annex_id = :a"),
+                                      {"a": a.id}).fetchall()}
+    if alloc and alloc <= mine:
+        no, number = a.no, a.number
+        a.master_deal_id, a.dissolved_master = m.id, None
+        m.updated_at = datetime.utcnow()
+        db.flush()
+        return {"mode": "document", "no": no, "number": number}
+    if (a.sign_state or "").strip():
+        raise MS.MasterError(409, f"ДС № {a.no} подписан и относится к другим сделкам — взять его номер нельзя")
+    old = a.no
+    a.no = None
+    a.number = f"{a.number or f'ДС № {old}'} · аннулирован (номер передан)"
+    m.start_no = old - 1
+    m.updated_at = datetime.utcnow()
+    db.flush()
+    return {"mode": "number", "no": old, "number": a.number}
+
+
+def may_disband(db: Session, m: MasterDeal) -> bool:
+    """Можно ли расформировать пакет (Д1/Д2 плана 03.12.2026): он пустой, черновик, без комплектов УПД и начислений СК."""
+    from app.master_deal import status as ST
+    if m.status != ST.DRAFT or items_count(db, m):
+        return False
+    if db.execute(text("SELECT 1 FROM master_deal_upds WHERE master_deal_id = :m LIMIT 1"), {"m": m.id}).first():
+        return False
+    return not db.execute(text("SELECT 1 FROM sk_accruals WHERE master_deal_id = :m LIMIT 1"), {"m": m.id}).first()
+
+
+def disband(db: Session, m: MasterDeal) -> dict:
+    """«Расформировать пакет» — убрать пустой пакет из реестра (03.12.2026, Д1/Д2 плана «пустые мастер-сделки»).
+
+    Подтверждённые ДС остаются документами договора: номер занят, документ в реестре, но пакета у него больше нет —
+    `master_deal_id = NULL`, `dissolved_master = код` (реестр пишет «M-0021 · расформирован», а новая мастер-сделка
+    этого договора может предложить взять этот ДС). Черновики ДС удаляются вместе с пакетом: документа из них не вышло.
+    Скан подписанного ДС остаётся у ДС (`master_deal_files.master_deal_id = NULL`, `annex_id` прежний). Бронь номера
+    снимается. Всё — одной транзакцией, `commit` за вызывающим."""
+    from app.master_deal import status as ST
+    from app.sales.models import SalesAnnex
+    if m.status != ST.DRAFT:
+        raise MS.MasterError(409, f"{m.code} — не черновик ({m.status}): расформировать можно только черновик")
+    left = items_count(db, m)
+    if left:
+        raise MS.MasterError(409, f"В пакете {m.code} ещё {left} сделк(и) — сначала уберите их")
+    if db.execute(text("SELECT 1 FROM master_deal_upds WHERE master_deal_id = :m LIMIT 1"), {"m": m.id}).first():
+        raise MS.MasterError(409, f"В пакете {m.code} есть комплекты УПД — расформировать нельзя")
+    if db.execute(text("SELECT 1 FROM sk_accruals WHERE master_deal_id = :m LIMIT 1"), {"m": m.id}).first():
+        raise MS.MasterError(409, f"По пакету {m.code} есть начисления СК — расформировать нельзя")
+    rows = db.query(SalesAnnex).filter(SalesAnnex.master_deal_id == m.id).all()
+    legal = db.execute(text("SELECT count(*) FROM legal_requests WHERE annex_id = ANY(:a)"),
+                       {"a": [a.id for a in rows] or [0]}).scalar()
+    if legal:
+        raise MS.MasterError(409, f"По ДС пакета {m.code} есть заявки юристу — расформировать нельзя")
+    detached, drafts = [], []
+    for a in rows:
+        if a.no is not None or a.confirmed_at is not None:
+            a.master_deal_id = None
+            a.dissolved_master = m.code
+            detached.append({"id": a.id, "no": a.no, "number": a.number})
+        else:
+            drafts.append(a.id)
+            db.delete(a)
+    # Скан ДС живёт у документа: пакета не станет, а файл и его annex_id остаются
+    db.execute(text("UPDATE master_deal_files SET master_deal_id = NULL WHERE master_deal_id = :m"), {"m": m.id})
+    code, mid = m.code, m.id
+    m.start_no = None
+    db.flush()
+    db.delete(m)
+    db.flush()
+    return {"code": code, "id": mid, "detached": detached, "drafts": len(drafts)}
+
+
 def _contract_start(db: Session, contract_id: int):
     """«ДС с» договора — номера по него выданы вне системы (`contracts.annex_start_no`)."""
     return db.execute(text("SELECT annex_start_no FROM contracts WHERE id = :c"), {"c": contract_id}).scalar()

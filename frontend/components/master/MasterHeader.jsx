@@ -17,7 +17,26 @@ import RevertStage from '@/components/master/RevertStage'
 const GRID = 'minmax(0,2fr) 150px minmax(0,1.2fr) 100px 110px 150px 150px 26px'
 const VERDICT = { ok: 'var(--income-fg)', warn: 'var(--warning-fg)', bad: 'var(--danger-fg)', off: 'var(--text-muted)' }
 
-export default function MasterHeader({ m, locked, busy, onAdd, onRemove, canEdit, onApply, onScans }) {
+// «Пересобрать пакет» — такая же кнопка, как «+ сделка» (владелец 03.12.2026: «сделай в виде такой же кнопки»):
+// пунктирная рамка, высота 30, тот же шрифт. Была подчёркнутой ссылкой отдельной строкой.
+const REBUILD_BTN = {
+  display: 'inline-flex', alignItems: 'center', gap: 7, height: 30, padding: '0 12px', borderRadius: 9,
+  border: '1px dashed var(--accent-border)', background: 'var(--bg-card)', color: 'var(--accent)',
+  fontSize: 12, fontFamily: UI, fontWeight: 600, cursor: 'pointer',
+}
+
+function RebuildButton({ busy, onClick }) {
+  return (
+    <button type="button" disabled={busy} onClick={onClick} style={REBUILD_BTN}
+      title="Поменять состав сделок пакета: ДС пересоберутся с теми же номерами и датами (только админ, с причиной)">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d="M20.5 12a8.5 8.5 0 1 1-2.7-6.2" /><path d="M20.5 4.5V10H15" />
+      </svg>
+      пересобрать пакет</button>
+  )
+}
+
+export default function MasterHeader({ m, locked, busy, onAdd, onRemove, onDisband, onRebuild, canEdit, onApply, onScans }) {
   const [pop, setPop] = useState(false)
   useEffect(() => {
     if (!pop) return undefined
@@ -26,6 +45,9 @@ export default function MasterHeader({ m, locked, busy, onAdd, onRemove, canEdit
     return () => document.removeEventListener('mousedown', off)
   }, [pop])
   const nw = NW
+  // Строка «+ сделка» показывается, пока пакет не закреплён ДС (кроме стартового без выпущенного ДС).
+  // Правки состава встают в неё же справа (03.12.2026); если строки нет — они рисуются отдельной.
+  const canAdd = !locked && (!m.issued_at_start || m.start_open)
   return (
     <div style={{ ...CARD, padding: '18px 22px 16px', marginBottom: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
       {/* хендофф «мастер и шапка» (19.10.2026): шапка, эффективность и сделки — одна карточка */}
@@ -86,16 +108,16 @@ export default function MasterHeader({ m, locked, busy, onAdd, onRemove, canEdit
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" aria-hidden><path d="M6 6l12 12M18 6L6 18" /></svg></button>}</span>
         </div>
       ))}
-      {/* Стартовый пакет — одна сделка, объединения нет (владелец 02.11.2026). Раньше здесь
-          висел «+ сделка» с пустым списком кандидатов и без причины: человек не понимал,
-          почему добавить некого. Говорим словами и отправляем туда, где объединение есть. */}
-      {!locked && m.issued_at_start && (
+      {/* Стартовый пакет — одна сделка, объединения нет (владелец 02.11.2026) — ПОКА по нему не выпущен ДС на старте
+          (03.12.2026, M-0065: стартовый ДС не выпускали, а «+ сделка» не было). Пока документов нет, пакет обычный
+          черновик: добавление сделки делает его закрывающим, и об этом сказано рядом с кнопкой. */}
+      {!locked && m.issued_at_start && !m.start_open && (
         <div style={{ paddingTop: 9, fontSize: 12, color: 'var(--text-muted)', maxWidth: 620, lineHeight: 1.5 }}>
           Пакет со стартовым ДС: одна сделка — один ДС, объединение недоступно.
           Чтобы собрать несколько сделок, отправьте их в ДО из карточки сделки — там создаётся обычный пакет.
         </div>
       )}
-      {!locked && !m.issued_at_start && (
+      {canAdd && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, paddingTop: 9 }}>
           <span data-pop-root style={{ position: 'relative', display: 'inline-flex' }}>
             <button type="button" disabled={busy} onClick={() => setPop(p => !p)}
@@ -115,7 +137,39 @@ export default function MasterHeader({ m, locked, busy, onAdd, onRemove, canEdit
               </div>
             </PortalPopover>
           </span>
-          <span style={{ fontFamily: MONO, fontSize: 9, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--text-faint)' }}>только этого договора и месяца</span>
+          <span style={{ fontFamily: MONO, fontSize: 9, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--text-faint)' }}>
+            {m.issued_at_start ? 'стартовый ДС не выпущен — добавление сделает пакет закрывающим' : 'только этого договора и месяца'}</span>
+          {/* Правки состава — справа в этой же строке (владелец 03.12.2026: «пересобрать пакет справа от
+              добавить сделку в одну строку»): раньше пересборка стояла отдельной строкой под кнопкой.
+              Расформировать пустой пакет (03.12.2026) — здесь же: ДС остаются документами договора с пометкой
+              «расформирован», номер не освобождается. Только админ — решает сервер (`may_disband`). */}
+          {(!!m.may_rebuild || !!m.may_disband) && (
+            <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 14, whiteSpace: 'nowrap' }}>
+              {!!m.may_rebuild && <RebuildButton busy={busy} onClick={onRebuild} />}
+              {!!m.may_disband && (
+                <button type="button" disabled={busy} onClick={onDisband}
+                  title="Убрать пустой пакет из реестра. ДС останутся в реестре с пометкой «расформирован», номер остаётся за документом"
+                  style={{ border: 0, background: 'none', color: 'var(--danger-fg)', fontSize: 12, fontWeight: 600, cursor: 'pointer', textDecoration: 'underline dotted' }}>
+                  расформировать пакет</button>
+              )}
+            </span>
+          )}
+        </div>
+      )}
+      {/* Пустой пакет без «+ сделка» (например, стартовый с собранным ДС) — расформировать можно и без кандидатов */}
+      {!canAdd && !locked && !!m.may_disband && (
+        <div style={{ paddingTop: 9 }}>
+          <button type="button" disabled={busy} onClick={onDisband}
+            title="Убрать пустой пакет из реестра. ДС останутся в реестре с пометкой «расформирован»"
+            style={{ border: 0, background: 'none', color: 'var(--danger-fg)', fontSize: 12, fontWeight: 600, cursor: 'pointer', textDecoration: 'underline dotted' }}>
+            расформировать пакет</button>
+        </div>
+      )}
+      {/* Пересборка состава админом (03.12.2026, Д3): работает и на закреплённом пакете — ДС пересоберутся с теми же
+          номерами. Отдельной строкой — только когда строки «+ сделка» нет; иначе она стоит в ней справа. */}
+      {!canAdd && !!m.may_rebuild && (
+        <div style={{ paddingTop: 9 }}>
+          <RebuildButton busy={busy} onClick={onRebuild} />
         </div>
       )}
       </div>

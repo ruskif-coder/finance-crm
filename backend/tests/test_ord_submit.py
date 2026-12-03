@@ -180,12 +180,13 @@ def test_already_registered_contract_is_refused_without_touching_ord(db, user, m
     called = []
     monkeypatch.setattr(ord_client, 'post', lambda p, b: called.append(1))
 
+    had = db.query(OrdSubmission).filter(OrdSubmission.local_id == contract.id).count()
     with pytest.raises(submit.OrdSubmitRefused) as e:
         submit.register_final_contract(db, contract, user)
 
     assert 'уже зарегистрирован' in str(e.value)
     assert not called, "до ОРД запрос доходить не должен"
-    assert db.query(OrdSubmission).filter(OrdSubmission.local_id == contract.id).count() == 0, (
+    assert db.query(OrdSubmission).filter(OrdSubmission.local_id == contract.id).count() == had, (
         "отказ на входе не оставляет следов в журнале")
 
 

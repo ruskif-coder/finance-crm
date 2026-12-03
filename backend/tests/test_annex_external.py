@@ -128,7 +128,9 @@ def test_package_zip_takes_the_client_document_not_our_constructor(ctx):
     names = zipfile.ZipFile(io.BytesIO(bundle.build(db, db.get(MasterDeal, a.master_deal_id))[1])).namelist()
     assert not [n for n in names if n.endswith(".docx")], names
     # файл клиента — общим правилом имени документа (владелец 09.11.2026), а не именем загрузки «ДС.pdf»
-    assert any(n.startswith("ДС № 987654") and n.endswith("скан подписанного.pdf") for n in names), names
+    from app import doc_names as DN
+    label = DN.short_annex(a.number, a.no)          # «ДС» или «ПР» — по виду документа договора, а не по стенду
+    assert any(n.startswith(label) and n.endswith("скан подписанного.pdf") for n in names), names
 
 
 def test_package_zip_names_the_edo_link(ctx):

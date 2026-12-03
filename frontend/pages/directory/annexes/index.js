@@ -157,6 +157,7 @@ export default function AnnexRegistry() {
     .filter(a => {
       if (stateFilter === 'draft' && !a.is_draft) return false
       if (stateFilter === 'issued' && a.is_draft) return false
+      if (stateFilter === 'orphan' && !a.dissolved_master) return false      // ДС расформированного пакета
       if (payerFilter && a.counterparty_name !== payerFilter) return false
       if (q) {
         const hay = [a.number, a.master_code, a.counterparty_name, a.counterparty_inn, a.contract_number,
@@ -249,6 +250,8 @@ export default function AnnexRegistry() {
               <option value="">Все состояния</option>
               <option value="issued">Выпущенные</option>
               <option value="draft">Черновики</option>
+              {/* Сироты — ДС расформированных пакетов: документ живёт, пакета нет (03.12.2026, план «пустые мастер-сделки»). */}
+              <option value="orphan">Сироты · пакет расформирован</option>
             </select>
             <select value={payerFilter} onChange={e => setPayerFilter(e.target.value)} style={chipSel}>
               <option value="">Все юрлица</option>
@@ -308,7 +311,13 @@ export default function AnnexRegistry() {
                       {a.master_code
                         ? <a href={`/accounts/master/${a.master_code}`} onClick={e => e.stopPropagation()}
                              style={{ fontFamily: MONO, fontSize: 12, fontWeight: 700, color: 'var(--accent)', textDecoration: 'none' }}>{a.master_code}</a>
-                        : <span style={{ color: 'var(--text-faint)' }}>—</span>}
+                        : a.dissolved_master
+                          ? <span title="Пакет расформирован: документ остался, номер за ним — новый ДС получит следующий"
+                              style={{ display: 'inline-flex', flexDirection: 'column', gap: 1 }}>
+                              <span style={{ fontFamily: MONO, fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)' }}>{a.dissolved_master}</span>
+                              <span style={{ fontFamily: MONO, fontSize: 8.5, letterSpacing: '.06em', textTransform: 'uppercase', fontWeight: 700, color: 'var(--warning-text)' }}>расформирован</span>
+                            </span>
+                          : <span style={{ color: 'var(--text-faint)' }}>—</span>}
                     </div>
                     <div style={cell}>
                       {(a.deals || []).length

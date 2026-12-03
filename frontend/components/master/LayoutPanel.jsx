@@ -94,7 +94,36 @@ function StartNo({ m, locked, busy, onSave }) {
   )
 }
 
-export default function LayoutPanel({ m, draft, preview, locked, busy, onDraft, onSave, onRevert, onStartNo, onTakePrev }) {
+function OrphanDs({ m, locked, busy, onTake }) {
+  // ДС от расформированного пакета (03.12.2026, Д2): «взять документ» — если его сделки уже в этом пакете,
+  // «взять номер» — если он не подписан (старый документ аннулируется, номер уходит нашему ДС).
+  if (locked || !m.orphans || !m.orphans.length) return null
+  return (
+    <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 7, padding: '10px 12px', borderRadius: 12,
+      background: 'var(--violet-tint)', border: '1px solid var(--violet-border)' }}>
+      <span style={{ ...CAP, fontWeight: 700, color: 'var(--violet-fg)' }}>ДС от расформированного пакета</span>
+      {m.orphans.map(o => (
+        <div key={o.id} style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap', fontSize: 12.5 }}>
+          <b style={{ fontFamily: MONO }}>№ {o.no}</b>
+          <span style={{ color: 'var(--text-muted)' }}>
+            {o.dissolved_master} · {o.signed ? 'подписан' : 'не подписан'}{o.deals && o.deals.length ? ` · ${o.deals.join(', ')}` : ''}
+          </span>
+          {o.attachable
+            ? <button type="button" disabled={busy} onClick={() => onTake(o.id)}
+                title="Документ вернётся в этот пакет: состав совпал, номер не меняется"
+                style={{ ...btn(false), ...SMALL, marginLeft: 'auto' }}>Взять документ</button>
+            : o.reusable
+              ? <button type="button" disabled={busy} onClick={() => onTake(o.id)}
+                  title="Старый ДС аннулируется, его номер получит ДС этого пакета"
+                  style={{ ...btn(false), ...SMALL, marginLeft: 'auto' }}>Взять номер № {o.no}</button>
+              : <span style={{ marginLeft: 'auto', color: 'var(--text-muted)' }}>подписан, сделки другие — взять нельзя</span>}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export default function LayoutPanel({ m, draft, preview, locked, busy, onDraft, onSave, onRevert, onStartNo, onTakePrev, onTakeDs }) {
   const tone = contrastTone(useThemeKey())
   const lay = preview || m.layout
   const changed = !sameSettings(draft, m.settings)
@@ -109,7 +138,7 @@ export default function LayoutPanel({ m, draft, preview, locked, busy, onDraft, 
         <Note tone="ok">ДС № {m.issued_ds.no} выпущен {fmtDateTimeShort(m.issued_ds.at)} — раскладка закреплена. Изменить — через отзыв ДС у юриста.</Note>
       ) : locked ? (
         <Note tone="ok">ДС пакета созданы — раскладка только для чтения. Править — «Вернуть в раскладку» внизу, пока ДС не подтверждены.</Note>
-      ) : <StartNo m={m} locked={locked} busy={busy} onSave={onStartNo} />}
+      ) : <><StartNo m={m} locked={locked} busy={busy} onSave={onStartNo} /><OrphanDs m={m} locked={locked} busy={busy} onTake={onTakeDs} /></>}
       {changed && !locked && (
         <div style={{ marginTop: 10, padding: '12px 14px', borderRadius: 12, background: 'var(--bg-tint)', border: '1px solid var(--accent-border)' }}>
           <b style={{ display: 'block', fontSize: 14, color: 'var(--accent-fg)' }}>Раскладка изменена</b>

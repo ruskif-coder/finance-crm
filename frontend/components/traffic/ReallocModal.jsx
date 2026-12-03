@@ -151,6 +151,10 @@ export default function ReallocModal({ row, auth, canEdit = true, onClose, onDon
           перекрутит. Сбросьте ручные планы или перенесите заново.</div>}
         {!!v.boost_live && <div style={{ fontSize: 12.5, color: 'var(--warning-fg)' }}>
           Идёт «Поднять темп»: планы площадок подняты на его процент, переносить их сейчас нельзя — снимите буст или дождитесь его конца.</div>}
+        {!!v.has_fix && <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--warning-fg)' }}>
+          Переносы при фиксе запрещены: на фиксе {(v.fix_names || []).join(', ')}{(v.fix_names || []).length >= 5 ? '…' : ''}.
+          {v.has_manual ? ' Снимите фиксу — «Сбросить ручные планы», потом переносите.'
+            : ' Объём по креативам снимается в креативах — потом переносите.'}</div>}
         <ReallocActions acts={acts} busy={busy} />
         <ReallocFilters rows={rows} edits={edits} filter={filter} setFilter={setFilter} />
       </div>

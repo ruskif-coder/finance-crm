@@ -30,6 +30,8 @@ class _U:
 def env(monkeypatch):
     import app.notify.bus as bus
     monkeypatch.setattr(bus, "emit", lambda *a, **k: None)
+    import app.sales.stage_move as SM
+    monkeypatch.setattr(SM, "may_move", lambda plan: True)   # требования стадий — свой набор (test_stage_*); здесь пакет, ДС и раскладка
     from app.database import SessionLocal
     from app.models import User
     from app.sales.models import SalesDeal

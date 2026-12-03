@@ -72,6 +72,27 @@ def in_start_phase(db: Session, m) -> bool:
     return bool(getattr(m, "issued_at_start", False)) and not closing_started(db, m)
 
 
+def may_join(db: Session, m) -> bool:
+    """Можно ли дополнить пакет ещё одной сделкой (03.12.2026, M-0065; Д1 плана «пустые мастер-сделки»).
+
+    Правило общее и живёт в `package.may_fill`: пакет принимает сделки, пока он черновик и пока в нём нет ДС, который
+    описывает состав. У стартового пакета порог строже — он не принимает никого, пока в нём есть хоть один ДС (даже
+    черновик старта описывает одну сделку)."""
+    from app.master_deal import package as PK
+    return PK.may_fill(db, m)
+
+
+def stop_start(db: Session, m) -> bool:
+    """Стартовый пакет стал закрывающим: ДС на старте по нему больше не выпускается → True, если снимали флаг.
+    Номер ДС (`start_no`) остаётся бронью: закрывающий ДС возьмёт следующий номер так же, как стартовый."""
+    if not getattr(m, "issued_at_start", False):
+        return False
+    m.issued_at_start, m.updated_at = False, datetime.utcnow()
+    db.flush()
+    return True
+
+
+
 def status_after_confirm(db: Session, m) -> str:
     """Куда уходит пакет, когда все его ДС подтверждены: стартовый — ждать закрытия, обычный — ждать УПД из 1С."""
     return ST.WAIT_CLOSE if in_start_phase(db, m) else ST.WAIT_1C
