@@ -206,6 +206,18 @@ def test_not_started_and_paused_placements_keep_the_month_open():
         assert _row(rows, 1)["status"] == B.WAIT, st
 
 
+def test_placement_closed_by_the_deal_not_by_dates():
+    """Не основной контур: «Завершить» двигает СДЕЛКУ, а статус площадки остаётся «в размещении» (Полисорб, 04.12.2026).
+    Сверка готова, когда сделка прошла «Итоговую сверку», и ждёт, пока кнопку не нажали, — даты сами не закрывают."""
+    done = _pl(1, 10, status="в размещении")
+    done["deal_finished"] = True
+    assert _row(B.assemble("2026-10", [done], {}, MON), 1)["status"] == B.READY
+    open_ = _pl(1, 10, status="в размещении", fact=0)
+    open_["deal_finished"] = False
+    rows = B.assemble("2026-10", [open_], {}, MON)
+    assert _row(rows, 1)["status"] == B.WAIT and _row(rows, 1)["open_status"] == {"в размещении": 1}
+
+
 def test_refusal_with_shows_is_paid_and_closed():
     """Открутила до отказа — показы оплачиваются и размещение окончено; отказ без показов в выборку не попадает."""
     rows = B.assemble("2026-10", [_pl(1, 10), _pl(1, 11, status="отказ", fact=40)], {}, MON)

@@ -181,7 +181,7 @@ export default function ReconModal({ publisherId, period, canEdit, onClose, onCh
           {d.campaigns.map(c => (
             <div key={c.placement_id} style={{ display: 'grid', gridTemplateColumns: CAMP, gap: 10, alignItems: 'center', padding: '6px 4px',
               borderBottom: '1px solid var(--border-row)',
-              ...(c.status && c.status !== 'завершён' ? { background: 'var(--warning-bg)', borderRadius: 6 } : null) }}>
+              ...(c.open ? { background: 'var(--warning-bg)', borderRadius: 6 } : null) }}>
               <span style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.brand}</span>
               <span style={{ fontFamily: MONO, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {c.deal_code
@@ -193,8 +193,8 @@ export default function ReconModal({ publisherId, period, canEdit, onClose, onCh
               <span style={{ fontFamily: MONO, fontSize: 10, textTransform: 'uppercase', color: 'var(--text-muted)' }}>{c.surface || '—'}</span>
               <span style={{ display: 'inline-flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
                 <span style={{ fontFamily: MONO, fontSize: 10.5, color: 'var(--text-secondary)' }}>{dm(c.date_from)} — {dm(c.date_to)}</span>
-                {!!c.status && c.status !== 'завершён' && (
-                  <span title="Размещение не закрыто на площадке — поэтому сверку за месяц не отправить"
+                {!!c.status && c.open && (
+                  <span title="Размещение не закрыто — сверку за месяц не отправить, пока по услуге не нажали «Завершить»"
                     style={{ fontFamily: MONO, fontSize: 9, color: 'var(--warning-fg)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {c.status}</span>)}
               </span>

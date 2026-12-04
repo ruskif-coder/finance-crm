@@ -53,8 +53,10 @@ def status_of(total: int, done: int, req: Optional[dict], today: date) -> tuple:
 # разных последовательностей, поэтому ключ строки — с видом: «t<id>» / «p<id>». Его же получает экран как `placement_id`.
 _MONTH_SQL = """
     SELECT 't' || v.placement_id AS key, 'рк' AS kind, v.placement_id AS id, t.deal_id, v.publisher_id, v.site, v.brand,
-           v.service, v.surface, v.date_from, v.date_to, v.plan, v.fact, v.cpm, v.erid, v.status
+           v.service, v.surface, v.date_from, v.date_to, v.plan, v.fact, v.cpm, v.erid, v.status,
+           d.our_stage_id AS stage_id
       FROM publisher_placement_v v JOIN launch_prep_target t ON t.id = v.placement_id
+      LEFT JOIN sales_deals d ON d.id = t.deal_id
      WHERE to_char(v.date_from, 'YYYY-MM') = :p
        -- архивное = снятое нами (правило 16.09.2026) — в сверку не идёт; витрина отдаёт его с отметкой (29.10.2026)
        AND v.archived_at IS NULL
@@ -63,17 +65,38 @@ _MONTH_SQL = """
        AND (CAST(:pub AS integer) IS NULL OR v.publisher_id = :pub)
     UNION ALL
     SELECT 'p' || v.placement_id, 'приоритезация', v.placement_id, v.deal_id, v.publisher_id, v.site, v.brand,
-           v.service, v.surface, v.date_from, v.date_to, v.plan, v.fact, v.cpm, v.erid, v.status
+           v.service, v.surface, v.date_from, v.date_to, v.plan, v.fact, v.cpm, v.erid, v.status,
+           d.our_stage_id
       FROM publisher_prio_placement_v v
+      LEFT JOIN sales_deals d ON d.id = v.deal_id
      WHERE to_char(v.date_from, 'YYYY-MM') = :p
        AND (v.status <> :refused OR v.fact > 0)
        AND (CAST(:pub AS integer) IS NULL OR v.publisher_id = :pub)
      ORDER BY fact DESC, key"""
 
 
+def _deal_rank(db: Session) -> tuple:
+    """(ранг каждой стадии, ранг «Итоговой сверки») — порядок движения, как у `sales.catalog`: (этап, стадия).
+
+    Одного `sort_order` мало: у «Согласования ДС» он 1 внутри своего этапа, а у «Итоговой сверки» — 3 своего, и
+    сравнение напрямую ставило ДО раньше сверки."""
+    cached = db.info.get("recon_rank")
+    if cached:
+        return cached
+    rows = db.execute(text("""
+        SELECT s.id FROM sales_stages s JOIN sales_stage_phases p ON p.id = s.phase_id
+         WHERE NOT s.is_terminal ORDER BY p.sort_order, s.sort_order, s.id""")).all()
+    ranks = {r[0]: i for i, r in enumerate(rows)}
+    recon = db.execute(text("SELECT id FROM sales_stages WHERE name = :n"), {"n": SS.RECON}).scalar()
+    db.info["recon_rank"] = (ranks, ranks.get(recon, 10 ** 6))
+    return db.info["recon_rank"]
+
+
 def _placements(db: Session, period: str, publisher_id: Optional[int] = None) -> List[dict]:
     rows = db.execute(text(_MONTH_SQL), {"p": period, "refused": REFUSED, "pub": publisher_id}).mappings().all()
-    return [{**dict(r), "placement_id": r["key"]} for r in rows]
+    ranks, recon_rank = _deal_rank(db)
+    return [{**dict(r), "placement_id": r["key"],
+             "deal_finished": ranks.get(r["stage_id"], -1) >= recon_rank} for r in rows]
 
 
 def _requests(db: Session, period: str) -> Dict[int, dict]:
@@ -113,16 +136,21 @@ def assemble(period: str, placements: List[dict], reqs: Dict[int, dict], today: 
       · сверка, у площадки которой за месяц не осталось размещений (сделку перенесли, удалили), не исчезает:
         строка остаётся со статусом по переписке и пометкой `orphan`;
       · согласованная сверка, у которой после итога поменялся наш факт или состав размещений, помечается
-        `changed`: итог без возврата, но менеджер должен это видеть."""
+        `changed`: итог без возврата, но менеджер должен это видеть.
+     · размещение окончено и тогда, когда его сделка уже прошла «Итоговую сверку»: у контура аккаунта и приоритезации
+        «Завершить» двигает сделку, а статус площадки остаётся «идёт» (владелец 04.12.2026: «блок сверки должен быть
+        недоступен, пока кампании не отжали „Завершить“»). Даты сами по себе ничего не закрывают — иначе сверку
+        отправили бы до кнопки."""
     by_pub: Dict[int, dict] = {}
     for p in placements:
         a = by_pub.setdefault(p["publisher_id"], {"site": p["site"], "total": 0, "done": 0, "fact": 0,
                                                   "cpm": p["cpm"], "targets": [], "open": {}})
+        done = p["status"] in (DONE_STATUS, REFUSED) or bool(p.get("deal_finished"))
         a["total"] += 1
-        a["done"] += p["status"] in (DONE_STATUS, REFUSED)
+        a["done"] += done
         # «Одна висит непонятно» (владелец 04.12.2026): называем, сколько размещений не окончено и почему — статусом
         # витрины (в размещении / пауза / ждёт старта). Иначе счётчик «31 из 32» молчит о причине.
-        if p["status"] not in (DONE_STATUS, REFUSED):
+        if not done:
             a["open"][p["status"]] = a["open"].get(p["status"], 0) + 1
         a["fact"] += int(p["fact"] or 0)
         a["targets"].append(p["placement_id"])
@@ -248,11 +276,11 @@ def campaigns(db: Session, places: List[dict]) -> List[dict]:
     out = []
     for p in places:
         info = recon.get(p.get("deal_id")) or {}
-        state, label = recon_state(p.get("status") in (DONE_STATUS, REFUSED),
-                                   info.get("on_recon"), info.get("confirmed_at"), info.get("sent_at"))
+        finished = p.get("status") in (DONE_STATUS, REFUSED) or bool(p.get("deal_finished"))
+        state, label = recon_state(finished, info.get("on_recon"), info.get("confirmed_at"), info.get("sent_at"))
         out.append({**{k: p[k] for k in ("placement_id", "kind", "brand", "service", "surface", "erid", "status")},
                     "deal_id": p.get("deal_id"), "deal_code": info.get("deal_code"),
-                    "recon": state, "recon_label": label,
+                    "recon": state, "recon_label": label, "open": not finished,
                     "service_color": colors.get(p.get("deal_id")),
                     "date_from": p["date_from"].isoformat() if p["date_from"] else None,
                     "date_to": p["date_to"].isoformat() if p["date_to"] else None,
