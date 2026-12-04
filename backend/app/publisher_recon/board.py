@@ -117,9 +117,13 @@ def assemble(period: str, placements: List[dict], reqs: Dict[int, dict], today: 
     by_pub: Dict[int, dict] = {}
     for p in placements:
         a = by_pub.setdefault(p["publisher_id"], {"site": p["site"], "total": 0, "done": 0, "fact": 0,
-                                                  "cpm": p["cpm"], "targets": []})
+                                                  "cpm": p["cpm"], "targets": [], "open": {}})
         a["total"] += 1
         a["done"] += p["status"] in (DONE_STATUS, REFUSED)
+        # «Одна висит непонятно» (владелец 04.12.2026): называем, сколько размещений не окончено и почему — статусом
+        # витрины (в размещении / пауза / ждёт старта). Иначе счётчик «31 из 32» молчит о причине.
+        if p["status"] not in (DONE_STATUS, REFUSED):
+            a["open"][p["status"]] = a["open"].get(p["status"], 0) + 1
         a["fact"] += int(p["fact"] or 0)
         a["targets"].append(p["placement_id"])
     for pid, req in reqs.items():
@@ -138,6 +142,7 @@ def assemble(period: str, placements: List[dict], reqs: Dict[int, dict], today: 
         out.append({
             "publisher_id": pid, "site": a["site"], "period": period,
             "total": a["total"], "done": a["done"], "ours": ours, "theirs": theirs,
+            "open_status": a.get("open") or {},
             "delta": (theirs - ours) if theirs is not None else None,
             "agreed": req["agreed_volume"] if agreed else None,
             "cpm": float(cpm) if cpm else None,
@@ -198,19 +203,23 @@ def detail(db: Session, publisher_id: int, period: str, today: Optional[date] = 
             "thread": thread(db, row["request_id"]) if row["request_id"] else []}
 
 
-def recon_state(sent_at, confirmed_at, before_recon) -> tuple:
-    """(«ок» / «ждём», подпись) — состояние сверки сделки в таблице кампаний модалки.
+def recon_state(placement_done, on_recon, confirmed_at, sent_at) -> tuple:
+    """Состояние строки кампании в модалке сверки: что с этой сделкой делать дальше.
 
-    Признаки те же, что у `master_deal.service.deal_status`, — одна трактовка на два экрана:
-    сверка зафиксирована («Отправить в ДО») → сделка уже в ДО; стадия раньше «Итоговой сверки» → РК ещё идёт;
-    сверка подтверждена → готова к отправке; иначе — не завершена."""
+    «ждём» владельцу ничего не говорило (04.12.2026: «непонятно чего ждём»), поэтому ступени названы делом:
+    «идёт» — размещение ещё крутится; «окончена» — размещение закончилось, а сделка ещё не на «Итоговой сверке»
+    (закрыть РК — ход трафика); «сверка» — сделка на сверке, итог не подтверждён (ход аккаунта); «ок» — сверка
+    подтверждена или уже ушла в ДО (можно отправлять к закрытию / уже закрыта).
+    Факты те же, что у `master_deal.service.deal_status`: `sent_at` — «Отправить в ДО», `confirmed_at` — сверка."""
     if sent_at:
         return "ок", "в ДО"
-    if before_recon:
-        return "ждём", "РК не завершена"
     if confirmed_at:
-        return "ок", "сверка готова"
-    return "ждём", "сверка не завершена"
+        return "ок", "сверка готова — можно отправлять в ДО"
+    if on_recon:
+        return "сверка", "сверка идёт: итог не подтверждён"
+    if placement_done:
+        return "окончена", "РК окончена, сверки ещё нет"
+    return "идёт", "РК идёт"
 
 
 def _deal_recon(db: Session, deal_ids: List[int]) -> Dict[int, dict]:
@@ -219,35 +228,37 @@ def _deal_recon(db: Session, deal_ids: List[int]) -> Dict[int, dict]:
     if not ids:
         return {}
     rows = db.execute(text("""
-        SELECT d.id, d.code, r.sent_at, r.confirmed_at,
-               (s.sort_order < (SELECT sort_order FROM sales_stages WHERE name = :recon)) AS before_recon
+        SELECT d.id, d.code, r.sent_at, r.confirmed_at, (s.name = :recon) AS on_recon
           FROM sales_deals d
           LEFT JOIN sales_stages s ON s.id = d.our_stage_id
           LEFT JOIN final_recon_deals r ON r.deal_id = d.id
          WHERE d.id = ANY(:ids)"""), {"ids": ids, "recon": SS.RECON}).mappings().all()
-    out = {}
-    for r in rows:
-        state, label = recon_state(r["sent_at"], r["confirmed_at"], r["before_recon"])
-        out[r["id"]] = {"deal_code": r["code"], "recon": state, "recon_label": label}
-    return out
+    return {r["id"]: {"deal_code": r["code"], "sent_at": r["sent_at"], "confirmed_at": r["confirmed_at"],
+                      "on_recon": r["on_recon"]} for r in rows}
 
 
 def campaigns(db: Session, places: List[dict]) -> List[dict]:
     """Кампании месяца для модалки и выгрузки — одна сборка на оба места.
 
-    `deal_code` / `recon` (04.12.2026, владелец: «id РК и статус сверки, чтобы видеть, какие сделки ещё не собрались»)
+    `deal_code` / `recon` (04.12.2026, владелец: «id РК и статус, чтобы видеть, какие сделки ещё не собрались»)
     — только для нашего экрана: кабинет читает `pub.campaign_v1`, а не эту сборку."""
     colors = _service_colors(db, [p["deal_id"] for p in places if p.get("deal_id")])
     recon = _deal_recon(db, [p["deal_id"] for p in places])
-    return [{**{k: p[k] for k in ("placement_id", "kind", "brand", "service", "surface", "erid", "status")},
-             "deal_id": p.get("deal_id"), "deal_code": (recon.get(p.get("deal_id")) or {}).get("deal_code"),
-             "recon": (recon.get(p.get("deal_id")) or {}).get("recon"),
-             "recon_label": (recon.get(p.get("deal_id")) or {}).get("recon_label"),
-             "service_color": colors.get(p.get("deal_id")),
-             "date_from": p["date_from"].isoformat() if p["date_from"] else None,
-             "date_to": p["date_to"].isoformat() if p["date_to"] else None,
-             "plan": int(p["plan"] or 0), "fact": int(p["fact"] or 0), "amount": _amount(int(p["fact"] or 0), p["cpm"])}
-            for p in places]
+
+    out = []
+    for p in places:
+        info = recon.get(p.get("deal_id")) or {}
+        state, label = recon_state(p.get("status") in (DONE_STATUS, REFUSED),
+                                   info.get("on_recon"), info.get("confirmed_at"), info.get("sent_at"))
+        out.append({**{k: p[k] for k in ("placement_id", "kind", "brand", "service", "surface", "erid", "status")},
+                    "deal_id": p.get("deal_id"), "deal_code": info.get("deal_code"),
+                    "recon": state, "recon_label": label,
+                    "service_color": colors.get(p.get("deal_id")),
+                    "date_from": p["date_from"].isoformat() if p["date_from"] else None,
+                    "date_to": p["date_to"].isoformat() if p["date_to"] else None,
+                    "plan": int(p["plan"] or 0), "fact": int(p["fact"] or 0),
+                    "amount": _amount(int(p["fact"] or 0), p["cpm"])})
+    return out
 
 
 def _service_colors(db: Session, deal_ids: List[int]) -> Dict[int, Optional[str]]:

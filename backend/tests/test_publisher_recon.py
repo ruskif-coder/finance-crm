@@ -432,16 +432,16 @@ def test_last_recon_period_is_the_latest_month_with_a_sent_recon():
         db.close()
 
 
-def test_campaign_recon_state_follows_our_deal_status():
-    """Состояние сверки сделки в таблице кампаний — те же признаки, что у `master_deal.service.deal_status`:
-    в ДО (сверка зафиксирована), РК не завершена (стадия раньше «Итоговой сверки»), сверка готова, не завершена."""
+def test_campaign_recon_state_names_the_next_step():
+    """Строка кампании называет, чей ход: размещение идёт / окончено без сверки / сверка не подтверждена / ок.
+    Признаки те же, что у `master_deal.service.deal_status` (`sent_at` — «Отправить в ДО», `confirmed_at` — сверка)."""
     from datetime import datetime
     sent, confirmed = datetime(2026, 12, 1, 12, 0), datetime(2026, 12, 2, 12, 0)
-    assert B.recon_state(sent, None, False) == ("ок", "в ДО")
-    assert B.recon_state(None, None, True) == ("ждём", "РК не завершена")
-    assert B.recon_state(None, confirmed, False) == ("ок", "сверка готова")
-    assert B.recon_state(None, None, False) == ("ждём", "сверка не завершена")
-    assert B.recon_state(None, confirmed, True) == ("ждём", "РК не завершена")     # стадия важнее подтверждения
+    assert B.recon_state(True, False, None, sent) == ("ок", "в ДО")
+    assert B.recon_state(False, False, confirmed, None) == ("ок", "сверка готова — можно отправлять в ДО")
+    assert B.recon_state(True, True, None, None) == ("сверка", "сверка идёт: итог не подтверждён")
+    assert B.recon_state(True, False, None, None) == ("окончена", "РК окончена, сверки ещё нет")
+    assert B.recon_state(False, False, None, None) == ("идёт", "РК идёт")
 
 
 def test_detail_campaigns_carry_deal_code_and_recon_state():
@@ -457,5 +457,5 @@ def test_detail_campaigns_carry_deal_code_and_recon_state():
     assert d and d["campaigns"]
     camp = d["campaigns"][0]
     assert {"deal_id", "deal_code", "recon", "recon_label"} <= set(camp)
-    assert all(c["recon"] in ("ок", "ждём") for c in d["campaigns"])
+    assert all(c["recon"] in ("ок", "сверка", "окончена", "идёт") for c in d["campaigns"])
     assert any(c["deal_code"] for c in d["campaigns"])

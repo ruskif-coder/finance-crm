@@ -186,13 +186,16 @@ function Row({ r, canEdit, busy, onOpen, onSend }) {
   const dFg = d.tone === 'none' ? 'var(--text-disabled)' : d.tone === 'zero' ? 'var(--income-fg)' : 'var(--warning-fg)'
   const act = T.key === 'closing' ? null : T.key === 'ready' ? (canEdit ? ACT.ready : ACT.view) : T.key === 'answer' && canEdit ? ACT.answer : ACT.view
   const full = r.total && r.done >= r.total
+  // Почему не «готово»: называем статусы незакрытых размещений (владелец 04.12.2026: «одна висит непонятно»).
+  const openWhy = Object.entries(r.open_status || {}).map(([k, v]) => `${v} — ${k}`).join(', ')
   return (
     <div onClick={onOpen} style={{ display: 'grid', gridTemplateColumns: COLS, gap: 14, alignItems: 'center', padding: '9px 10px', borderBottom: '1px solid var(--border-row)', borderRadius: 9, cursor: 'pointer' }}
       onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-subtle)' }} onMouseLeave={e => { e.currentTarget.style.background = 'transparent' }}>
       <span style={{ fontFamily: MONO, fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.site}</span>
       <span style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         <span style={{ fontFamily: MONO, fontSize: 11, color: r.orphan ? 'var(--warning-fg)' : 'var(--text-secondary)' }}
-          title={r.orphan ? 'Сверка отправлена, а размещений площадки за этот месяц больше нет — сделку перенесли или удалили' : undefined}>
+          title={r.orphan ? 'Сверка отправлена, а размещений площадки за этот месяц больше нет — сделку перенесли или удалили'
+            : (openWhy ? 'Не окончены: ' + openWhy : undefined)}>
           {r.orphan ? 'нет размещений' : `${r.done} / ${r.total}`}</span>
         <span style={{ display: 'block', height: 4, borderRadius: 2, background: 'var(--border-inner)', overflow: 'hidden' }}>
           <span style={{ display: 'block', height: 4, width: `${r.total ? r.done / r.total * 100 : 0}%`, background: full ? 'var(--income)' : 'var(--warning)' }} /></span>
