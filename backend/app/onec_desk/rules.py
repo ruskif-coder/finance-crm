@@ -133,8 +133,11 @@ def evaluate(req, f: Form, *, expected: dict[str, Decimal], dup_inv: str | None,
 
     # строки XML (25.11.2026): количество, наименование каждой услуги и сумма каждой строки — блокируют, как основание
     line_bad = lines_mismatch(f.xml_lines, f.lines_expected) if (f.upd_xml_id and f.xml_lines is not None) else []
-    xml_err = bool(f.upd_xml_id) and f.xml_buyer_inn is not None and bool(
-        xml_mismatch(f.xml_buyer_inn, f.xml_buyer_kpp, f.xml_contract, f.xml_basis, req)) or bool(line_bad)
+    # Что именно не сошлось — называем поимённо (04.12.2026, M-0056): общее «покупатель, договор или основание» на экране
+    # не говорило, что сверять, а на многорочном УПД виновато было только основание.
+    xml_bad = (xml_mismatch(f.xml_buyer_inn, f.xml_buyer_kpp, f.xml_contract, f.xml_basis, req)
+               if (f.upd_xml_id and f.xml_buyer_inn is not None) else [])
+    xml_err = bool(xml_bad) or bool(line_bad)
 
     inv_d, upd_d = ru_date(f.inv_date), ru_date(f.upd_date)
     inv_date_bad = bool(f.inv_date) and inv_d is None
@@ -157,7 +160,7 @@ def evaluate(req, f: Form, *, expected: dict[str, Decimal], dup_inv: str | None,
     if need_comment and not f.comment.strip(): missing.append(("комментарий к расхождению", "warn"))
     if not f.upd_pdf_id: missing.append(("PDF УПД", "need"))
     if need_xml and not f.upd_xml_id: missing.append(("XML УПД", "need"))
-    if xml_err: missing.append(("XML: покупатель, договор или основание не совпадает", "bad"))
+    if xml_bad: missing.append(("XML: не совпадает " + ", ".join(xml_bad), "bad"))
     if line_bad: missing.append(("XML: строки — " + "; ".join(line_bad), "bad"))
 
     warns: list[str] = []

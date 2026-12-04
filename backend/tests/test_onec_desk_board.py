@@ -192,7 +192,7 @@ def test_xml_of_another_buyer_blocks_submit(env, monkeypatch):
     monkeypatch.setattr(OF, "read", lambda f: _xml(inn=req["buyer"]["inn"], kpp="000000000", ct=req["contract"]["no"]))
     with pytest.raises(SV.DeskError) as e:
         SV.submit(db, m, k, _form(req), req, user)
-    assert "XML: покупатель, договор или основание не совпадает" in e.value.message
+    assert "XML: не совпадает КПП покупателя" in e.value.message     # поле названо (04.12.2026), а не «одно из трёх»
 
 
 def test_draft_keeps_only_form_fields(env):
@@ -343,6 +343,50 @@ def test_basis_real_difference_still_blocks(got):
     assert XP.parse(_xml(svc=got), "РМ 11-11-25", agreed)["basis"] == got
 
 
+# УПД из двух строк: 1С вписывает сеть в КАЖДУЮ строку — «(APP)» и «(WEB)» (прод 04.12.2026, M-0056).
+XML_TWO = """<?xml version="1.0" encoding="windows-1251"?>
+<Файл ИдФайл="ON_NSCHFDOPPR_2" ВерсФорм="5.03">
+ <Документ КНД="1115131" Функция="СЧФДОП">
+  <СвСчФакт НомерДок="406" ДатаДок="30.11.2026">
+   <СвПрод><ИдСв><СвЮЛУч НаимОрг="Мы" ИННЮЛ="7700000002" КПП="770002001"/></ИдСв></СвПрод>
+   <СвПокуп><ИдСв><СвЮЛУч НаимОрг="Они" ИННЮЛ="7700000001" КПП="770001001"/></ИдСв></СвПокуп>
+  </СвСчФакт>
+  <ТаблСчФакт>
+   <СведТов НомСтр="1" НаимТов="{svc1}" СтТовБезНДС="320000.00" СтТовУчНал="388154.83"/>
+   <СведТов НомСтр="2" НаимТов="{svc2}" СтТовБезНДС="585000.00" СтТовУчНал="709845.17"/>
+   <ВсегоОпл СтТовБезНДСВсего="905000.00" СтТовУчНалВсего="1098000.00"><СумНалВсего><СумНал>193000.00</СумНал></СумНалВсего></ВсегоОпл>
+  </ТаблСчФакт>
+  <СвПродПер><СвПер><ОснПер РеквНаимДок="Приложение" РеквНомерДок="98"/><ОснПер РеквНаимДок="Договор" РеквНомерДок="{ct}"/></СвПер></СвПродПер>
+ </Документ>
+</Файл>"""
+
+M0056_BASIS = ("Размещение рекламных материалов бренда «Простамол / Prostamol», в сети SIMB-AD, "
+               "согласно Приложению №98 от 01.11.26 к Договору РМ 30-11-2023 от 30.11.23г., с 01.11.2026 по 30.11.2026г.")
+
+
+def test_two_line_upd_with_network_marker_keeps_the_basis():
+    """M-0056, 04.12.2026: строки сошлись до копейки, а основание «не совпало» только из-за пометки сети.
+
+    Однострочный УПД приходит нашим основанием дословно; в многострочном 1С вставляет «(APP)» и «(WEB)» в каждую
+    строку, и проверка на точное равенство переставала находить основание — «Внести» блокировалось на верном документе.
+    До правки на проде: 61 комплект с XML, единственный многорочный (M-0056) и единственный с отказом."""
+    from app.onec_desk import xmlparse as XP
+    app = M0056_BASIS.replace("в сети SIMB-AD,", "в сети SIMB-AD (APP),")
+    web = M0056_BASIS.replace("в сети SIMB-AD,", "в сети SIMB-AD (WEB),")
+    raw = XML_TWO.format(svc1=app, svc2=web, ct="РМ 30-11-2023").encode("cp1251")
+    assert XP.parse(raw, "РМ 30-11-2023", M0056_BASIS)["basis"] == M0056_BASIS
+
+
+def test_two_line_upd_with_another_service_still_blocks():
+    """Пометку сети прощаем, а другой текст — нет: если основания нет ни в одной строке, проверка по-прежнему отказывает.
+    (Другой текст в ОДНОЙ строке ловит построчная сверка `lines_mismatch`, а не сверка основания.)"""
+    from app.onec_desk import xmlparse as XP
+    app = M0056_BASIS.replace("в сети SIMB-AD,", "в сети SIMB-AD (APP),").replace("Простамол", "Троксевазин")
+    web = M0056_BASIS.replace("в сети SIMB-AD,", "в сети SIMB-AD (WEB),").replace("Простамол", "Троксевазин")
+    raw = XML_TWO.format(svc1=app, svc2=web, ct="РМ 30-11-2023").encode("cp1251")
+    assert XP.parse(raw, "РМ 30-11-2023", M0056_BASIS)["basis"] != M0056_BASIS
+
+
 def test_request_lines_carry_agreed_basis(env):
     db, m, k, *_ = env
     r = _req(db, m, k)
@@ -364,7 +408,8 @@ def test_xml_with_other_service_name_blocks_submit(env, monkeypatch):
                                                    svc="Услуги по размещению рекламы"))
     with pytest.raises(SV.DeskError) as e:
         SV.submit(db, m, k, _form(req), req, user)
-    assert "основание" in e.value.message
+    # сообщение называет поле (04.12.2026): раньше было общее «покупатель, договор или основание»
+    assert "не совпадает основание" in e.value.message
 
 
 def test_request_shows_issue_channel_of_the_contract(env):

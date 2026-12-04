@@ -131,17 +131,44 @@ def text_key(s: Optional[str]) -> str:
     return t.rstrip(". ").lower()
 
 
+_BRACKETS = re.compile(r"\([^)]*\)")   # «(APP)», «(WEB)» — 1С вписывает сеть прямо в наименование услуги
+
+
+def _keys(services: list) -> tuple:
+    """(дословно, без пометок сети в скобках) — ключи строк УПД."""
+    plain, bare = set(), set()
+    for n in services:
+        k = text_key(n)
+        plain.add(k)
+        bare.add(_BRACKETS.sub("", k))
+    return plain, bare
+
+
+def _found(line: str, plain: set, bare: set) -> bool:
+    """Строка основания нашлась в строках УПД.
+
+    Дословно — всегда. Без пометок сети в скобках — только если в самой строке основания пометки нет: иначе «(WEB)» и
+    «(APP)» стали бы неразличимы, и УПД без строки APP считался бы сошедшимся. Пометку 1С прощаем (M-0056, 04.12.2026),
+    потерянную строку и другой текст — нет."""
+    k = text_key(line)
+    if k in plain:
+        return True
+    return "(" not in k and _BRACKETS.sub("", k) in bare
+
+
 def _all_found(basis: Optional[str], services: list) -> bool:
     """Основание нашлось в строках УПД: целиком (шаблон пишет ОДНО основание в несколько строк, 1С кладёт его одной строкой —
-    M-0039, 19.11.2026), всеми строками УПД подряд или построчно — у УПД из нескольких строк каждое основание своей (06.11.2026)."""
+    M-0039, 19.11.2026), всеми строками УПД подряд или построчно — у УПД из нескольких строк каждое основание своей (06.11.2026).
+    Пометки сети в скобках («(APP)») не считаются расхождением: это вставка 1С, а не другой текст (M-0056, 04.12.2026)."""
     if not (basis or "").strip():
         return False
-    whole = text_key(basis)
-    keys = {text_key(n) for n in services}
-    if whole in keys or whole == text_key(" ".join(services)):
+    plain, bare = _keys(services)
+    if _found(basis, plain, bare):
+        return True
+    if text_key(basis) == text_key(" ".join(services)):
         return True
     want = [b for b in basis.split("\n") if b.strip()]
-    return all(text_key(b) in keys for b in want)
+    return all(_found(b, plain, bare) for b in want)
 
 
 def _root(content: bytes) -> tuple:
