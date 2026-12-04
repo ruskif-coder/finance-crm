@@ -12,6 +12,8 @@ from typing import Dict, List, Optional
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.sales import stage_slots as SS
+
 # Сверки начинаются с октября 2026 (владелец 26.10.2026): раньше месяцы закрывались без них, и звать сверять
 # всё лето было бы неправдой. Месяц раньше старта — «без сверки», в сводной только наши данные.
 START = "2026-10"
@@ -196,10 +198,51 @@ def detail(db: Session, publisher_id: int, period: str, today: Optional[date] = 
             "thread": thread(db, row["request_id"]) if row["request_id"] else []}
 
 
+def recon_state(sent_at, confirmed_at, before_recon) -> tuple:
+    """(«ок» / «ждём», подпись) — состояние сверки сделки в таблице кампаний модалки.
+
+    Признаки те же, что у `master_deal.service.deal_status`, — одна трактовка на два экрана:
+    сверка зафиксирована («Отправить в ДО») → сделка уже в ДО; стадия раньше «Итоговой сверки» → РК ещё идёт;
+    сверка подтверждена → готова к отправке; иначе — не завершена."""
+    if sent_at:
+        return "ок", "в ДО"
+    if before_recon:
+        return "ждём", "РК не завершена"
+    if confirmed_at:
+        return "ок", "сверка готова"
+    return "ждём", "сверка не завершена"
+
+
+def _deal_recon(db: Session, deal_ids: List[int]) -> Dict[int, dict]:
+    """Код РК и состояние сверки по сделкам — один запрос на всю таблицу кампаний."""
+    ids = [i for i in dict.fromkeys(deal_ids) if i]
+    if not ids:
+        return {}
+    rows = db.execute(text("""
+        SELECT d.id, d.code, r.sent_at, r.confirmed_at,
+               (s.sort_order < (SELECT sort_order FROM sales_stages WHERE name = :recon)) AS before_recon
+          FROM sales_deals d
+          LEFT JOIN sales_stages s ON s.id = d.our_stage_id
+          LEFT JOIN final_recon_deals r ON r.deal_id = d.id
+         WHERE d.id = ANY(:ids)"""), {"ids": ids, "recon": SS.RECON}).mappings().all()
+    out = {}
+    for r in rows:
+        state, label = recon_state(r["sent_at"], r["confirmed_at"], r["before_recon"])
+        out[r["id"]] = {"deal_code": r["code"], "recon": state, "recon_label": label}
+    return out
+
+
 def campaigns(db: Session, places: List[dict]) -> List[dict]:
-    """Кампании месяца для модалки и выгрузки — одна сборка на оба места."""
+    """Кампании месяца для модалки и выгрузки — одна сборка на оба места.
+
+    `deal_code` / `recon` (04.12.2026, владелец: «id РК и статус сверки, чтобы видеть, какие сделки ещё не собрались»)
+    — только для нашего экрана: кабинет читает `pub.campaign_v1`, а не эту сборку."""
     colors = _service_colors(db, [p["deal_id"] for p in places if p.get("deal_id")])
+    recon = _deal_recon(db, [p["deal_id"] for p in places])
     return [{**{k: p[k] for k in ("placement_id", "kind", "brand", "service", "surface", "erid", "status")},
+             "deal_id": p.get("deal_id"), "deal_code": (recon.get(p.get("deal_id")) or {}).get("deal_code"),
+             "recon": (recon.get(p.get("deal_id")) or {}).get("recon"),
+             "recon_label": (recon.get(p.get("deal_id")) or {}).get("recon_label"),
              "service_color": colors.get(p.get("deal_id")),
              "date_from": p["date_from"].isoformat() if p["date_from"] else None,
              "date_to": p["date_to"].isoformat() if p["date_to"] else None,

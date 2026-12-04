@@ -14,7 +14,9 @@ import DeltaModal from './DeltaModal'
 import { Cube } from '@/components/LogoLoader'
 import { detailText } from '@/lib/loadError'
 
-const CAMP = 'minmax(160px,1.5fr) minmax(104px,0.8fr) 50px 98px 96px 92px 92px'
+// РК и состояние сверки (04.12.2026, владелец): видно, какие сделки ещё не собрались и что можно отправить к закрытию.
+// Признаки те же, что у бэкенда (`board.recon_state`); кабинет этот список не получает — он читает `pub.campaign_v1`.
+const CAMP = 'minmax(150px,1.4fr) 78px minmax(96px,0.72fr) 46px 92px 88px 74px 84px 84px'
 const dm = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}` : '')
 // Деньги сверки — до копейки (владелец 06.11.2026): по ним площадка выставляет документы и идёт разаллокация
 const rub = (v) => (v == null ? 'нет CPM' : `${rub2(v)} ₽`)
@@ -125,12 +127,12 @@ export default function ReconModal({ publisherId, period, canEdit, onClose, onCh
       <StatusPill t={T} />
     </span>
   )
-  const meta = `кампаний ${r.done} из ${r.total} окончены · CPM договора ${r.cpm ? r.cpm + ' ₽' : 'не задан'}`
+  const meta = `кампаний ${r.done} из ${r.total} окончены · сверка ок ${d.campaigns.filter(c => c.recon === 'ок').length} из ${d.campaigns.length} · CPM договора ${r.cpm ? r.cpm + ' ₽' : 'не задан'}`
     + ((k === 'wait' || k === 'late') && r.due_at ? ` · ответ площадки до ${dm(r.due_at)}` : '')
   const lastTheirs = [...(d.thread || [])].reverse().find(m => m.side === 'площадка' && m.volume != null)
 
   return (<>
-    <Modal width={1240} onClose={onClose} title={title}
+    <Modal width={1340} onClose={onClose} title={title}
       summary={<span style={{ fontFamily: MONO, fontSize: 10.5, letterSpacing: '0.04em', color: 'var(--text-muted)' }}>{meta}</span>}
       footer={<>
         <span style={{ fontSize: 12, color: err ? 'var(--danger-fg)' : 'var(--text-muted)', lineHeight: 1.45, flex: '1 1 300px' }}>{err || HINT[k](r)}
@@ -169,21 +171,29 @@ export default function ReconModal({ publisherId, period, canEdit, onClose, onCh
             <span style={{ fontSize: 11.5, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>детализация — согласуется итог месяца</span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: CAMP, gap: 10, padding: '0 4px 6px', borderBottom: '1px solid var(--border-card)', ...CAPS, fontSize: 8.5, fontWeight: 400, letterSpacing: '0.08em' }}>
-            <span>Рекламодатель · бренд</span><span>Услуга</span><span>Пов.</span><span>Флайт</span><span>ЕРИД</span><span style={{ textAlign: 'right' }}>Показы</span><span style={{ textAlign: 'right' }}>Сумма</span>
+            <span>Рекламодатель · бренд</span><span>РК</span><span>Услуга</span><span>Пов.</span><span>Флайт</span><span>ЕРИД</span><span>Сверка</span><span style={{ textAlign: 'right' }}>Показы</span><span style={{ textAlign: 'right' }}>Сумма</span>
           </div>
           {d.campaigns.map(c => (
             <div key={c.placement_id} style={{ display: 'grid', gridTemplateColumns: CAMP, gap: 10, alignItems: 'center', padding: '6px 4px', borderBottom: '1px solid var(--border-row)' }}>
               <span style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.brand}</span>
+              <span style={{ fontFamily: MONO, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {c.deal_code
+                  ? <a href={`/sales/deals/${c.deal_code}`} target="_blank" rel="noreferrer" title={`Открыть сделку ${c.deal_code}`}
+                    style={{ color: 'var(--accent-fg)', textDecoration: 'none', fontWeight: 700 }}>{c.deal_code}</a>
+                  : '—'}</span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, fontSize: 11.5, color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 <Dot c={c.service_color || SVC_DOT[c.service] || 'var(--text-faint)'} />{c.service || '—'}</span>
               <span style={{ fontFamily: MONO, fontSize: 10, textTransform: 'uppercase', color: 'var(--text-muted)' }}>{c.surface || '—'}</span>
               <span style={{ fontFamily: MONO, fontSize: 10.5, color: 'var(--text-secondary)' }}>{dm(c.date_from)} — {dm(c.date_to)}</span>
               <span style={{ fontFamily: MONO, fontSize: 10.5, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.erid || '—'}</span>
+              <span title={c.recon_label || ''} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, whiteSpace: 'nowrap',
+                color: c.recon === 'ок' ? 'var(--income-fg)' : 'var(--warning-fg)' }}>
+                <Dot c={c.recon === 'ок' ? 'var(--income-fg)' : 'var(--warning-fg)'} />{c.recon || '—'}</span>
               <span style={{ fontFamily: MONO, fontSize: 11.5, textAlign: 'right' }}>{grpDash(c.fact)}</span>
               <span style={{ fontFamily: MONO, fontSize: 11.5, textAlign: 'right' }}>{c.amount == null ? '—' : rub2(c.amount)}</span>
             </div>))}
           <div style={{ display: 'grid', gridTemplateColumns: CAMP, gap: 10, padding: '8px 4px 0', fontWeight: 700 }}>
-            <span style={{ ...CAPS, fontSize: 9, letterSpacing: '0.08em' }}>Итого · {d.campaigns.length} РК</span><span /><span /><span /><span />
+            <span style={{ ...CAPS, fontSize: 9, letterSpacing: '0.08em' }}>Итого · {d.campaigns.length} РК</span><span /><span /><span /><span /><span /><span />
             <span style={{ fontFamily: MONO, fontSize: 12, textAlign: 'right' }}>{grpDash(r.ours)}</span>
             <span style={{ fontFamily: MONO, fontSize: 12, textAlign: 'right' }}>{r.cpm ? rub2(money(r.ours, r.cpm)) : '—'}</span>
           </div>

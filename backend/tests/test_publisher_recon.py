@@ -430,3 +430,32 @@ def test_last_recon_period_is_the_latest_month_with_a_sent_recon():
     finally:
         db.rollback()
         db.close()
+
+
+def test_campaign_recon_state_follows_our_deal_status():
+    """Состояние сверки сделки в таблице кампаний — те же признаки, что у `master_deal.service.deal_status`:
+    в ДО (сверка зафиксирована), РК не завершена (стадия раньше «Итоговой сверки»), сверка готова, не завершена."""
+    from datetime import datetime
+    sent, confirmed = datetime(2026, 12, 1, 12, 0), datetime(2026, 12, 2, 12, 0)
+    assert B.recon_state(sent, None, False) == ("ок", "в ДО")
+    assert B.recon_state(None, None, True) == ("ждём", "РК не завершена")
+    assert B.recon_state(None, confirmed, False) == ("ок", "сверка готова")
+    assert B.recon_state(None, None, False) == ("ждём", "сверка не завершена")
+    assert B.recon_state(None, confirmed, True) == ("ждём", "РК не завершена")     # стадия важнее подтверждения
+
+
+def test_detail_campaigns_carry_deal_code_and_recon_state():
+    """Модалка получает id/код РК и статус сверки по строке — на боевых размещениях месяца, без своих данных."""
+    db = SessionLocal()
+    try:
+        row = next((r for r in B.month_rows(db, "2026-10") if r.get("total")), None)
+        if row is None:
+            pytest.skip("в базе нет размещений за октябрь 2026")
+        d = B.detail(db, row["publisher_id"], "2026-10")
+    finally:
+        db.close()
+    assert d and d["campaigns"]
+    camp = d["campaigns"][0]
+    assert {"deal_id", "deal_code", "recon", "recon_label"} <= set(camp)
+    assert all(c["recon"] in ("ок", "ждём") for c in d["campaigns"])
+    assert any(c["deal_code"] for c in d["campaigns"])
