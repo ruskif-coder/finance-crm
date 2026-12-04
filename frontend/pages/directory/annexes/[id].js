@@ -332,74 +332,77 @@ export default function AnnexAssembly() {
 
         {a && (
           <>
-            <div style={{ ...SECTION, display: 'flex', alignItems: 'stretch', gap: 20, flexWrap: 'wrap',
-                          ...(legalOpen.length ? { background: 'var(--warning-bg)', border: '1px solid var(--warning-border)' } : {}) }}>
-              <div style={{ flex: '1 1 320px', minWidth: 0 }}>
-                <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-.02em' }}>
-                  {/* Черновик называется так же, как его документ ниже (03.11.2026): номер займётся при подтверждении. */}
-                  {a.number || (a.model?.number ? `${a.model.number} · черновик` : 'Черновик — номер не занят')}
+            {/* Шапка ДС (макет 04.12.2026): сверху — заголовок, реквизиты и сделки слева, занятие номера справа;
+                действия — замена подписанным и выгрузки — одной панелью внизу карточки на всю ширину.
+                Раньше «Заменить подписанным вне системы» стояла в правой колонке и разрывала шапку на части. */}
+            <div style={{ ...SECTION, ...(legalOpen.length ? { background: 'var(--warning-bg)', border: '1px solid var(--warning-border)' } : {}) }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 20, flexWrap: 'wrap' }}>
+                <div style={{ flex: '1 1 320px', minWidth: 0 }}>
+                  <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-.02em' }}>
+                    {/* Черновик называется так же, как его документ ниже (03.11.2026): номер займётся при подтверждении. */}
+                    {a.number || (a.model?.number ? `${a.model.number} · черновик` : 'Черновик — номер не занят')}
+                  </div>
+                  <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4 }}>
+                    от {dm(a.date)} · договор № {d?.contract?.number || '—'} от {dm(d?.contract?.date)}
+                  </div>
+                  <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 2 }}>
+                    период размещения {dm(a.period_from)} — {dm(a.period_to)}
+                  </div>
+                  {!!legalOpen.length && (
+                    <div style={{ marginTop: 8, display: 'inline-flex', alignItems: 'center', gap: 8, padding: '4px 10px', borderRadius: 8,
+                                  background: 'var(--warning-tint)', color: 'var(--warning-fg)', fontSize: 12.5, fontWeight: 700 }}>
+                      Ждёт юриста · {legalOpen.map(x => `${x.status}${x.taken_by ? ` (${x.taken_by})` : ''}`).join(', ')} — подтверждение и чистовые недоступны
+                    </div>
+                  )}
+                  {/* Сумма документа не сходится с суммой его сделок — говорим ДО подписания.
+                      Текст считает сервер (routers/annexes._mismatch, аудит 23.09.2026, 3.H1). */}
+                  {!!a.mismatch && (
+                    <div role="alert" style={{ marginTop: 10, padding: '9px 12px', borderRadius: 10,
+                      background: 'var(--warning-tint)', border: '1px solid var(--warning-border)',
+                      color: 'var(--text-primary)', fontSize: 13, lineHeight: 1.45 }}>
+                      <b style={{ color: 'var(--warning-fg)' }}>!</b> {a.mismatch}
+                    </div>
+                  )}
+                  {/* Из документа надо уметь вернуться к тому, из чего он собран: метки
+                      сделок кликабельные. Приложение может закрывать несколько — поэтому
+                      список, а не одна ссылка, и рядом разнесённая на сделку сумма. */}
+                  {!!(a.deals || []).length && (
+                    <div style={{ display: 'flex', alignItems: 'baseline', gap: 8,
+                                  flexWrap: 'wrap', marginTop: 8 }}>
+                      <span style={{ ...LBL, color: 'var(--text-faint)' }}>Сделки</span>
+                      {a.deals.map(x => (
+                        <a key={x.id} href={`/sales/deals/${x.code || x.id}`}
+                           title={x.title || ''}
+                           style={{ fontFamily: MONO, fontSize: 12, fontWeight: 700,
+                                    color: 'var(--accent)', textDecoration: 'none',
+                                    borderBottom: '1px dashed var(--accent)' }}>
+                          {x.code || x.id}
+                        </a>
+                      ))}
+                      <span style={{ fontSize: 12, color: 'var(--text-faint)' }}>
+                        {a.deals.length > 1
+                          ? `· сумма разнесена на ${a.deals.length}`
+                          : ''}
+                      </span>
+                    </div>
+                  )}
+                  {/* У ДС пакета номер — из раскладки, счётчик договора к нему отношения не имеет (03.11.2026). */}
+                  {a.is_draft && mayEdit && !a.master && (
+                    <div style={{ fontSize: 12, color: 'var(--text-faint)', marginTop: 6 }}>
+                      {a.annex_start_no
+                        ? `Нумерация по этому договору начинается с ${a.annex_start_no + 1}: приложения по ${a.annex_start_no} выданы вне системы`
+                        : 'Стартовый номер по договору не задан — нумерация с 1'}
+                    </div>
+                  )}
                 </div>
-                <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4 }}>
-                  от {dm(a.date)} · договор № {d?.contract?.number || '—'} от {dm(d?.contract?.date)}
-                </div>
-                <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 2 }}>
-                  период размещения {dm(a.period_from)} — {dm(a.period_to)}
-                </div>
-                {!!legalOpen.length && (
-                  <div style={{ marginTop: 8, display: 'inline-flex', alignItems: 'center', gap: 8, padding: '4px 10px', borderRadius: 8,
-                                background: 'var(--warning-tint)', color: 'var(--warning-fg)', fontSize: 12.5, fontWeight: 700 }}>
-                    Ждёт юриста · {legalOpen.map(x => `${x.status}${x.taken_by ? ` (${x.taken_by})` : ''}`).join(', ')} — подтверждение и чистовые недоступны
-                  </div>
-                )}
-                {/* Сумма документа не сходится с суммой его сделок — говорим ДО подписания.
-                    Текст считает сервер (routers/annexes._mismatch, аудит 23.09.2026, 3.H1). */}
-                {!!a.mismatch && (
-                  <div role="alert" style={{ marginTop: 10, padding: '9px 12px', borderRadius: 10,
-                    background: 'var(--warning-tint)', border: '1px solid var(--warning-border)',
-                    color: 'var(--text-primary)', fontSize: 13, lineHeight: 1.45 }}>
-                    <b style={{ color: 'var(--warning-fg)' }}>!</b> {a.mismatch}
-                  </div>
-                )}
-                {/* Из документа надо уметь вернуться к тому, из чего он собран: метки
-                    сделок кликабельные. Приложение может закрывать несколько — поэтому
-                    список, а не одна ссылка, и рядом разнесённая на сделку сумма. */}
-                {!!(a.deals || []).length && (
-                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 8,
-                                flexWrap: 'wrap', marginTop: 8 }}>
-                    <span style={{ ...LBL, color: 'var(--text-faint)' }}>Сделки</span>
-                    {a.deals.map(x => (
-                      <a key={x.id} href={`/sales/deals/${x.code || x.id}`}
-                         title={x.title || ''}
-                         style={{ fontFamily: MONO, fontSize: 12, fontWeight: 700,
-                                  color: 'var(--accent)', textDecoration: 'none',
-                                  borderBottom: '1px dashed var(--accent)' }}>
-                        {x.code || x.id}
-                      </a>
-                    ))}
-                    <span style={{ fontSize: 12, color: 'var(--text-faint)' }}>
-                      {a.deals.length > 1
-                        ? `· сумма разнесена на ${a.deals.length}`
-                        : ''}
-                    </span>
-                  </div>
-                )}
-                {/* У ДС пакета номер — из раскладки, счётчик договора к нему отношения не имеет (03.11.2026). */}
-                {a.is_draft && mayEdit && !a.master && (
-                  <div style={{ fontSize: 12, color: 'var(--text-faint)', marginTop: 6 }}>
-                    {a.annex_start_no
-                      ? `Нумерация по этому договору начинается с ${a.annex_start_no + 1}: приложения по ${a.annex_start_no} выданы вне системы`
-                      : 'Стартовый номер по договору не задан — нумерация с 1'}
-                  </div>
-                )}
-              </div>
-              {/* Правая колонка (владелец 03.11.2026): номер, дата и подтверждение — вверху, напротив заголовка; выгрузка — строкой ниже. */}
-              <div style={{ marginLeft: 'auto', flex: '0 0 auto', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', alignItems: 'flex-end', gap: 14 }}>
+
                 {/* Номер и дата правятся ДО подтверждения и уходят вместе с ним: пока
                     номер не занят, менять его безопасно, после — приложение заморожено.
                     Одно действие вместо «сохранить, потом подтвердить» — иначе появилось
-                    бы состояние «дата новая, номер старый», которого нет на бумаге. */}
+                    бы состояние «дата новая, номер старый», которого нет на бумаге.
+                    Внешняя подпись переехала в нижнюю панель: это действие, а не реквизит. */}
                 {a.is_draft && (
-                  <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end' }}>
+                  <div style={{ marginLeft: 'auto', flex: '0 0 auto', display: 'flex', gap: 10, alignItems: 'flex-end' }}>
                     <div>
                       <div style={{ ...LBL, marginBottom: 4 }}>Номер</div>
                       <input type="number" min={(a.annex_start_no || 0) + 1} value={no}
@@ -415,53 +418,69 @@ export default function AnnexAssembly() {
                             style={{ ...btn(false), height: 36, opacity: legalOpen.length ? .45 : 1, cursor: legalOpen.length ? 'not-allowed' : 'pointer' }}>
                       {busy === 'confirm' ? 'Занимаю номер…' : 'Подтвердить номер'}
                     </button>
-                    {/* Клиент подписал свой ДС (03.11.2026) — вместо сборки конструктором загружается его документ. */}
-                    {!!a.master && mayEdit && <ExternalSignButton annex={a} defaultNo={a.master.will_be_no ?? no} defaultDate={docDate} onDone={load} autoOpen={router.query.external === '1'} />}
                   </div>
                 )}
-                {/* Выпущенный нами ДС пакета — переписать документом клиента, пока не «согласован» (владелец 05.11.2026) */}
-                {!a.is_draft && !!a.master && mayEdit && a.origin !== 'загружен' && (a.sign?.state || 'выпущен') === 'выпущен' && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-                    <ExternalSignButton annex={a} defaultNo={a.no} defaultDate={a.date} onDone={load} label="Заменить подписанным вне системы" />
-                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>клиент подписал свой документ — до «согласован» его можно поставить вместо нашего</span>
-                  </div>
-                )}
-                {/* Выгрузка в одну строку (владелец 14.10.2026): «Клиентские на согласование» — ДС и основание закрывающих одним файлом,
-                    затем разделитель, затем чистовые — только ДС, на подпись. Подписи групп — сверху, как у номера и даты (владелец 28.10.2026). */}
-                {!a.external && (<div style={{ display: 'flex', gap: 10, alignItems: 'flex-end' }}>
-                <div>
-                  <div style={{ ...LBL, marginBottom: 4 }}>Клиентские на согласование</div>
-                  <div style={{ display: 'flex', gap: 10 }}>
-                    <button onClick={() => download('docx', true)} disabled={!!busy || !!miss.length}
-                            title={miss.length ? 'Сначала заполните недостающее' : 'ДС и основание для закрывающих документов — одним редактируемым файлом на согласование'}
-                            style={{ ...btn(false), height: 36, opacity: miss.length ? .45 : 1, cursor: miss.length ? 'not-allowed' : 'pointer' }}>
-                      {busy === 'docx+' ? 'Собираю…' : 'DOCX'}
-                    </button>
-                    <button onClick={() => download('pdf', true)} disabled={!!busy || !!miss.length}
-                            title={miss.length ? 'Сначала заполните недостающее' : 'ДС и основание для закрывающих документов — одним PDF на согласование'}
-                            style={{ ...btn(false), height: 36, opacity: miss.length ? .45 : 1, cursor: miss.length ? 'not-allowed' : 'pointer' }}>
-                      {busy === 'pdf+' ? 'Собираю…' : 'PDF'}
-                    </button>
-                  </div>
-                </div>
-                <span style={{ alignSelf: 'stretch', width: 1, background: 'var(--border-card)', margin: '0 4px' }} />
-                <div>
-                  <div style={{ ...LBL, marginBottom: 4 }}>Чистовые</div>
-                  <div style={{ display: 'flex', gap: 10 }}>
-                    <button onClick={() => download('docx')} disabled={!!busy || !!miss.length || !!legalOpen.length}
-                            title={miss.length ? 'Сначала заполните недостающее' : legalOpen.length ? 'Ждёт ответа юриста' : 'Чистовой ДС — редактируемый файл'}
-                            style={{ ...primaryBtn, height: 36, opacity: miss.length || legalOpen.length ? .45 : 1, cursor: miss.length || legalOpen.length ? 'not-allowed' : 'pointer' }}>
-                      {busy === 'docx' ? 'Собираю…' : 'DOCX'}
-                    </button>
-                    <button onClick={() => download('pdf')} disabled={!!busy || !!miss.length || !!legalOpen.length}
-                            title={miss.length ? 'Сначала заполните недостающее' : legalOpen.length ? 'Ждёт ответа юриста' : 'Чистовой ДС на подпись'}
-                            style={{ ...primaryBtn, height: 36, opacity: miss.length || legalOpen.length ? .45 : 1, cursor: miss.length || legalOpen.length ? 'not-allowed' : 'pointer' }}>
-                      {busy === 'pdf' ? 'Собираю…' : 'PDF'}
-                    </button>
-                  </div>
-                </div>
-                </div>)}
               </div>
+
+              {/* Нижняя панель действий: слева — замена нашим документом клиента, справа — выгрузки.
+                  Одна линия на всю карточку: она больше не разрывает шапку и не спорит с заголовком. */}
+              {(!a.external || (!!a.master && mayEdit)) && (
+                <div style={{ display: 'flex', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap',
+                              marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border-card)' }}>
+                  {/* Клиент подписал свой ДС (03.11.2026) — вместо сборки конструктором загружается его документ.
+                      У выпущенного ДС — пока не «согласован» (владелец 05.11.2026). */}
+                  {!!a.master && mayEdit && (a.is_draft
+                    || (a.origin !== 'загружен' && (a.sign?.state || 'выпущен') === 'выпущен')) && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', minWidth: 0 }}>
+                      <ExternalSignButton annex={a}
+                        defaultNo={a.is_draft ? (a.master.will_be_no ?? no) : a.no}
+                        defaultDate={a.is_draft ? docDate : a.date}
+                        onDone={load}
+                        autoOpen={a.is_draft && router.query.external === '1'}
+                        label="Заменить подписанным вне системы" />
+                      {!a.is_draft && (
+                        <span style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 460 }}>
+                          клиент подписал свой документ — до «согласован» его можно поставить вместо нашего</span>
+                      )}
+                    </div>
+                  )}
+                  {/* Выгрузка в одну строку (владелец 14.10.2026): «Клиентские на согласование» — ДС и основание закрывающих одним файлом,
+                      затем разделитель, затем чистовые — только ДС, на подпись. Подписи групп — сверху, как у номера и даты (владелец 28.10.2026). */}
+                  {!a.external && (<div style={{ marginLeft: 'auto', display: 'flex', gap: 10, alignItems: 'flex-end' }}>
+                  <div>
+                    <div style={{ ...LBL, marginBottom: 4 }}>Клиентские на согласование</div>
+                    <div style={{ display: 'flex', gap: 10 }}>
+                      <button onClick={() => download('docx', true)} disabled={!!busy || !!miss.length}
+                              title={miss.length ? 'Сначала заполните недостающее' : 'ДС и основание для закрывающих документов — одним редактируемым файлом на согласование'}
+                              style={{ ...btn(false), height: 36, opacity: miss.length ? .45 : 1, cursor: miss.length ? 'not-allowed' : 'pointer' }}>
+                        {busy === 'docx+' ? 'Собираю…' : 'DOCX'}
+                      </button>
+                      <button onClick={() => download('pdf', true)} disabled={!!busy || !!miss.length}
+                              title={miss.length ? 'Сначала заполните недостающее' : 'ДС и основание для закрывающих документов — одним PDF на согласование'}
+                              style={{ ...btn(false), height: 36, opacity: miss.length ? .45 : 1, cursor: miss.length ? 'not-allowed' : 'pointer' }}>
+                        {busy === 'pdf+' ? 'Собираю…' : 'PDF'}
+                      </button>
+                    </div>
+                  </div>
+                  <span style={{ alignSelf: 'stretch', width: 1, background: 'var(--border-card)', margin: '0 4px' }} />
+                  <div>
+                    <div style={{ ...LBL, marginBottom: 4 }}>Чистовые</div>
+                    <div style={{ display: 'flex', gap: 10 }}>
+                      <button onClick={() => download('docx')} disabled={!!busy || !!miss.length || !!legalOpen.length}
+                              title={miss.length ? 'Сначала заполните недостающее' : legalOpen.length ? 'Ждёт ответа юриста' : 'Чистовой ДС — редактируемый файл'}
+                              style={{ ...primaryBtn, height: 36, opacity: miss.length || legalOpen.length ? .45 : 1, cursor: miss.length || legalOpen.length ? 'not-allowed' : 'pointer' }}>
+                        {busy === 'docx' ? 'Собираю…' : 'DOCX'}
+                      </button>
+                      <button onClick={() => download('pdf')} disabled={!!busy || !!miss.length || !!legalOpen.length}
+                              title={miss.length ? 'Сначала заполните недостающее' : legalOpen.length ? 'Ждёт ответа юриста' : 'Чистовой ДС на подпись'}
+                              style={{ ...primaryBtn, height: 36, opacity: miss.length || legalOpen.length ? .45 : 1, cursor: miss.length || legalOpen.length ? 'not-allowed' : 'pointer' }}>
+                        {busy === 'pdf' ? 'Собираю…' : 'PDF'}
+                      </button>
+                    </div>
+                  </div>
+                  </div>)}
+                </div>
+              )}
             </div>
 
             {/* Подписан вне системы (03.11.2026): документ — файл или ссылка ЭДО, конструктора и выгрузки нет. */}
