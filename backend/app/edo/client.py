@@ -116,7 +116,8 @@ class DiadokClient:
     def _headers(self) -> dict:
         if not self._token or time.time() >= self._expires_at - 60:
             self.authenticate()
-        return {"Authorization": f"Bearer {self._token}"}
+        # Без Accept API отвечает protobuf: тогда r.json() тихо даёт {} и «нет организаций».
+        return {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
 
     def _call(self, method: str, path: str, *, params: Optional[dict] = None, json: Optional[dict] = None) -> dict:
         for attempt in range(2):

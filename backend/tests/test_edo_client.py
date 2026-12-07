@@ -37,6 +37,8 @@ def test_refresh_auth_and_bearer_call(monkeypatch, tmp_path):
     seen = []
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host != "identity.kontur.ru":
+            assert request.headers.get("accept") == "application/json", "без Accept API отдаёт protobuf"
         seen.append((request.method, str(request.url), request.headers.get("authorization"), request.content))
         if request.url.host == "identity.kontur.ru" and request.url.path == "/connect/token":
             return httpx.Response(200, json={"access_token": "tok", "refresh_token": "new-refresh", "expires_in": 86400})
