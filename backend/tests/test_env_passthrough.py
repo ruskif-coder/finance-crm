@@ -51,6 +51,8 @@ PASSED_THROUGH = {
     "DSP_ADMIN_API_URL": "compose",
     "DSP_ADMIN_LOGIN": "compose",
     "DSP_ADMIN_PASSWORD": "compose",
+    "PREMODE_WRITE": "compose",             # запись решений премодерации в SSP (05.12.2026)
+    "PREMODE_WRITE_UUIDS": "compose",
     "DEBUG": "НЕ передаётся: true открывает Swagger/ReDoc без аутентификации. "
              "Недоступность переменной на проде держит документацию закрытой даже при "
              "ошибке в .env. Нужен локально — добавляйте строку временно.",
@@ -97,6 +99,13 @@ PASSED_THROUGH = {
     # ── система приоритезации (19.10.2026) ──
     "PRIO_API_TOKEN": "compose",
     "ADFOX_OAUTH_TOKEN": "compose",          # Adfox API: ночной забор показов (11.11.2026)
+    # ЭДО (04.12.2026): ключи Диадока; без проброса конверт не выгрузится.
+    "DIADOC_API_URL": "compose",
+    "DIADOC_CLIENT_ID": "compose",
+    "DIADOC_CLIENT_SECRET": "compose",
+    "DIADOC_REFRESH_TOKEN": "compose",
+    "DIADOC_REFRESH_FILE": "compose",
+    "DIADOC_BOX_ID": "compose",
     "PRIO_API_URL": "compose",
     # Выключатель записи во внешние системы для стенда (аудит 21.10.2026, app/external_writes.py)
     "EXTERNAL_WRITES": "compose",

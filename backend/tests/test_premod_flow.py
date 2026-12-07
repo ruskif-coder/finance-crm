@@ -36,11 +36,14 @@ class Ssp:
     def __init__(self):
         self.items, self.markup, self.fetched, self.stashed = [], {}, [], []
 
-    def add(self, uuid_, erid, html, updated="2026-11-07 10:00:00", publishers=(1,)):
+    def add(self, uuid_, erid, html, updated="2026-11-07 10:00:00", publishers=(1,), client_info=None):
         self.items = [i for i in self.items if i["uuid"] != uuid_]
         url = f"https://preview.example/{uuid_}/{updated}"
-        self.items.append({"uuid": uuid_, "erid": erid, "crid": "cr-" + uuid_, "status": 0, "updated_at": updated,
-                           "moderated_by": "", "preview_url": url, "publishers": list(publishers)})
+        item = {"uuid": uuid_, "erid": erid, "crid": "cr-" + uuid_, "status": 0, "updated_at": updated,
+                "moderated_by": "", "preview_url": url, "publishers": list(publishers)}
+        if client_info is not None:
+            item["client_info"] = client_info
+        self.items.append(item)
         self.markup[url] = html
 
     def run(self, db, recheck=False):
@@ -94,6 +97,18 @@ def _pkg_of(s, uuid_):
 
 def _view(s, pkg_id):
     return next(p for p in B.board(s, True, [])["packages"] if p["id"] == pkg_id)
+
+
+def test_erid_comes_from_client_info_when_list_has_no_top_level(db):
+    """SSP отдаёт ЕРИД в client_info.erid_id, а в canvas-разметке его нет — это не «нет ЕРИД» (05.12.2026)."""
+    s, tag = db
+    ssp = Ssp()
+    html = creative(erid="2Waaa").replace('<meta name="ad.erid" content="2Waaa">', "")
+    ssp.add(tag + "-a", None, html, client_info={"erid_id": "2Waaa"})
+    ssp.run(s)
+    req = s.query(PremodRequest).filter(PremodRequest.ssp_uuid == tag + "-a").one()
+    assert req.erid == "2Waaa"
+    assert {c["key"]: c["state"] for c in req.checks}["erid"] == "ok"
 
 
 def test_one_picture_on_two_publishers_is_one_package_and_snapshot_has_no_pixels(db):

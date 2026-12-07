@@ -80,7 +80,7 @@ def test_send_all_marks_only_the_rest_and_moves_the_pack(pack, env):
     moved = IS.send_docs(_Db(), m, [a, k1, k2], True, U)
     assert [e["state"] for e in env["events"]] == ["выставлен", "выставлен"]       # ДС уже был отправлен — не трогаем
     assert (k1.sign_state, k2.sign_state) == ("выставлен", "выставлен")
-    assert moved is True and m.status == "ждём оплату"
+    assert moved is True and m.status == "ждём контрагента"
 
 
 def test_send_some_keeps_the_pack_on_issue(pack, env):

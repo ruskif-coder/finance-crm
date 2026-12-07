@@ -36,7 +36,24 @@ const Svg = ({ d, w = 2 }) => (
 export default function StepBar({ m, canEdit, onDone, setErr }) {
   const { prompt } = useDialogs()
   const [busy, setBusy] = useState(false)
+  const [draftBusy, setDraftBusy] = useState(false)
+  const draft = m.edo_draft
+  const reload = async () => { const r = await api.get(`/master-deals/${m.code}`, auth()); onDone(r.data) }
+  const makeDraft = async () => {
+    setDraftBusy(true); setErr('')
+    try { await api.post(`/master-deals/${m.code}/edo/draft`, {}, auth()); await reload() }
+    catch (e) { setErr(detailText(e, 'Не удалось собрать черновик ЭДО')) } finally { setDraftBusy(false) }
+  }
+  const dropDraft = async () => {
+    setDraftBusy(true); setErr('')
+    try { await api.delete(`/master-deals/${m.code}/edo/draft`, auth()); await reload() }
+    catch (e) { setErr(detailText(e, 'Не удалось убрать черновик ЭДО')) } finally { setDraftBusy(false) }
+  }
   const b = stepBar(m, canEdit)
+  const maySign = can(getPermissions(), 'master_deals_sign', 'edit')   // отправку отмечают финансы (04.12.2026)
+  const mayDelete = maySign                                            // убрать черновик — то же право
+  const mayDraft = maySign && !m.issue?.paper && (m.docs?.ds || []).length > 0
+    && (m.status === 'выставление' || (m.issued_at_start && ['согласование', 'ждём закрытия'].includes(m.status)))
   const [bg, border, fg] = TONE[b.tone] || TONE.wait
   const mayRecall = RECALL_FROM.has(m.status) && can(getPermissions(), 'master_deals_revert', 'edit')
   const recall = async () => {
@@ -51,6 +68,7 @@ export default function StepBar({ m, canEdit, onDone, setErr }) {
   }
   const run = async () => {
     const { btn } = b
+    if (!btn.status && !maySign) { setErr('Отметку отправки ставит финансы — нет права «Мастер-сделки · ЭДО»'); return }
     let body = btn.body
     if (btn.track) {
       const track = await prompt('Трек-номер отправки (можно оставить пустым)')
@@ -75,6 +93,11 @@ export default function StepBar({ m, canEdit, onDone, setErr }) {
       <span style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, flex: '1 1 auto' }}>
         <span style={{ fontSize: 13.5, fontWeight: 700, color: fg, lineHeight: 1.35 }}>{b.title}</span>
         {!!b.sub && <span style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.4 }}>{b.sub}</span>}
+        {!!draft?.items?.length && (
+          <span title={draft.items.map(i => i.label).join(' · ')} style={{ fontSize: 10.5, color: 'var(--text-muted)', lineHeight: 1.4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            В ЭДО: {draft.items.slice(0, 3).map(i => i.label).join(' · ')}{draft.items.length > 3 ? ` · ещё ${draft.items.length - 3}` : ''}
+          </span>
+        )}
       </span>
       <span style={{ display: 'flex', alignItems: 'center', gap: 8, flex: '0 0 auto' }}>
         {!!ZIP[b.zip] && (
@@ -83,7 +106,20 @@ export default function StepBar({ m, canEdit, onDone, setErr }) {
             style={{ ...BTN, padding: '0 12px', border: '1px solid var(--border-card)', background: 'var(--bg-card)', color: 'var(--text-primary)', cursor: 'pointer' }}>
             <Svg d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14" />{ZIP[b.zip].label}</span>
         )}
-        {!!b.btn && (
+        {mayDraft && !draft && (
+          <span onClick={() => !draftBusy && makeDraft()} title={m.edo_configured ? 'Собрать конверт и создать черновик в Диадоке' : 'Собрать черновик конверта: документы и хэши, без Диадока'}
+            style={{ ...BTN, padding: '0 12px', border: '1px solid var(--border-card)', background: 'var(--bg-card)', color: 'var(--text-secondary)', cursor: draftBusy ? 'default' : 'pointer', opacity: draftBusy ? 0.6 : 1 }}>
+            <Svg d="M4 4h10l4 4v12H4zM14 4v4h4" />{m.edo_configured ? 'Выгрузить в ЭДО' : 'Черновик ЭДО'}
+          </span>
+        )}
+        {mayDraft && !!draft && (
+          <span style={{ ...BTN, padding: '0 12px', border: '1px solid var(--income-border)', background: 'var(--income-tint)', color: 'var(--income-fg)' }}
+            title={draft.remote ? 'Черновик уже в Диадоке: подпишите его в кабинете' : 'Черновик конверта собран: документы и хэши; выгрузка — после подключения Диадока'}>
+            <Svg d="M5 12.5l4.5 4.5L19 7.5" w={2.4} />{draft.remote ? 'В ЭДО' : 'Черновик'} · {draft.documents}
+            <span onClick={() => mayDelete && !draftBusy && dropDraft()} title="Убрать черновик" style={{ marginLeft: 2, cursor: 'pointer', fontWeight: 800 }}>×</span>
+          </span>
+        )}
+        {!!b.btn && (!!b.btn.status || maySign) && (
           <button type="button" data-act="main" disabled={busy} onClick={run} title={b.btn.title}
             style={{ ...BTN, border: 'none', background: 'var(--accent)', color: 'var(--on-accent)', cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1 }}>
             <Svg d="M5 12.5l4.5 4.5L19 7.5" w={2.4} />{b.btn.label}</button>

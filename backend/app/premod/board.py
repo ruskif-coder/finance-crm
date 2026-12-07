@@ -20,6 +20,7 @@ from app.launch_prep import sandbox
 from app.premod import checks as RC
 from app.premod import package_checks as PC
 from app.premod import service as S
+from app.premod import ssp as SSP
 from app.premod.models import APPROVED, PremodAdvertiser, PremodDecision, PremodPackage, PremodRequest
 
 STATUS = {S.PENDING: "wait", S.CHANGED: "changed", S.APPROVED_STATE: "approved", S.DECLINED_STATE: "declined"}
@@ -78,7 +79,8 @@ def decision_out(group: List[PremodDecision], names: dict, version_of: Dict[str,
             "reason_code": d.reason_code, "reason": d.reason_label, "comment": d.comment,
             "by": names.get(d.decided_by) or "—", "at": iso(d.decided_at),
             "version": version_of.get(d.image_hash), "repeat": d.followed_package is True,
-            "bulk": bool(d.bulk), "snapshot_png_url": None}
+            "bulk": bool(d.bulk), "snapshot_png_url": None,
+            "sent_at": iso(max((x.sent_at for x in group if x.sent_at), default=None))}
 
 
 def _host_path(url: Optional[str]) -> Optional[str]:
@@ -195,7 +197,8 @@ def board(db: Session, can_decide: bool, reason_tree: List[dict], now: Optional[
     version_of = {p.image_hash: p.id for p in pkgs.values()}
     accs = {",".join(str(x) for x in r.ssp_publishers or []) or "—" for r in all_reqs}
     return {
-        "now": iso(now), "can_decide": can_decide, "sync": sync_state(all_reqs, now),
+        "now": iso(now), "can_decide": can_decide, "write_enabled": SSP.writes_enabled(),
+        "sync": sync_state(all_reqs, now),
         "places": {a: {"name": None, "draft": True} for a in sorted(accs)},
         "advertisers": advertisers(db, live, trust_by_advertiser(pkgs, by_pkg, by_req)),
         "reasons": reasons_out(reason_tree), "frequent": frequent(db, now), "categories": categories(db),

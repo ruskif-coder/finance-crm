@@ -17,6 +17,7 @@ export const MASTER_TONE = {
   'ждём закрытия': st('wait', ...ACC),            // ДС на старте — до итоговой сверки
   'ждём 1С': st('wait', 'var(--violet-tint)', 'var(--violet-border)', 'var(--violet-fg)', 'var(--violet-fg)'),
   'выставление': st('our', ...WARN),
+  'ждём контрагента': st('wait', ...WARN),
   'ждём оплату': st('wait', ...WARN),
   'ждём сканы': st('our', ...WARN),
   'архив': st('done', 'var(--income-tint)', 'var(--income-border)', 'var(--income-fg)', 'var(--income)'),

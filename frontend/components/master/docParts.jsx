@@ -11,6 +11,7 @@ import { MONO, UI } from '@/components/salesTableKit'
 import safeHref from '@/lib/safeHref'
 import { detailText } from '@/lib/loadError'
 import { shortAnnexNumber } from '@/lib/annexNumber'
+import { can, getPermissions } from '@/lib/auth'
 import { useDialogs } from '@/components/dialogs'
 
 const CAPS = { fontFamily: MONO, fontSize: 8.5, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--text-cap)' }
@@ -156,6 +157,8 @@ export function SignActions({ code, url, target, sign, onDone, setErr, small = f
   const { prompt } = useDialogs()
   const [busy, setBusy] = useState(false)
   const next = sign?.next || []
+  // Ручные отметки и отправка — только финансы (владелец 04.12.2026); аккаунт видит документы без кнопок.
+  if (!can(getPermissions(), 'master_deals_sign', 'edit')) return null
   if (!next.length) return null
   const run = async (state) => {
     let reason = null
@@ -202,6 +205,7 @@ export function ScansPanel({ m, picked, setPicked, canEdit, onChanged }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const target = targets.find(t => scanKey(t) === picked) || targets[0]
+  if (!can(getPermissions(), 'master_deals_sign', 'edit')) return null
   const upload = async (f) => {
     if (!f || !target) return
     setBusy(true); setErr('')

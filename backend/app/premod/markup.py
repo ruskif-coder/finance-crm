@@ -57,10 +57,21 @@ def ord_info(html: str) -> Optional[dict]:
     return {"name": (customer.get("name") or "").strip(), "inn": str(customer.get("inn") or "").strip()}
 
 
+_FLEX_SIZE = re.compile(
+    r'name=["\']ad\.size["\'][^>]*content=["\']\s*width=([^,"\'\s]+)\s*,\s*height=([^,"\'\s]+)', re.I)
+
+
 def size(html: str) -> Optional[str]:
-    """`300x250`; `адаптивный` — объявлен 0×0; None — размер не объявлен вовсе."""
+    """`300x250`; `100%x250` — объявлена гибкая ширина; `адаптивный` — 0×0; None — размер не объявлен.
+
+    Гибкую ширину (`width=100%,height=250`, Яндекс-сборка) `parse_ad_size` не разбирает намеренно:
+    загрузчику DSP нужны числа. Здесь — только показ на экране, поэтому отдаём как объявлено.
+    """
     wh = parse_ad_size(html)
     if wh is None:
+        m = _FLEX_SIZE.search(html or "")
+        if m:
+            return f"{m.group(1).strip()}x{m.group(2).strip()}"
         return None
     w, h = wh
     return f"{w}x{h}" if w > 0 and h > 0 else "адаптивный"

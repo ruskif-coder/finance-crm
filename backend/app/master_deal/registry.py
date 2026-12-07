@@ -66,12 +66,49 @@ def _rows(db: Session, user) -> list:
     from app.master_deal.models import MasterDeal
     own = SC.own_reps(db, user)
     fin = SC.can_finance(db, user)
+    # Заявки на подпись — коротким блоком в строке: второй режим экрана «Требует подписи» фильтрует тот же массив.
+    reqs = {}
+    for mid, rid, kind, state, at in db.execute(text("""
+            SELECT master_deal_id, id, kind, state, created_at FROM edo_requests
+             WHERE state IN ('ждёт подписи', 'подписано, ждём подтверждения')
+             ORDER BY created_at, id""")).all():
+        reqs.setdefault(mid, []).append({"id": rid, "kind": kind, "state": state,
+                                         "created_at": _iso(at, timespec="seconds")})
+    # Чипы подписи и оплаты — двумя запросами на весь реестр, а не по запросу на строку (04.12.2026).
+    signed = {}
+    for mid, total, ok in db.execute(text("""
+            SELECT master_deal_id, count(*), count(*) FILTER (WHERE sign_state = 'подписан')
+              FROM (SELECT master_deal_id, sign_state FROM sales_annexes
+                     WHERE master_deal_id IS NOT NULL AND no IS NOT NULL
+                    UNION ALL
+                    SELECT master_deal_id, sign_state FROM master_deal_upds) x
+             GROUP BY master_deal_id""")).all():
+        signed[mid] = (int(total), int(ok))
+    paid = {}
+    for mid, total, ok in db.execute(text("""
+            SELECT k.master_deal_id, count(*),
+                   count(*) FILTER (WHERE coalesce(p.paid, 0) + 0.01 >= coalesce(k.gross, 0))
+              FROM master_deal_upds k
+              LEFT JOIN LATERAL (
+                  SELECT sum(CASE WHEN o.income > 0 THEN o.income ELSE o.expense END) AS paid
+                    FROM operations o
+                   WHERE o.status = 'ОПЛАЧЕНО'
+                     AND (o.master_deal_upd_id = k.id
+                          OR o.parent_operation_id IN (SELECT id FROM operations WHERE master_deal_upd_id = k.id))
+              ) p ON true
+             GROUP BY k.master_deal_id""")).all():
+        paid[mid] = (int(total), int(ok))
     out = []
     for r in db.execute(_ROWS).all():
         m = db.get(MasterDeal, r[0])
         if not SC.all_in_scope(db, m, own):            # как карточка: суммы и эффективность всего пакета (аудит 21.10.2026)
             continue
+        closing = m.status in (MST.WAIT_CONTRACTOR, MST.WAIT_SCANS, MST.WAIT_PAY)
+        sig = signed.get(m.id) if closing else None
+        pay = paid.get(m.id) if closing else None
         out.append({"code": r[1], "status": r[2], "status_label": MST.label(db, m), "todo": MST.todo(db, m), "period": r[3],
+                    "signed": sig[1] if sig else None, "docs_total": sig[0] if sig else None,
+                    "paid_kits": pay[1] if pay else None, "kits_total": pay[0] if pay else None,
                     "contract": {"number": r[4], "date": _iso(r[5])}, "counterparty": r[6], "payer": r[7], "built_by": r[8],
                     "deals": r[9], "net": round(r[10], 2) if r[10] is not None else None,
                     "gross": round(r[11], 2) if r[11] is not None else None,
@@ -79,6 +116,7 @@ def _rows(db: Session, user) -> list:
                     "advertisers": list(r[13] or []), "brands": list(r[14] or []),
                     "deal_codes": list(r[15] or []),           # поиск реестра по коду исходной сделки (12.11.2026)
                     "contract_id": m.contract_id, "step": MST.row_step(db, m), "send": MST.send_count(db, m),
+                    "requests": reqs.get(m.id, []),
                     # канал — отдельной колонкой (хендофф v2): бумажный по факту пакет остаётся бумажным, иначе — из договора
                     "channel": MST.PAPER if MST.is_paper(db, m) else MST.channel_of(db, m),
                     # «Ждём сканы» (23.11.2026, владелец): бумажный пакет ждёт сканов и в «ждём оплату», и в «ждём сканы» —

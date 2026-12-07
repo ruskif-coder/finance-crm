@@ -63,3 +63,40 @@ def test_new_day_is_fixed_from_mp_frequency_and_then_lies_still(db_cr, monkeypat
     assert 1.65 * 0.7 - 0.01 <= got["freq"] <= 1.65 * 1.3 + 0.01
     again = RC.ensure(db, [(cid, day)], {**SETTINGS, "freq_base": 9.0}, mp_freq=5)[(cid, day)]
     assert again == got                                      # МП и настройки поменялись — лежащий день тот же
+
+
+# ── частота МП на дату (07.12.2026) ─────────────────────────────────────────
+#
+# Раньше частота МП читалась при каждой сборке и подмешивалась в уники остатка и потолок недели:
+# правка частоты в плане двигала охват уже закрытых недель. Теперь она фиксируется в строке дня,
+# а потолок недели берёт СРЕДНЮЮ зафиксированных частот (решение владельца).
+
+def test_week_freq_is_the_average_of_fixed_days():
+    from datetime import date
+    by_day = {date(2026, 11, 2): 3.0, date(2026, 11, 3): 5.0, date(2026, 11, 4): None}
+    assert RC.week_freq(by_day, date(2026, 11, 2), date(2026, 11, 8), 9.0) == pytest.approx(4.0)
+    # дни вне периода и дни без значения не участвуют
+    assert RC.week_freq(by_day, date(2026, 11, 9), date(2026, 11, 15), 7.0) == pytest.approx(7.0)
+    assert RC.week_freq({}, date(2026, 11, 2), date(2026, 11, 8), None) is None
+
+
+def test_fixed_mp_frequency_survives_a_plan_change(db_cr, monkeypatch):
+    """День запомнил частоту МП на дату: та же пара с частотой 5 возвращает 3, а не 5."""
+    db, cid, day = db_cr
+    monkeypatch.setattr(db, "commit", db.flush)
+    got = RC.ensure(db, [(cid, day)], SETTINGS, mp_freq=3)[(cid, day)]
+    assert got["mp_freq"] == pytest.approx(3.0)
+    again = RC.ensure(db, [(cid, day)], SETTINGS, mp_freq=5)[(cid, day)]
+    assert again["mp_freq"] == pytest.approx(3.0), "частота на дату не переписывается"
+    assert again["freq"] == got["freq"]
+
+
+def test_reach_ceiling_uses_the_fixed_average_not_the_live_mp(db_cr, monkeypatch):
+    """Потолок недели: с зафиксированной средней (3) охват поднимается, с текущей (10) — нет."""
+    db, cid, day = db_cr
+    monkeypatch.setattr(db, "commit", db.flush)
+    RC.ensure(db, [(cid, day)], SETTINGS, mp_freq=3)
+    head = {"mp_freq": 10.0, "day_mp_freq": {day: 3.0}}
+    week = (day, day)
+    assert RC.week_freq(head["day_mp_freq"], *week, head["mp_freq"]) == pytest.approx(3.0)
+    assert RC.week_reach(20000, 90000, RC.week_freq(head["day_mp_freq"], *week, 10.0)) == 30000

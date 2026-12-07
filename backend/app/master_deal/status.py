@@ -17,9 +17,11 @@ from typing import Optional
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-DRAFT, AGREE, WAIT_CLOSE, WAIT_1C, ISSUE, WAIT_PAY, WAIT_SCANS, ARCHIVE = STATUSES = (
-    "черновик", "согласование", "ждём закрытия", "ждём 1С", "выставление", "ждём оплату", "ждём сканы", "архив")
-SYSTEM = (DRAFT, AGREE, WAIT_CLOSE, WAIT_1C)   # в эти статусы — только системой (и их собственными кнопками отката)
+DRAFT, AGREE, WAIT_CLOSE, WAIT_1C, ISSUE, WAIT_CONTRACTOR, WAIT_SCANS, WAIT_PAY, ARCHIVE = STATUSES = (
+    "черновик", "согласование", "ждём закрытия", "ждём 1С", "выставление", "ждём контрагента", "ждём сканы",
+    "ждём оплату", "архив")
+# В эти статусы двигает только система: подпись/оплата пришли сами, кнопки «перевести» нет (04.12.2026).
+SYSTEM = (DRAFT, AGREE, WAIT_CLOSE, WAIT_1C, WAIT_CONTRACTOR, WAIT_SCANS, WAIT_PAY, ARCHIVE)
 HIDDEN = (ARCHIVE,)                     # реестр по умолчанию не показывает
 PAPER = "бумага"
 
@@ -45,9 +47,11 @@ def is_paper(db: Session, m) -> bool:
 
 
 def sequence(db: Session, m) -> tuple:
-    """Стадии ЭТОГО пакета: у ЭДО нет «ждём сканы», «ждём закрытия» — только у пакета со стартовым ДС."""
+    """Стадии ЭТОГО пакета: у ЭДО нет «ждём сканы», у бумаги — «ждём контрагента»; «ждём закрытия» — только стартовый."""
     skip = set()
-    if not is_paper(db, m):
+    if is_paper(db, m):
+        skip.add(WAIT_CONTRACTOR)
+    else:
         skip.add(WAIT_SCANS)
     if not getattr(m, "issued_at_start", False):
         skip.add(WAIT_CLOSE)
@@ -76,14 +80,17 @@ def _issue():
 def actions(db: Session, m, user) -> dict:
     """Что показать в карточке: куда можно руками вперёд и назад (None — кнопки нет)."""
     nxt = _step(db, m, 1)
-    return {"next": nxt if nxt and m.status not in SYSTEM[:-1] else None,
+    return {"next": nxt if nxt and nxt not in SYSTEM else None,
             "prev": None,      # назад — «Вернуть стадию» с причиной (revert.py, 12.11.2026), не шагом статуса
             "channel": channel_of(db, m) if m.status in (WAIT_1C, ISSUE) else None}
 
 
 def _check_forward(db: Session, m, to: str) -> None:
     IS = _issue()
-    if m.status in SYSTEM[:-1]:
+    if to in SYSTEM:
+        raise StatusError(409, "Этот шаг ставит система: «ждём контрагента», «ждём сканы», «ждём оплату» и архив — "
+                               "по документам и оплате, а не кнопкой")
+    if m.status in (DRAFT, AGREE, WAIT_CLOSE):
         raise StatusError(409, "Этот шаг ставит система: ДС создаются «В конструктор ДС», подтверждаются «Подтвердить ДС», "
                                "стартовый пакет возвращает в работу «Отправить в ДО»")
     if to == ISSUE and not channel_of(db, m):
@@ -92,19 +99,96 @@ def _check_forward(db: Session, m, to: str) -> None:
         left = _desk_pending(db, m)
         if left:     # 05.11.2026: ручная отметка «УПД из 1С получены» заменена «Документами для 1С»
             raise StatusError(409, "Счёт и УПД вносит бухгалтер в «Документах для 1С». Не внесены: " + ", ".join(left))
+    st = IS.state(db, m)
+    if to == WAIT_CONTRACTOR:
+        if is_paper(db, m):
+            raise StatusError(409, "У бумаги своя стадия — «ждём сканы»")
+        if not st["all_sent"]:
+            raise StatusError(409, "В «ждём контрагента» — когда документы ушли клиенту: " + ", ".join(IS.not_sent(db, m)))
+        if st["all_signed"]:
+            raise StatusError(409, "Все документы уже подписаны — пакет идёт в «ждём оплату» или архив")
+    if to == WAIT_SCANS:
+        if not is_paper(db, m):
+            raise StatusError(409, "Сканы — только у бумажного пакета: у ЭДО подпись приходит из Диадока")
+        if not st["all_sent"]:
+            raise StatusError(409, "В «ждём сканы» — когда документы ушли клиенту: " + ", ".join(IS.not_sent(db, m)))
+        if st["all_signed"]:
+            raise StatusError(409, "Все документы уже подписаны — пакет идёт в «ждём оплату» или архив")
     if to == WAIT_PAY:
-        left = IS.not_sent(db, m)
-        if left:
-            raise StatusError(409, "В «ждём оплату» — когда выставлены все документы. Не выставлены: " + ", ".join(left))
+        if not st["all_signed"]:
+            raise StatusError(409, "В «ждём оплату» — когда подписаны все документы. Не подписаны: "
+                              + ", ".join(IS.unsigned(db, m)))
+        if all_paid(db, m):
+            raise StatusError(409, "Всё подписано и оплачено — пакет идёт в архив")
     if to == ARCHIVE:
         left = IS.unsigned(db, m)
-        if left or not IS.state(db, m)["total"]:
+        if left or not st["total"]:
             raise StatusError(409, "В архив — когда подписаны все документы пакета. Не подписаны: " + (", ".join(left) or "документов нет"))
+        if not all_paid(db, m):
+            raise StatusError(409, "В архив — когда подписаны все документы и оплачены все комплекты")
+
+
+def archive_for_kit(db: Session, kit_id: int, user=None) -> bool:
+    """Оплата по комплекту изменилась — проверить архив пакета (из ручек операций)."""
+    from app.master_deal.models import MasterDeal, MasterDealUpd
+    k = db.get(MasterDealUpd, kit_id)
+    if k is None:
+        return False
+    m = db.get(MasterDeal, k.master_deal_id)
+    return bool(m and archive_if_ready(db, m, user))
 
 
 def _desk_pending(db: Session, m) -> list:
     from app.onec_desk.service import pending
     return pending(db, m)
+
+
+def _paid_of_kit(db: Session, kit_id: int) -> float:
+    """Сколько денег по комплекту пришло: оплаченные операции комплекта и части его цепочек (частичные — суммой)."""
+    return float(db.execute(text("""
+        SELECT coalesce(sum(CASE WHEN o.income > 0 THEN o.income ELSE o.expense END), 0)
+          FROM operations o
+         WHERE o.status = 'ОПЛАЧЕНО'
+           AND (o.master_deal_upd_id = :k
+                OR o.parent_operation_id IN (SELECT id FROM operations WHERE master_deal_upd_id = :k))"""),
+        {"k": kit_id}).scalar() or 0)
+
+
+def all_paid(db: Session, m) -> bool:
+    """Все комплекты пакета оплачены: по каждому сумма оплаченных операций покрывает сумму комплекта."""
+    total, paid = paid_count(db, m)
+    return bool(total) and paid == total
+
+
+def paid_count(db: Session, m) -> tuple:
+    """(всего комплектов, оплачено) — для чипа «оплачено N из M», одним запросом."""
+    row = db.execute(text("""
+        SELECT count(*), count(*) FILTER (WHERE coalesce(p.paid, 0) + 0.01 >= coalesce(k.gross, 0))
+          FROM master_deal_upds k
+          LEFT JOIN LATERAL (
+              SELECT sum(CASE WHEN o.income > 0 THEN o.income ELSE o.expense END) AS paid
+                FROM operations o
+               WHERE o.status = 'ОПЛАЧЕНО'
+                 AND (o.master_deal_upd_id = k.id
+                      OR o.parent_operation_id IN (SELECT id FROM operations WHERE master_deal_upd_id = k.id))
+          ) p ON true
+         WHERE k.master_deal_id = :m"""), {"m": m.id}).first()
+    return int(row[0] or 0), int(row[1] or 0)
+
+
+def archive_if_ready(db: Session, m, user=None) -> bool:
+    """Обе проверки закрыты — пакет уходит в архив сам (04.12.2026). Порядок не важен: оплата могла прийти раньше подписи.
+    Сделки идут за пакетом: без этого статус «архив» оставлял их на «Оплате» (найдено 04.12.2026)."""
+    if m.status in (DRAFT, AGREE, WAIT_CLOSE, WAIT_1C, ISSUE, ARCHIVE):
+        return False
+    st = _issue().state(db, m)
+    if not st["all_signed"] or not st["total"] or not all_paid(db, m):
+        return False
+    m.status, m.updated_at = ARCHIVE, datetime.utcnow()
+    if db is not None:
+        from app.master_deal import deal_stages as DST
+        DST.align(db, m, user)
+    return True
 
 
 def move(db: Session, m, to: str, user) -> None:
@@ -181,7 +265,7 @@ def todo(db: Session, m) -> Optional[dict]:
 
 def _todo_issue(db: Session, m) -> Optional[dict]:
     """Выставление и дальше — по документам: отклонённый клиентом документ важнее всего остального."""
-    if m.status not in (ISSUE, WAIT_PAY, WAIT_SCANS):
+    if m.status not in (ISSUE, WAIT_CONTRACTOR, WAIT_SCANS, WAIT_PAY):
         return None
     IS = _issue()
     bad = IS.rejected(db, m)
@@ -192,7 +276,7 @@ def _todo_issue(db: Session, m) -> Optional[dict]:
             return _t("в договоре не задано ЭДО или бумага", "аккаунт", "bad")
         left = IS.not_sent(db, m)
         if not left:
-            return _t("всё выставлено — ждём оплату", "финансы")
+            return _t("всё отправлено — ждём сканы" if is_paper(db, m) else "всё отправлено — ждём подпись", "финансы")
         if is_paper(db, m):
             return _t(f"выставить клиенту · осталось {len(left)}", "аккаунт")
         total = IS.state(db, m)["total"]       # реестр v3: «отправить клиенту в Диадок · 3 документа» → «осталось 2 из 3»
@@ -202,10 +286,12 @@ def _todo_issue(db: Session, m) -> Optional[dict]:
         return _t("ждём оплату", "финансы")
     left = IS.unsigned(db, m)
     if not left:
-        return _t("всё подписано — закрыть пакет", "аккаунт")
+        return _t("всё подписано — ждём оплату", "финансы")
     sent = IS.last_sent_at(db, m)
     late = bool(sent and (datetime.utcnow() - sent).days >= _due_days(db))
-    return _t(f"ждём подписанных · не хватает {len(left)}", "аккаунт", "bad" if late else "warn")
+    who = "бухгалтерия" if is_paper(db, m) else "финансы"
+    return _t(f"ждём {'сканы' if is_paper(db, m) else 'подпись клиента'} · не хватает {len(left)}", who,
+              "bad" if late else "warn")
 
 
 def _due_days(db: Session) -> int:
@@ -238,8 +324,6 @@ def row_step(db: Session, m) -> Optional[str]:
         if not channel_of(db, m):
             return "contract"
         return "docs" if is_paper(db, m) else "send"       # ЭДО — «Отправить · N» раскрывает строку (реестр v3)
-    if m.status == WAIT_PAY and is_paper(db, m):
-        return "paid"
-    if m.status in (WAIT_PAY, WAIT_SCANS):
-        return "archive" if (not _issue().unsigned(db, m) and _issue().state(db, m)["total"]) else "docs"
+    if m.status in (WAIT_CONTRACTOR, WAIT_SCANS, WAIT_PAY):
+        return "docs"        # раскрыть документы: подпись/сканы/оплата — на них, не кнопкой статуса
     return None

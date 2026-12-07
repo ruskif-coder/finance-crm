@@ -42,7 +42,11 @@ export default function App({ Component, pageProps }) {
   useEffect(() => { applyTheme(readTheme()) }, [])
   useEffect(() => {
     const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null
-    if (!token) { setReady(true); return }
+    // Без токена закрытые экраны не рисуем вовсе: уводим на вход, не показывая пустой каркас (04.12.2026).
+    if (!token) {
+      if (router.pathname !== '/login') { router.replace('/login'); return }
+      setReady(true); return
+    }
     axios.get('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } })
       .then(r => {
         const d = r.data || {}
@@ -59,6 +63,14 @@ export default function App({ Component, pageProps }) {
       .catch(e => { if (e.response?.status === 401) { localStorage.clear(); router.replace('/login') } })
       .finally(() => setReady(true))
   }, [])
+
+  // Страховка на клиентские переходы: токен могли стереть в другой вкладке.
+  useEffect(() => {
+    if (router.pathname === '/login') { setReady(true); return }
+    if (!localStorage.getItem('token')) router.replace('/login')
+    // router.replace стабилен; зависимость от объекта router гоняла бы эффект на каждый переход
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [router.pathname])
 
   // «Онлайн сейчас» на экране статуса (16.11.2026): отметка открытия страницы — при загрузке и на каждом переходе.
   // Без ожидания ответа и без ошибок на экране: это справка для администратора, а не часть работы человека.

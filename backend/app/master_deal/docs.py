@@ -77,7 +77,7 @@ def build(db: Session, m) -> dict:
     paper = ST.is_paper(db, m)
     channel = ST.channel_of(db, m)
     upd_rows = {u.upd_no: u for u in db.query(MasterDealUpd).filter(MasterDealUpd.master_deal_id == m.id)}
-    upd_open = m.status in (ST.ISSUE, ST.WAIT_PAY, ST.WAIT_SCANS)        # УПД отмечают, когда они пришли из 1С
+    upd_open = m.status in (ST.ISSUE, ST.WAIT_CONTRACTOR, ST.WAIT_PAY, ST.WAIT_SCANS)   # УПД отмечают, когда пришли из 1С
     files = _files(db, m)
     onec_files = _onec_files(db, m)
     annexes = (db.query(SalesAnnex).filter(SalesAnnex.master_deal_id == m.id)
@@ -112,7 +112,15 @@ def build(db: Session, m) -> dict:
                       "scan": files.get(("u", k[0])), "sign": _upd_sign(db, upd_rows.get(k[0]), channel, upd_open)}
                      for k in kits if k[1] == a.id],
         })
-    return {"paper": paper, "ds": ds, "summary": IS.state(db, m)}
+    from app.sales.models import SalesDealFile
+    reports = []
+    for deal_id, code in db.execute(text("""SELECT i.deal_id, d.code FROM master_deal_items i
+                                              JOIN sales_deals d ON d.id = i.deal_id
+                                             WHERE i.master_deal_id = :m ORDER BY d.code"""), {"m": m.id}).all():
+        rep = db.query(SalesDealFile).filter(SalesDealFile.deal_id == deal_id,
+                                             SalesDealFile.kind == "report").first()
+        reports.append({"deal_id": deal_id, "deal_code": code, "filename": rep.filename if rep else None})
+    return {"paper": paper, "ds": ds, "summary": IS.state(db, m), "reports": reports}
 
 
 def _upd_sign(db: Session, u, channel: Optional[str], open_: bool) -> dict:

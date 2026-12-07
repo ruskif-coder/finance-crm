@@ -62,9 +62,23 @@ def mid_reach(settings: dict) -> tuple:
             (float(settings.get("overlap_min") or 0) + float(settings.get("overlap_max") or 0)) / 2)
 
 
+def week_freq(by_day: dict, d_from, d_to, fallback=None):
+    """Частота МП для периода — СРЕДНЯЯ зафиксированных по дням (владелец 07.12.2026: «средняя»).
+
+    Потолок недели больше не берёт текущую частоту МП: правка плана не должна двигать охват уже
+    закрытых недель. Дни без зафиксированного значения (посчитаны до 07.12.2026) — вне среднего,
+    а если таких нет вовсе — `fallback` (текущая частота МП).
+    """
+    vals = [float(v) for d, v in (by_day or {}).items()
+            if v and d_from <= d <= d_to]
+    return sum(vals) / len(vals) if vals else fallback
+
+
 def _row(r) -> dict:
     return {"freq": float(r[2]), "ctr_pct": float(r[3]),
-            "repeat_pct": float(r[4]) if r[4] is not None else None, "overlap_pct": float(r[5]) if r[5] is not None else None}
+            "repeat_pct": float(r[4]) if r[4] is not None else None,
+            "overlap_pct": float(r[5]) if r[5] is not None else None,
+            "mp_freq": float(r[6]) if len(r) > 6 and r[6] is not None else None}
 
 
 def ensure(db: Session, keys: Iterable[Key], settings: dict, mp_freq=None) -> Dict[Key, dict]:
@@ -76,19 +90,21 @@ def ensure(db: Session, keys: Iterable[Key], settings: dict, mp_freq=None) -> Di
         return {}
     ids = sorted({k[0] for k in keys})
     days = sorted({k[1] for k in keys})
-    sql = text("""SELECT creative_id, date, freq, ctr_pct, repeat_pct, overlap_pct FROM report_daily_coef
+    sql = text("""SELECT creative_id, date, freq, ctr_pct, repeat_pct, overlap_pct, mp_freq FROM report_daily_coef
                     WHERE creative_id = ANY(:i) AND date = ANY(:d)""")
     have = {(r[0], r[1]): _row(r) for r in db.execute(sql, {"i": ids, "d": days}).all()}
     missing = [k for k in keys if k not in have]
     if missing:   # одним пакетом (ревью 05.10.2026: по строке — тысячи запросов на РК)
         db.execute(text("""
-            INSERT INTO report_daily_coef (creative_id, date, freq, ctr_pct, repeat_pct, overlap_pct, computed_at)
-            VALUES (:c, :d, :f, :t, :r, :o, now())
+            INSERT INTO report_daily_coef (creative_id, date, freq, ctr_pct, repeat_pct, overlap_pct, mp_freq, computed_at)
+            VALUES (:c, :d, :f, :t, :r, :o, :mf, now())
             ON CONFLICT ON CONSTRAINT uq_report_coef_day DO NOTHING"""),
             [{"c": cid, "d": day,
               "f": max(0.01, _pick(day_base(settings, mp_freq), settings["freq_dev_pct"], 2)),
               "t": max(0.0, _pick(settings["ctr_base"], settings["ctr_dev_pct"], 4)),
-              "r": _range(settings, "repeat_min", "repeat_max"), "o": _range(settings, "overlap_min", "overlap_max")}
+              "r": _range(settings, "repeat_min", "repeat_max"), "o": _range(settings, "overlap_min", "overlap_max"),
+              # Частота МП на дату расчёта (07.12.2026): фиксируется вместе с остальными числами дня.
+              "mf": (float(mp_freq) if mp_freq else None)}
              for cid, day in missing])
     # Дни, зафиксированные до 16.11.2026, — без чисел охвата: дозаполнить разово (только пустые, `IS NULL` — гонка безопасна)
     blank = [k for k, v in have.items() if v["repeat_pct"] is None or v["overlap_pct"] is None]

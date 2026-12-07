@@ -32,14 +32,18 @@ def erid_in_link(url: Optional[str]) -> Optional[str]:
 
 
 def erid_check(api_erid: Optional[str], html: str) -> dict:
+    """ЕРИД заявки — из SSP (`client_info.erid_id`) или разметки. Для canvas-баннеров SSP подставляет ЕРИД при показе:
+    его отсутствие в HTML не нарушение, если заявка его знает (владелец 05.12.2026)."""
     meta = M.erid(html)
     link = erid_in_link(M.click_href(html))
-    if not api_erid or not meta:
-        return _check("erid", "ЕРИД", BAD, "нет ЕРИД в " + ("заявке" if not api_erid else "разметке"))
-    if meta != api_erid:
+    if not api_erid:
+        return _check("erid", "ЕРИД", BAD, "нет ЕРИД в заявке")
+    if meta and meta != api_erid:
         return _check("erid", "ЕРИД", BAD, f"в заявке {api_erid}, в разметке {meta}")
     if link and link != api_erid:
         return _check("erid", "ЕРИД", BAD, f"в ссылке клика {link}, в заявке {api_erid}")
+    if not meta:
+        return _check("erid", "ЕРИД", OK, f"ЕРИД {api_erid} из заявки SSP (client_info), подставляется при показе")
     return _check("erid", "ЕРИД", OK, "совпадает в заявке, разметке" + (" и ссылке" if link else ""))
 
 

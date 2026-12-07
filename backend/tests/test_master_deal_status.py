@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Статусы мастер-сделки (владелец 19.10.2026): черновик → согласование → ждём 1С → выставление (ЭДО/бумага) → ждём оплату →
-архив (скрыт в реестре). Первые два шага ставит система (ДС созданы, ДС подтверждены); дальше двигают руками — у кого есть
-редактирование; назад на шаг — мастер и админ («мастер может и админ, а так двигаем руками»)."""
+"""Статусы мастер-сделки (владелец 19.10.2026; 04.12.2026 — «ждём контрагента» и автоархив): черновик → согласование →
+ждём 1С → выставление → ждём контрагента (ЭДО) / ждём сканы (бумага) → ждём оплату → архив (скрыт в реестре).
+Первые шаги ставит система (ДС созданы/подтверждены); с «выставления» статусы ставит система по документам и оплате;
+руками — только «выставление» из «ждём 1С»; назад — «Вернуть стадию» с причиной."""
 import pytest
 
 from app.master_deal import status as ST
@@ -33,15 +34,23 @@ def _channel(monkeypatch):
 
 
 def test_order_and_values():
-    assert ST.STATUSES == ("черновик", "согласование", "ждём закрытия", "ждём 1С", "выставление", "ждём оплату", "ждём сканы",
-                           "архив")
+    assert ST.STATUSES == ("черновик", "согласование", "ждём закрытия", "ждём 1С", "выставление", "ждём контрагента",
+                           "ждём сканы", "ждём оплату", "архив")
 
 
-@pytest.mark.parametrize("frm,to", [("ждём 1С", "выставление"), ("выставление", "ждём оплату"), ("ждём оплату", "архив")])
-def test_forward_by_hand_for_editor(frm, to):
-    m = _M(frm)
-    ST.move(None, m, to, _U())
-    assert m.status == to
+def test_forward_by_hand_only_to_issue():
+    """Руками двигают один шаг — «выставление» из «ждём 1С»; дальше статусы ставит система по документам и оплате."""
+    m = _M("ждём 1С")
+    ST.move(None, m, "выставление", _U())
+    assert m.status == "выставление"
+
+
+@pytest.mark.parametrize("frm,to", [("выставление", "ждём контрагента"), ("ждём контрагента", "ждём оплату"),
+                                    ("ждём оплату", "архив")])
+def test_statuses_after_issue_are_system(frm, to):
+    with pytest.raises(ST.StatusError) as e:
+        ST.move(None, _M(frm), to, _U(admin=True))
+    assert e.value.status == 409 and "система" in e.value.message
 
 
 @pytest.mark.parametrize("frm,to", [("черновик", "согласование"), ("согласование", "ждём 1С"), ("ждём 1С", "ждём оплату")])
@@ -70,7 +79,7 @@ def test_back_goes_only_through_revert_with_reason(u):
     """12.11.2026: назад — только «Вернуть стадию» (причина, сброс, уведомление); шаг статусом назад обходил бы всё это."""
     m = _M("ждём оплату")
     with pytest.raises(ST.StatusError) as e:
-        ST.move(None, m, "выставление", u)
+        ST.move(None, m, "ждём контрагента", u)
     assert e.value.status == 409 and "Вернуть стадию" in e.value.message and m.status == "ждём оплату"
 
 
@@ -86,8 +95,8 @@ def test_label_shows_channel():
 
 
 def test_actions_for_view():
-    a = ST.actions(None, _M("выставление"), _U(master=True))
-    assert a["next"] == "ждём оплату" and a["prev"] is None        # назад — «Вернуть стадию» (12.11.2026)
+    assert ST.actions(None, _M("выставление"), _U(master=True))["next"] is None   # дальше — система
+    assert ST.actions(None, _M("ждём 1С"), _U(master=True))["next"] == "выставление"
     assert ST.actions(None, _M("черновик"), _U(admin=True))["next"] is None
 
 
@@ -144,7 +153,7 @@ def test_todo_later_steps(_todo):
     _todo["desk"] = (None, 2, 2)
     t = ST.todo(None, _M("ждём 1С", channel=None))
     assert t["tone"] == "bad" and "ЭДО или бумага" in t["text"]
-    assert ST.todo(None, _M("выставление", "бумага"))["text"] == "всё выставлено — ждём оплату"   # подробно — test_master_deal_issue
+    assert ST.todo(None, _M("выставление", "бумага"))["text"] == "всё отправлено — ждём сканы"   # подробно — test_master_deal_issue
     assert ST.todo(None, _M("ждём оплату"))["who"] == "финансы"     # 19.10: сканы — своя стадия «ждём сканы»
     assert ST.todo(None, _M("архив")) is None
 

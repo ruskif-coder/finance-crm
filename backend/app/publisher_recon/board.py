@@ -12,6 +12,7 @@ from typing import Dict, List, Optional
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.final_recon.flow import FULL, PRIO
 from app.sales import stage_slots as SS
 
 # Сверки начинаются с октября 2026 (владелец 26.10.2026): раньше месяцы закрывались без них, и звать сверять
@@ -54,9 +55,11 @@ def status_of(total: int, done: int, req: Optional[dict], today: date) -> tuple:
 _MONTH_SQL = """
     SELECT 't' || v.placement_id AS key, 'рк' AS kind, v.placement_id AS id, t.deal_id, v.publisher_id, v.site, v.brand,
            v.service, v.surface, v.date_from, v.date_to, v.plan, v.fact, v.cpm, v.erid, v.status,
-           d.our_stage_id AS stage_id
+           d.our_stage_id AS stage_id, COALESCE(pipe.closing_flow, :full) AS flow
       FROM publisher_placement_v v JOIN launch_prep_target t ON t.id = v.placement_id
       LEFT JOIN sales_deals d ON d.id = t.deal_id
+      LEFT JOIN sales_services svc ON svc.id = d.service_id
+      LEFT JOIN sales_pipelines pipe ON pipe.id = COALESCE(d.realization_pipeline_id, svc.realization_pipeline_id)
      WHERE to_char(v.date_from, 'YYYY-MM') = :p
        -- архивное = снятое нами (правило 16.09.2026) — в сверку не идёт; витрина отдаёт его с отметкой (29.10.2026)
        AND v.archived_at IS NULL
@@ -66,7 +69,7 @@ _MONTH_SQL = """
     UNION ALL
     SELECT 'p' || v.placement_id, 'приоритезация', v.placement_id, v.deal_id, v.publisher_id, v.site, v.brand,
            v.service, v.surface, v.date_from, v.date_to, v.plan, v.fact, v.cpm, v.erid, v.status,
-           d.our_stage_id
+           d.our_stage_id, :prio
       FROM publisher_prio_placement_v v
       LEFT JOIN sales_deals d ON d.id = v.deal_id
      WHERE to_char(v.date_from, 'YYYY-MM') = :p
@@ -76,10 +79,15 @@ _MONTH_SQL = """
 
 
 def _deal_rank(db: Session) -> tuple:
-    """(ранг каждой стадии, ранг «Итоговой сверки») — порядок движения, как у `sales.catalog`: (этап, стадия).
+    """(ранг каждой стадии, ранг «Итоговой сверки», стадии «сделка вышла из воронки») — порядок движения, как у
+    `sales.catalog`: (этап, стадия).
 
     Одного `sort_order` мало: у «Согласования ДС» он 1 внутри своего этапа, а у «Итоговой сверки» — 3 своего, и
-    сравнение напрямую ставило ДО раньше сверки."""
+    сравнение напрямую ставило ДО раньше сверки.
+
+    Терминальные стадии в ранг не входят (у них нет движения), но сделку они закрывают: «Сделка сорвалась» и «Сделка
+    не случилась» — это отсутствие работы, а «Архив успешных» — сделка позади сверки. Иначе размещение такой сделки
+    ждало бы «Завершить» вечно: кнопки на терминальной стадии нет (декабрь, GW3K5F — 14 строк)."""
     cached = db.info.get("recon_rank")
     if cached:
         return cached
@@ -88,15 +96,46 @@ def _deal_rank(db: Session) -> tuple:
          WHERE NOT s.is_terminal ORDER BY p.sort_order, s.sort_order, s.id""")).all()
     ranks = {r[0]: i for i, r in enumerate(rows)}
     recon = db.execute(text("SELECT id FROM sales_stages WHERE name = :n"), {"n": SS.RECON}).scalar()
-    db.info["recon_rank"] = (ranks, ranks.get(recon, 10 ** 6))
+    closed = set(db.execute(text("SELECT id FROM sales_stages WHERE is_terminal")).scalars())
+    db.info["recon_rank"] = (ranks, ranks.get(recon, 10 ** 6), closed)
     return db.info["recon_rank"]
 
 
 def _placements(db: Session, period: str, publisher_id: Optional[int] = None) -> List[dict]:
-    rows = db.execute(text(_MONTH_SQL), {"p": period, "refused": REFUSED, "pub": publisher_id}).mappings().all()
-    ranks, recon_rank = _deal_rank(db)
-    return [{**dict(r), "placement_id": r["key"],
-             "deal_finished": ranks.get(r["stage_id"], -1) >= recon_rank} for r in rows]
+    rows = db.execute(text(_MONTH_SQL), {"p": period, "refused": REFUSED, "pub": publisher_id,
+                                         "full": FULL, "prio": PRIO}).mappings().all()
+    ranks, recon_rank, closed = _deal_rank(db)
+    out = []
+    for r in rows:
+        # Чем размещение закрывается (ADR 004): трафик и приоритезация — своим статусом витрины, контур аккаунта и
+        # прочие не-трафиковые услуги — только движением сделки. Даты в витрине закрывают их всех, поэтому статус
+        # «завершён» у не-трафикового размещения сам по себе ничего не значит.
+        traffic = (r["flow"] or FULL) == FULL
+        out.append({**dict(r), "placement_id": r["key"], "traffic": traffic,
+                    "explicit": traffic or r["kind"] == PRIO,
+                    # сделка закрыта: прошла «Итоговую сверку» или вышла из воронки (терминальная стадия)
+                    "deal_finished": r["stage_id"] in closed or ranks.get(r["stage_id"], -1) >= recon_rank})
+    return out
+
+
+def _explicit_close(p: dict) -> bool:
+    """Закрывается ли размещение своим статусом (ход контура), а не календарём. Старые вызовы без флага — по-старому."""
+    if "explicit" in p:
+        return bool(p["explicit"])
+    return (p.get("flow") or FULL) == FULL or p.get("kind") == PRIO
+
+
+def _done(p: dict) -> bool:
+    """Размещение окончено: отказ (с показами платим), сделка прошла «Итоговую сверку» или свой статус закрытия."""
+    return (p.get("status") == REFUSED or bool(p.get("deal_finished"))
+            or (_explicit_close(p) and p.get("status") == DONE_STATUS))
+
+
+def _open_reason(p: dict) -> str:
+    """Почему размещение не окончено — для счётчика «не окончены: N · …» (владелец 04.12.2026)."""
+    if not _explicit_close(p) and p.get("status") == DONE_STATUS:
+        return "ждёт «Завершить»"
+    return p.get("status") or "—"
 
 
 def _requests(db: Session, period: str) -> Dict[int, dict]:
@@ -131,27 +170,29 @@ def month_rows(db: Session, period: str, today: Optional[date] = None) -> List[d
 def assemble(period: str, placements: List[dict], reqs: Dict[int, dict], today: date) -> List[dict]:
     """Сборка строк из размещений месяца и сверок. Чистая функция — сценарии проверяются таблицей случаев.
 
-    Правила (26.10.2026):
+    Правила (26.10.2026, дополнено 04.12.2026 — ADR 004):
       · размещение окончено — «завершён»; «отказ» с показами тоже окончено (открутила до отказа — платим);
       · сверка, у площадки которой за месяц не осталось размещений (сделку перенесли, удалили), не исчезает:
         строка остаётся со статусом по переписке и пометкой `orphan`;
       · согласованная сверка, у которой после итога поменялся наш факт или состав размещений, помечается
         `changed`: итог без возврата, но менеджер должен это видеть.
-     · размещение окончено и тогда, когда его сделка уже прошла «Итоговую сверку»: у контура аккаунта и приоритезации
-        «Завершить» двигает сделку, а статус площадки остаётся «идёт» (владелец 04.12.2026: «блок сверки должен быть
-        недоступен, пока кампании не отжали „Завершить“»). Даты сами по себе ничего не закрывают — иначе сверку
-        отправили бы до кнопки."""
+      · размещение окончено и тогда, когда его сделка уже прошла «Итоговую сверку» (владелец 04.12.2026: «блок
+        сверки должен быть недоступен, пока кампании не отжали „Завершить“»);
+      · **дата закрывает только трафик** (и приоритезацию — своим ходом): витрина ставит «завершён» по окончании
+        периода всем, включая контур аккаунта, поэтому у не-трафиковых размещений статус витрины сам по себе не
+        считается закрытием — иначе сверку отправили бы до кнопки."""
     by_pub: Dict[int, dict] = {}
     for p in placements:
         a = by_pub.setdefault(p["publisher_id"], {"site": p["site"], "total": 0, "done": 0, "fact": 0,
                                                   "cpm": p["cpm"], "targets": [], "open": {}})
-        done = p["status"] in (DONE_STATUS, REFUSED) or bool(p.get("deal_finished"))
+        done = _done(p)
         a["total"] += 1
         a["done"] += done
         # «Одна висит непонятно» (владелец 04.12.2026): называем, сколько размещений не окончено и почему — статусом
-        # витрины (в размещении / пауза / ждёт старта). Иначе счётчик «31 из 32» молчит о причине.
+        # витрины (в размещении / пауза / ждёт старта) или «ждёт „Завершить“» у не-трафиковых услуг.
         if not done:
-            a["open"][p["status"]] = a["open"].get(p["status"], 0) + 1
+            reason = _open_reason(p)
+            a["open"][reason] = a["open"].get(reason, 0) + 1
         a["fact"] += int(p["fact"] or 0)
         a["targets"].append(p["placement_id"])
     for pid, req in reqs.items():
@@ -276,8 +317,12 @@ def campaigns(db: Session, places: List[dict]) -> List[dict]:
     out = []
     for p in places:
         info = recon.get(p.get("deal_id")) or {}
-        finished = p.get("status") in (DONE_STATUS, REFUSED) or bool(p.get("deal_finished"))
+        finished = _done(p)
         state, label = recon_state(finished, info.get("on_recon"), info.get("confirmed_at"), info.get("sent_at"))
+        # Не-трафиковое размещение витрина закрывает датой, но месяц ещё ждёт «Завершить» (ADR 004): подпись должна
+        # говори́ть о ходе, а не «РК идёт».
+        if not finished and not _explicit_close(p) and p.get("status") == DONE_STATUS:
+            state, label = "окончена", "РК окончена — ждёт «Завершить», чтобы открыть сверку"
         out.append({**{k: p[k] for k in ("placement_id", "kind", "brand", "service", "surface", "erid", "status")},
                     "deal_id": p.get("deal_id"), "deal_code": info.get("deal_code"),
                     "recon": state, "recon_label": label, "open": not finished,

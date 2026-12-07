@@ -135,7 +135,12 @@ def decision(package_id: int, payload: DecisionIn, db: Session = Depends(get_db)
     log_action(db, current_user, "premod_decide", "premod_package", package_id,
                f"{verdict}: заявок {len(made)}" + (f", причина {label}" if label else ""))
     db.commit()
-    return _decision_view(db, made, package_id)
+    send = service.send_to_ssp(db, made)
+    db.commit()
+    out = _decision_view(db, made, package_id)
+    out["sent"] = send["sent"]
+    out["send_errors"] = send["errors"]
+    return out
 
 
 class BulkIn(BaseModel):
@@ -157,7 +162,23 @@ def bulk_approve(payload: BulkIn, db: Session = Depends(get_db), current_user: U
         log_action(db, current_user, "premod_decide", "premod_package", package_id,
                    f"{APPROVED} разом («Одобрить чистые»): заявок {len(decisions)}")
     db.commit()
+    service.send_to_ssp(db, [d for decisions in made for d in decisions])
+    db.commit()
     return [_decision_view(db, d, i) for i, d in zip(payload.package_ids, made)]
+
+
+@router.post("/decisions/{decision_id}/send")
+def send_decision(decision_id: int, db: Session = Depends(get_db), current_user: User = Depends(EDIT)):
+    """Повторить отправку сохранённого решения в SSP (после ошибки сети/флага)."""
+    from app.premod.models import PremodDecision
+    d = db.get(PremodDecision, decision_id)
+    if d is None:
+        raise HTTPException(status_code=404, detail="Решение не найдено")
+    if not ssp.writes_enabled():
+        raise HTTPException(status_code=409, detail="Запись в SSP выключена (PREMODE_WRITE)")
+    res = service.send_to_ssp(db, [d])
+    db.commit()
+    return {"ok": not res["errors"], "sent": res["sent"], "errors": res["errors"]}
 
 
 class CategoryIn(BaseModel):

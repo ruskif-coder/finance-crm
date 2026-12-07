@@ -194,6 +194,10 @@ class ReportDailyCoef(Base):
     # Расчётный охват (2026-11-16_report_reach_coef.sql): повторные заходы в неделе и пересечение аудитории, % — разово
     repeat_pct = Column(Numeric(5, 2))
     overlap_pct = Column(Numeric(5, 2))
+    # Частота МП на дату расчёта дня (07.12.2026, миграция 2026-12-07_report_coef_mp_freq.sql):
+    # остаток площадки и потолок недели берут её отсюда, а не из текущего МП — иначе правка
+    # частоты в плане двигала бы охват уже закрытых недель.
+    mp_freq = Column(Numeric(8, 4))
     computed_at = Column(DateTime, nullable=False, server_default=func.now())
 
 

@@ -80,6 +80,8 @@ def save_scan(db: Session, m, user, *, filename: str, content: bytes, annex_id: 
     db.flush()
     if doc.sign_state == DS.SENT:
         DS.mark(db, doc, DS.SIGNED, user)
+        db.flush()
+        IS.sync(db, m, user)          # последний скан бумаги: «ждём оплату» или архив, если деньги уже пришли
     return {"target": target, "replaced": old is not None, "filename": original, "old_path": old_path, "path": rel}
 
 

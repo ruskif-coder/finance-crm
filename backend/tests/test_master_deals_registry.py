@@ -18,16 +18,22 @@ def test_section_is_finance_with_view_edit_and_approve():
 
 
 def test_every_route_is_gated_by_master_deals_permission():
-    """Читающие ручки — `master_deals` view, пишущие — edit; право реестра сделок пакет больше не открывает."""
+    """Читающие ручки — `master_deals` view, пишущие — edit; отметки подписи и отправка — `master_deals_sign`
+    (владелец 04.12.2026: только финансы)."""
     src = inspect.getsource(R)
     assert 'require_permission("master_deals", "view")' in src and 'require_permission("master_deals", "edit")' in src
+    sign = {("POST", "/{code}/doc-sign"), ("POST", "/{code}/sent"),
+            ("POST", "/{code}/files"), ("DELETE", "/{code}/files/{file_id}"),
+            ("POST", "/{code}/edo/draft"), ("DELETE", "/{code}/edo/draft")}   # отметки, сканы, черновик — финансы
     for route in R.router.routes:
         calls = {d.call for d in route.dependant.dependencies}
         writes = bool(route.methods & {"PUT", "POST", "DELETE"}) and not route.path.endswith("/preview")
-        want = R.MD_EDIT if writes else R.MD_VIEW
+        key = (sorted(route.methods)[0], route.path) if route.methods else (None, route.path)
+        want = R.MD_SIGN_VIEW if route.path.endswith("/edo/preview") else (
+            R.MD_SIGN if key in sign else (R.MD_EDIT if writes else R.MD_VIEW))
         if route.path.endswith("/efficiency"):        # своё право — «Эффективность мастер-сделок»
             continue
-        assert want in calls, f"{route.methods} {route.path}: нет права master_deals {'edit' if writes else 'view'}"
+        assert want in calls, f"{route.methods} {route.path}: не то право (нужно {'sign' if key in sign else 'edit' if writes else 'view'})"
 
 
 def test_registry_lists_only_packages_in_scope(monkeypatch):

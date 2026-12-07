@@ -10,6 +10,7 @@
 `followed_package`: повторил ли человек прежнее решение пакета.
 """
 from collections import defaultdict
+from datetime import datetime
 from typing import Dict, List, Optional
 
 from sqlalchemy import text
@@ -131,6 +132,32 @@ def bulk_approve(db: Session, user: User, package_ids: List[int]) -> List[List[P
     if missing:
         raise NotClean(missing)
     return [decide(db, user, i, APPROVED, bulk=True) for i in package_ids]
+
+
+def send_to_ssp(db: Session, decisions: List[PremodDecision]) -> dict:
+    """Отправить уже сохранённые решения в SSP. Без флага — no-op; ошибки не откатывают локальное решение."""
+    from app.premod import ssp
+    if not ssp.writes_enabled():
+        return {"sent": 0, "errors": []}
+    sent, errors = 0, []
+    for d in decisions:
+        if d.sent_at is not None:
+            continue
+        req = db.get(PremodRequest, d.request_id)
+        if req is None or not req.ssp_uuid:
+            errors.append({"decision_id": d.id, "error": "у заявки нет uuid SSP"})
+            continue
+        try:
+            if d.verdict == APPROVED:
+                ssp.approve(req.ssp_uuid)
+            else:
+                ssp.decline(req.ssp_uuid, d.reason_code, d.comment)
+            d.sent_at = datetime.utcnow()
+            sent += 1
+        except ssp.SspError as e:
+            errors.append({"decision_id": d.id, "error": str(e)})
+    db.flush()
+    return {"sent": sent, "errors": errors}
 
 
 def advertiser_of(db: Session, inn: Optional[str], name: Optional[str]) -> dict:

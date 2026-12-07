@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
-"""Чтение очереди модерации SSP. ТОЛЬКО чтение: одобрять и отклонять у SSP пока не будем (владелец 07.11.2026).
+"""Чтение и запись решений модерации SSP.
 
-Модерация живёт в том же админ-кабинете и под тем же входом, что `app/dsp/admin.py` — отдельных ключей нет.
-Параметры списка передаются внутри `filter` (замер 07.11: без него кабинет отвечает не-JSON).
-Запись `getList`: uuid, erid, crid, status (0 ждёт, 1 одобрено, 2 отклонено), priority, reason, comment,
-scores, updated_at, moderated_at, moderated_by, preview_url, publishers[int].
+Чтение очереди — всегда (владелец 07.11.2026). Запись `approve`/`decline` — только при явном `PREMODE_WRITE=on`
+и `EXTERNAL_WRITES` не off; список uuid можно ограничить `PREMODE_WRITE_UUIDS` (через запятую, `*` — все).
+Запись необратима: креатив уходит площадкам.
 """
 import os
 from typing import List
 
 import httpx
 
+from app import external_writes as EW
 from app.dsp import admin
 
 PAGE = 1000
@@ -18,11 +18,24 @@ TIMEOUT = 30.0
 
 
 class SspError(RuntimeError):
-    """Сбой чтения у SSP; текст без адреса кабинета."""
+    """Сбой SSP; текст без адреса кабинета."""
 
 
 def configured() -> bool:
     return admin.configured()
+
+
+def writes_enabled() -> bool:
+    return ((os.getenv("PREMODE_WRITE") or "").strip().lower() in ("on", "1", "true")) and EW.allowed()
+
+
+def _uuid_allowed(uuid: str) -> bool:
+    raw = (os.getenv("PREMODE_WRITE_UUIDS") or "").strip()
+    if not raw:
+        return False                 # список обязателен: без него запись не включается «на всех»
+    if raw == "*":
+        return True
+    return uuid in {x.strip() for x in raw.split(",") if x.strip()}
 
 
 def _client() -> httpx.Client:
@@ -56,6 +69,39 @@ def fetch_reasons() -> List[dict]:
             return admin._rpc(c, url, "creativeModeration.getRefusalReasons", {}, 3) or []
     except admin.AdminError as e:
         raise SspError(str(e)) from None
+
+
+def _write(method: str, params: dict, uuid: str):
+    """Запись решения. Без флага — отказ ДО сети; без uuid в списке — тоже."""
+    if not writes_enabled():
+        raise SspError("запись в SSP выключена (PREMODE_WRITE/EXTERNAL_WRITES)")
+    if not configured():
+        raise SspError("SSP не настроен: нет DSP_ADMIN_API_URL/входа")
+    if not _uuid_allowed(uuid):
+        raise SspError("uuid нет в PREMODE_WRITE_UUIDS — запись не разрешена")
+    url = os.getenv("DSP_ADMIN_API_URL")
+    try:
+        with _client() as c:
+            admin._login(c, url)
+            res = admin._rpc(c, url, method, params, 4)
+    except admin.AdminError as e:
+        raise SspError(str(e)) from None
+    if res is not True:
+        raise SspError(f"{method}: SSP ответил не true")
+    return True
+
+
+def approve(uuid: str) -> bool:
+    return _write("creativeModeration.approve", {"uuid": uuid}, uuid)
+
+
+def decline(uuid: str, reason: int, comment: str | None = None) -> bool:
+    params = {"uuid": uuid, "reason": int(reason), "comment": comment or None}
+    return _write("creativeModeration.decline", params, uuid)
+
+
+def update(uuid: str, fields: dict) -> bool:
+    return _write("creativeModeration.update", {"uuid": uuid, "fields": fields or {}}, uuid)
 
 
 def fetch_markup(preview_url: str) -> str:

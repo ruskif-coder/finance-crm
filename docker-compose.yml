@@ -125,6 +125,9 @@ services:
       DSP_ADMIN_API_URL: ${DSP_ADMIN_API_URL:-}
       DSP_ADMIN_LOGIN: ${DSP_ADMIN_LOGIN:-}
       DSP_ADMIN_PASSWORD: ${DSP_ADMIN_PASSWORD:-}
+      # Премодерация SSP: запись решений (approve/decline) по умолчанию выключена; uuid — allowlist для теста.
+      PREMODE_WRITE: ${PREMODE_WRITE:-off}
+      PREMODE_WRITE_UUIDS: ${PREMODE_WRITE_UUIDS:-}
       MAIL_SMTP_HOST: ${MAIL_SMTP_HOST:-}
       MAIL_SMTP_PORT: ${MAIL_SMTP_PORT:-}
       MAIL_SMTP_USER: ${MAIL_SMTP_USER:-}
@@ -151,6 +154,13 @@ services:
       # Adfox (11.11.2026): OAuth-токен Яндекса с правом adfox:api под API-учёткой нашего кабинета. Пусто — забор
       # статистики через API выключен, остаётся ручная загрузка «↑ ADFOX».
       ADFOX_OAUTH_TOKEN: ${ADFOX_OAUTH_TOKEN:-}
+      # ЭДО (04.12.2026, app/edo): ключи Диадока. Пусто — конверт собирается, но не выгружается.
+      DIADOC_API_URL: ${DIADOC_API_URL:-}
+      DIADOC_CLIENT_ID: ${DIADOC_CLIENT_ID:-}
+      DIADOC_CLIENT_SECRET: ${DIADOC_CLIENT_SECRET:-}
+      DIADOC_REFRESH_TOKEN: ${DIADOC_REFRESH_TOKEN:-}
+      DIADOC_REFRESH_FILE: ${DIADOC_REFRESH_FILE:-}
+      DIADOC_BOX_ID: ${DIADOC_BOX_ID:-}
       #
       # ORD_ALLOW_PROD_WRITE, DEBUG и LOG_DIR код читает, а здесь их НЕТ — намеренно, и
       # у каждой своя причина. Они записаны рядом с именем в

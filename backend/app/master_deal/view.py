@@ -57,6 +57,28 @@ def _deals(db: Session, deals: list, fin: bool, special: bool = False, plan_only
     return out, (EF.with_full(db, deals, res) if special else res)
 
 
+def _edo_draft(db: Session, m):
+    """Локальный черновик конверта (шаг 4): id, вид, документы; отправленного не показываем."""
+    from app.edo.models import EdoDocument, EdoMessage
+    from app.edo.service import markup_label
+    msg = (db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id, EdoMessage.state == "черновик")
+           .order_by(EdoMessage.id.desc()).first())
+    if msg is None:
+        return None
+    docs = db.query(EdoDocument).filter(EdoDocument.message_id == msg.id).order_by(EdoDocument.id).all()
+    return {"id": msg.id, "kind": msg.kind, "documents": len(docs), "message_id": msg.message_id,
+            "remote": bool(msg.message_id),
+            "items": [{"kind": d.kind, "label": markup_label(d.kind, d.markup or {})} for d in docs]}
+
+
+def _edo_configured() -> bool:
+    try:
+        from app.edo.client import config
+        return bool(config()["configured"])
+    except Exception:  # noqa: BLE001 — экран не должен падать из-за конфигурации ЭДО
+        return False
+
+
 def _revert_targets(db: Session, m) -> list:
     from app.master_deal import revert as RV
     return RV.targets(db, m)
@@ -113,6 +135,7 @@ def card(db: Session, m, user, deals: list) -> dict:
         "annexes": TA.annexes_of(db, m), "upds": TA.upds_of(db, m), "primary": None if start else PR.info(db, m, lay["total_gross"]),
         "to_annex_why": TA.ready(db, m) if m.status == MST.DRAFT else [],
         "issue": issue(db, m), "docs": MDOC.build(db, m), "events": MDOC.events(db, m),
+        "edo_draft": _edo_draft(db, m), "edo_configured": _edo_configured(),
         "sequence": list(MST.sequence(db, m)), "step": MST.row_step(db, m), "status_label": MST.label(db, m),
         "todo": MST.todo(db, m), "status_actions": MST.actions(db, m, user), "statuses": list(MST.STATUSES),
         "revert_targets": _revert_targets(db, m), "unconfirmed": _unconfirmed(db, m), "may_refresh": _may_refresh(m),

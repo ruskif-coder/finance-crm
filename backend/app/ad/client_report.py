@@ -271,9 +271,12 @@ def build(db: Session, campaign_id: int, date_from: Optional[date] = None,
     from app.routers.simb_id import load as load_settings
     from app.ad.build import deal_plan
     settings = load_settings(db)
-    mp_freq = deal_plan(db, camp["deal_id"])["freq"]          # частота флайта из МП — потолок (17.11.2026)
-    freq_base = report_coef.day_base(settings, mp_freq)
+    mp_freq = deal_plan(db, camp["deal_id"])["freq"]          # частота флайта из МП (07.12.2026 — только для дней без фиксации)
     coefs = report_coef.ensure(db, [k for k, v in per.items() if v[0]], settings, mp_freq)
+    # Частота МП НА ДАТУ (07.12.2026): она зафиксирована в строке дня вместе с остальными числами,
+    # поэтому правка частоты в МП больше не двигает уники остатка и потолок недели задним числом.
+    # Для дней, посчитанных до этой правки, значения нет — остаётся текущая частота МП (как было).
+    day_freq = {day: c["mp_freq"] for (_cid, day), c in coefs.items() if c.get("mp_freq")}
     for k, v in per.items():
         d = report_coef.derive(v[0], coefs[k]) if k in coefs else {"uniques": 0, "clicks": 0, "reach": 0}
         # [показы, клики, уники, расчётный охват] — охват дня пары (16.11.2026): уники × (1 − повторы) × (1 − пересечение)
@@ -317,6 +320,8 @@ def build(db: Session, campaign_id: int, date_from: Optional[date] = None,
                 per[k][0] = val
             pv = pair_site_day[(site, day)] = [sh, pv[1], pv[2], pv[3]]
         rest = max(0, sh - pv[0])
+        # База частоты этого дня — по частоте МП на дату (07.12.2026), а не по текущей.
+        day_base_freq = report_coef.day_base(settings, day_freq.get(day, mp_freq))
         # Остаток, не разнесённый по креативам (ручная правка объёма, верификатор, площадка
         # без разбивки по дням): делим по фактическим долям того же дня. Без этого блоки
         # креативов в сумме меньше итога — у Купера 27–30.11 данные пришли «руками», и в
@@ -328,7 +333,7 @@ def build(db: Session, campaign_id: int, date_from: Optional[date] = None,
             shares = _spread_int(rest, weights)
             ck_rest = (rest * settings["ctr_base"] / 100.0) if model \
                 else max(0.0, float(r["clicks"] or 0) - pv[1])
-            un_rest = (rest / freq_base) if freq_base else 0.0
+            un_rest = (rest / day_base_freq) if day_base_freq else 0.0
             wsum = float(sum(weights)) or 1.0
             for k, add in zip(keys, shares):
                 acc = per.setdefault(k, [0, 0, 0, 0])   # дня у креатива могло не быть вовсе
@@ -339,7 +344,7 @@ def build(db: Session, campaign_id: int, date_from: Optional[date] = None,
                 if un_rest:
                     acc[2] += un_rest * part
         ck = (pv[1] + rest * settings["ctr_base"] / 100) if model else (r["clicks"] or 0)
-        rest_un = rest / freq_base if freq_base else 0
+        rest_un = rest / day_base_freq if day_base_freq else 0
         un_model = pv[2] + rest_un
         un = with_real_uniques(un_model, sh, r["adfox_shows"] or 0, r["adfox_uniques"])
         if pv[2] > un:
@@ -404,7 +409,8 @@ def build(db: Session, campaign_id: int, date_from: Optional[date] = None,
               # колонки дней — до конца флайта, если период не задан (будущие дни пустые)
               "to_flight_end": date_to is None, "model": model,
               "days_to": per_["days_to"], "group": group,
-              "mp_freq": mp_freq},                                # потолок частоты для охвата недели (17.11.2026)
+              "mp_freq": mp_freq,                                  # текущая частота МП (для дней без фиксации)
+              "day_mp_freq": day_freq},                            # частота МП на дату — потолок недели (07.12.2026)
         totals={"shows": shows, "clicks": clicks,
                 "ctr": round(clicks / shows * 100, 2) if shows else None,
                 "plan": plan, "done_pct": round(shows / plan * 100, 1) if plan else None},

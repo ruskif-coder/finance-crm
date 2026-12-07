@@ -91,13 +91,23 @@ def closed_at(db: Session, m) -> Optional[datetime]:
          WHERE e.state = 'подписан' AND (a.master_deal_id = :m OR u.master_deal_id = :m)"""), {"m": m.id}).scalar()
 
 
-def sync(db: Session, m) -> bool:
-    """После отметки документа: все выставлены — пакет из «выставления» уходит в «ждём оплату». True — статус сменился."""
-    from app.master_deal.status import ISSUE, WAIT_PAY
-    if m.status != ISSUE or not state(db, m)["all_sent"]:
-        return False
-    m.status, m.updated_at = WAIT_PAY, datetime.utcnow()
-    return True
+def sync(db: Session, m, user=None) -> bool:
+    """После отметки документа: все ушли — в «ждём контрагента» (ЭДО) или «ждём сканы» (бумага); подписаны все —
+    в «ждём оплату», а если и оплачено — в архив. Порядок проверок не фиксирован: оплата могла прийти раньше подписи."""
+    from app.master_deal import status as ST
+    st = state(db, m)
+    if m.status == ST.ISSUE and st["all_sent"]:
+        m.status = ST.WAIT_SCANS if ST.is_paper(db, m) else ST.WAIT_CONTRACTOR
+        m.updated_at = datetime.utcnow()
+        return True
+    if m.status in (ST.WAIT_CONTRACTOR, ST.WAIT_SCANS, ST.WAIT_PAY) and st["all_signed"]:
+        if ST.all_paid(db, m):
+            return ST.archive_if_ready(db, m, user)      # архив и сделки за пакетом — в одном месте
+        if m.status == ST.WAIT_PAY:
+            return False
+        m.status, m.updated_at = ST.WAIT_PAY, datetime.utcnow()
+        return True
+    return False
 
 
 def required_scans(db: Session, m) -> list:
@@ -126,12 +136,12 @@ def find_doc(db: Session, m, annex_id: Optional[int], upd_no: Optional[int]):
 def mark_doc(db: Session, m, doc, state: str, user, reason: Optional[str] = None) -> bool:
     """Отметка подписи документа пакета. УПД — только когда комплекты пришли из 1С («выставление» и дальше): раньше их нет.
     Возвращает True, если пакет от этого сменил статус (все выставлены → «ждём оплату»)."""
-    from app.master_deal.status import ISSUE, WAIT_PAY, WAIT_SCANS
-    if not DS.is_annex(doc) and m.status not in (ISSUE, WAIT_PAY, WAIT_SCANS):
+    from app.master_deal.status import ISSUE, WAIT_CONTRACTOR, WAIT_PAY, WAIT_SCANS
+    if not DS.is_annex(doc) and m.status not in (ISSUE, WAIT_CONTRACTOR, WAIT_PAY, WAIT_SCANS):
         raise DS.SignError(409, "УПД выставляют клиенту после получения документов из 1С — на «выставлении»")
     DS.mark(db, doc, state, user, reason=reason)
     db.flush()
-    return sync(db, m)
+    return sync(db, m, user)
 
 
 def send_docs(db: Session, m, docs_: list, on: bool, user, state: str = DS.SENT, reason: Optional[str] = None) -> bool:
@@ -151,4 +161,4 @@ def send_docs(db: Session, m, docs_: list, on: bool, user, state: str = DS.SENT,
         elif not on:
             DS.unsend(db, d, user)
     db.flush()
-    return sync(db, m) if on and state == DS.SENT else False
+    return sync(db, m, user) if on and state == DS.SENT else False

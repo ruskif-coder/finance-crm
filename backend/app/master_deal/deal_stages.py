@@ -12,10 +12,10 @@
 from sqlalchemy.orm import Session
 
 from app.sales import stage_slots as SS
-from app.master_deal.status import AGREE, ARCHIVE, DRAFT, ISSUE, WAIT_1C, WAIT_PAY, WAIT_SCANS
+from app.master_deal.status import AGREE, ARCHIVE, DRAFT, ISSUE, WAIT_1C, WAIT_CONTRACTOR, WAIT_PAY, WAIT_SCANS
 
 STAGE = {DRAFT: SS.DS_PREP, AGREE: SS.DS_AGREE, WAIT_1C: SS.CLOSING, ISSUE: SS.EDO,
-         WAIT_PAY: SS.PAY, WAIT_SCANS: SS.PAY, ARCHIVE: SS.ARCHIVE}
+         WAIT_CONTRACTOR: SS.PAY, WAIT_PAY: SS.PAY, WAIT_SCANS: SS.PAY, ARCHIVE: SS.ARCHIVE}
 OWNED = set(STAGE.values())          # стадии ДО, на которых сделкой управляет пакет
 REASON = "мастер-сделка {code}: {status}"
 

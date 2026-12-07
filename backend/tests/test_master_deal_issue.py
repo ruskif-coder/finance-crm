@@ -32,87 +32,100 @@ class _U:
 
 @pytest.fixture(autouse=True)
 def env(monkeypatch):
-    st = {"docs": [_d("выставлен", "ДС № 2"), _d(None, "УПД № 1")], "sent_at": None}
+    st = {"docs": [_d("выставлен", "ДС № 2"), _d(None, "УПД № 1")], "sent_at": None, "paid": False}
     monkeypatch.setattr(ST, "channel_of", lambda db, m: m.channel)
     monkeypatch.setattr(IS, "docs", lambda db, m: st["docs"])
     monkeypatch.setattr(IS, "doc_label", lambda d: d.label)
     monkeypatch.setattr(IS, "last_sent_at", lambda db, m: st["sent_at"])
     monkeypatch.setattr(IS, "due_days", lambda db: 30)
+    monkeypatch.setattr(ST, "all_paid", lambda db, m: st["paid"])
     return st
 
 
-def test_pack_goes_to_payment_by_itself_when_every_doc_is_out(env):
+def test_pack_goes_to_contactor_by_itself_when_every_doc_is_out(env):
     m = _M()
     assert IS.sync(None, m) is False and m.status == "выставление", "УПД ещё не выставлен"
     env["docs"][1].sign_state = "выставлен"
+    assert IS.sync(None, m) is True and m.status == "ждём контрагента"
+    # подпись собрана, денег нет — «ждём оплату»; деньги пришли — архив
+    for d in env["docs"]:
+        d.sign_state = "подписан"
     assert IS.sync(None, m) is True and m.status == "ждём оплату"
+    env["paid"] = True
+    assert IS.sync(None, m) is True and m.status == "архив"
 
 
 def test_rejected_doc_holds_the_pack(env):
     env["docs"][1].sign_state = "отклонён"
     m = _M()
-    assert IS.sync(None, m) is False
+    assert IS.sync(None, m) is False and m.status == "выставление"
+    assert "УПД № 1" in ST.todo(None, m)["text"], "отказ виден в «что нужно сейчас»"
     with pytest.raises(ST.StatusError) as e:
-        ST.move(None, m, "ждём оплату", _U())
-    assert "УПД № 1" in e.value.message
+        ST.move(None, m, "ждём контрагента", _U())
+    assert e.value.status == 409 and "система" in e.value.message
 
 
-def test_archive_needs_every_doc_signed(env):
+def test_archive_needs_every_doc_signed_and_paid(env):
     env["docs"] = [_d("подписан", "ДС № 2"), _d("выставлен", "УПД № 1")]
     m = _M("ждём оплату")
-    with pytest.raises(ST.StatusError) as e:
-        ST.move(None, m, "архив", _U())
-    assert "УПД № 1" in e.value.message and "ДС № 2" not in e.value.message
+    assert ST.archive_if_ready(None, m) is False
     env["docs"][1].sign_state = "подписан"
-    ST.move(None, m, "архив", _U())
-    assert m.status == "архив"
+    assert ST.archive_if_ready(None, m) is False, "подпись есть, оплаты нет"
+    env["paid"] = True
+    assert ST.archive_if_ready(None, m) is True and m.status == "архив"
 
 
-def test_paper_still_goes_through_paid_and_waiting_for_signed(env):
+def test_archive_also_moves_deal_stages(env, monkeypatch):
+    """Статус «архив» без движения сделок оставлял их на «Оплате» (найдено 04.12.2026)."""
+    env["docs"] = [_d("подписан", "ДС № 2")]
+    env["paid"] = True
+    calls = []
+    from app.master_deal import deal_stages as DST
+    monkeypatch.setattr(DST, "align", lambda db, m, u: calls.append((db, m, u)) or {})
+    m = _M("ждём оплату")
+    assert ST.archive_if_ready(object(), m, user="u") is True
+    assert calls and calls[0][2] == "u"
+
+
+def test_paper_goes_through_scans_then_payment(env):
     env["docs"] = [_d("выставлен", "ДС № 2", "бумага")]
-    m = _M("ждём оплату", channel="бумага")
-    assert ST.sequence(None, m)[-3:] == ("ждём оплату", "ждём сканы", "архив")
-    ST.move(None, m, "ждём сканы", _U())
-    with pytest.raises(ST.StatusError):
-        ST.move(None, m, "архив", _U())
-
-
-def test_no_docs_no_archive(env):
-    env["docs"] = []
-    with pytest.raises(ST.StatusError):
-        ST.move(None, _M("ждём оплату"), "архив", _U())
+    m = _M("ждём сканы", channel="бумага")
+    assert ST.sequence(None, m)[-3:] == ("ждём сканы", "ждём оплату", "архив")
+    env["docs"][0].sign_state = "подписан"
+    assert IS.sync(None, m) is True and m.status == "ждём оплату"
 
 
 @pytest.mark.parametrize("docs,status,text,tone", [
     ([("выставлен", "ДС № 2"), (None, "УПД № 1")], "выставление", "отправить клиенту в Диадок · осталось 1 из 2", "info"),
     ([("согласован", "ДС № 2"), (None, "УПД № 1"), (None, "УПД № 2")], "выставление", "отправить клиенту в Диадок · 3 документа", "info"),
     ([("выставлен", "ДС № 2"), ("отклонён", "УПД № 1")], "выставление", "клиент отклонил: УПД № 1", "bad"),
-    ([("подписан", "ДС № 2"), ("отклонён", "УПД № 1")], "ждём оплату", "клиент отклонил: УПД № 1", "bad"),
+    ([("подписан", "ДС № 2"), ("отклонён", "УПД № 1")], "ждём контрагента", "клиент отклонил: УПД № 1", "bad"),
+    ([("подписан", "ДС № 2"), ("выставлен", "УПД № 1")], "ждём контрагента", "ждём подпись клиента · не хватает 1", "warn"),
     ([("подписан", "ДС № 2"), ("выставлен", "УПД № 1")], "ждём оплату", "ждём оплату", "info"),
-    ([("подписан", "ДС № 2"), ("выставлен", "УПД № 1")], "ждём сканы", "ждём подписанных · не хватает 1", "warn"),
-    ([("подписан", "ДС № 2")], "ждём сканы", "всё подписано — закрыть пакет", "info"),
+    ([("подписан", "ДС № 2"), ("выставлен", "УПД № 1")], "ждём сканы", "ждём сканы · не хватает 1", "warn"),
+    ([("подписан", "ДС № 2")], "ждём сканы", "всё подписано — ждём оплату", "info"),
 ])
 def test_todo(env, docs, status, text, tone):
-    env["docs"] = [_d(s, lab) for s, lab in docs]
-    t = ST.todo(None, _M(status))
+    paper = status == "ждём сканы"
+    env["docs"] = [_d(s, lab, "бумага" if paper else "ЭДО") for s, lab in docs]
+    t = ST.todo(None, _M(status, "бумага" if paper else "ЭДО"))
     assert (t["text"], t["tone"]) == (text, tone)
 
 
 def test_waiting_for_signed_turns_red_after_due_days(env):
-    env["docs"] = [_d("выставлен", "ДС № 2")]
+    env["docs"] = [_d("выставлен", "ДС № 2", "бумага")]
     env["sent_at"] = datetime.utcnow() - timedelta(days=31)
-    assert ST.todo(None, _M("ждём сканы"))["tone"] == "bad"
+    assert ST.todo(None, _M("ждём сканы", "бумага"))["tone"] == "bad"
 
 
 @pytest.mark.parametrize("status,channel,signed,want", [
     ("выставление", "ЭДО", False, "send"),
     ("выставление", "бумага", False, "docs"),
     ("выставление", None, False, "contract"),
-    ("ждём оплату", "бумага", False, "paid"),
+    ("ждём контрагента", "ЭДО", False, "docs"),
     ("ждём оплату", "ЭДО", False, "docs"),
-    ("ждём оплату", "ЭДО", True, "archive"),
     ("ждём сканы", "бумага", False, "docs"),
-    ("ждём сканы", "бумага", True, "archive"),
+    ("архив", "ЭДО", True, None),
 ])
 def test_row_step(env, status, channel, signed, want):
     env["docs"] = [_d("подписан" if signed else "выставлен", "ДС № 2", channel or "ЭДО")]

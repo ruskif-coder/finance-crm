@@ -52,6 +52,18 @@ function ScanTail({ scan, onScan, onPick, what }) {
   )
 }
 
+/** XML УПД из 1С — хвостом у кнопки «УПД»: отдельная кнопка не влезала в строку и ломала вёрстку (04.12.2026). */
+function XmlTail({ file, onXml, title }) {
+  const base = { display: 'inline-flex', alignItems: 'center', padding: '0 7px', fontFamily: MONO, fontSize: 9, fontWeight: 700,
+    letterSpacing: '.04em', whiteSpace: 'nowrap', cursor: file ? 'pointer' : 'default' }
+  return (
+    <span data-noexp title={file ? title : `${title}: файла нет — конверт не соберётся`}
+      onClick={file ? onXml : undefined}
+      style={{ ...base, borderLeft: '1px solid var(--border-card)', background: file ? 'var(--bg-card)' : 'var(--bg-subtle)',
+        color: file ? 'var(--text-secondary)' : 'var(--text-disabled)' }}>xml</span>
+  )
+}
+
 function Doc({ label, num, ready, title, onClick, tail }) {
   return (
     <span style={{ display: 'inline-flex', height: 24, border: `1px solid ${ready ? 'var(--border-card)' : 'var(--border-inner)'}`, borderRadius: 7, overflow: 'hidden',
@@ -67,8 +79,9 @@ function Doc({ label, num, ready, title, onClick, tail }) {
   )
 }
 
-function KitRow({ k, i, code, onPick, setErr, canEdit, onDone, mode }) {
+function KitRow({ k, i, code, onPick, setErr, canEdit, onDone, mode, reports }) {
   const s = k.sign?.state || 'upd'
+  const hasReport = (reports || []).some(r => r.filename && (k.deals || []).includes(r.deal_code))
   return (
     <div style={{ ...GRID, padding: '5px 10px', borderTop: '1px solid var(--border-row)', minWidth: 0 }}>
       <span style={TITLE_CELL}>
@@ -93,13 +106,17 @@ function KitRow({ k, i, code, onPick, setErr, canEdit, onDone, mode }) {
         <span data-noexp style={{ display: 'flex', gap: 5, justifyContent: 'flex-end', flexWrap: 'nowrap', whiteSpace: 'nowrap' }}>
           {/* PDF из 1С — тот же файл, что в карточке пакета (до 12.11.2026 у этих кнопок не было клика) */}
           <Doc label="Счёт" num={k.invoice_no} ready={!!k.onec_files?.invoice} onClick={() => downloadScan(code, k.onec_files.invoice, setErr)}
-            title={k.onec_files?.invoice ? `Счёт${k.invoice_no ? ` № ${k.invoice_no}` : ''} · скачать PDF из 1С` : 'PDF счёта из 1С не загружен'} />
+            title={k.onec_files?.invoice ? `Счёт${k.invoice_no ? ` № ${k.invoice_no}` : ''} · скачать PDF из 1С` : 'PDF счёта из 1С не загружен'}
+            tail={k.invoice_no ? <XmlTail file title="XML счёта для Диадока по формату ФНС"
+              onXml={() => downloadFile(`/master-deals/${code}/upd/${k.upd_no}/invoice-xml`, null, setErr)} /> : null} />
           <Doc label="УПД" num={k.upd_doc_no} ready={!!k.onec_files?.upd} onClick={() => downloadScan(code, k.onec_files.upd, setErr)}
             title={k.onec_files?.upd ? `УПД${k.upd_doc_no ? ` № ${k.upd_doc_no}` : ''} · скачать PDF из 1С` : 'PDF УПД из 1С не загружен'}
-            tail={scanOpen(k) ? <ScanTail scan={k.scan} what="УПД" onScan={() => downloadScan(code, k.scan, setErr)} onPick={() => onPick(`u${k.upd_no}`)} /> : null} />
-          {!!k.invoice_no && <Doc label="Счёт xml" ready onClick={() => downloadFile(`/master-deals/${code}/upd/${k.upd_no}/invoice-xml`, null, setErr)}
-            title="XML счёта для Диадока по формату ФНС: Диадок заполнит карточку счёта сам" />}
-          <Doc label="Отчёт" ready={false} title="Отчёт из 1С в систему пока не загружается" />
+            tail={<>
+              <XmlTail file={k.onec_files?.xml} title="XML УПД из 1С — вложение конверта ЭДО"
+                onXml={() => downloadScan(code, k.onec_files.xml, setErr)} />
+              {scanOpen(k) ? <ScanTail scan={k.scan} what="УПД" onScan={() => downloadScan(code, k.scan, setErr)} onPick={() => onPick(`u${k.upd_no}`)} /> : null}
+            </>} />
+          <Doc label="Отчёт" ready={!!hasReport} title={hasReport ? 'Отчёт по РК приложен в карточке сделки — в конверте' : 'Отчёта нет: приложите его в карточке сделки'} />
           {/* отметка отправки — последней справа (владелец 12.11.2026) */}
           {canEdit && mode === 'send' && <SendButton code={code} target={{ upd_no: k.upd_no }} sign={k.sign} label={`комплект ${i}`} onDone={onDone} setErr={setErr} />}
         </span>
@@ -110,7 +127,7 @@ function KitRow({ k, i, code, onPick, setErr, canEdit, onDone, mode }) {
   )
 }
 
-function Pack({ d, kitStart, status, canEdit, code, onPick, setErr, onDone, mode, onView }) {
+function Pack({ d, kitStart, status, canEdit, code, onPick, setErr, onDone, mode, onView, reports }) {
   const edit = canEdit && EDIT_STATUSES.has(status)
   const extra = d.kind === 'extra'
   return (
@@ -159,7 +176,24 @@ function Pack({ d, kitStart, status, canEdit, code, onPick, setErr, onDone, mode
           {canEdit && mode !== 'send' && <SignActions code={code} target={{ annex_id: d.annex_id }} sign={d.sign} onDone={onDone} setErr={setErr} small stack />}
         </span>
       </div>
-      {d.kits.map((k, j) => <KitRow key={k.upd_no} k={k} i={kitStart + j} code={code} onPick={onPick} setErr={setErr} canEdit={canEdit} onDone={onDone} mode={mode} />)}
+      {d.kits.map((k, j) => <KitRow key={k.upd_no} k={k} i={kitStart + j} code={code} onPick={onPick} setErr={setErr} canEdit={canEdit} onDone={onDone} mode={mode} reports={reports} />)}
+    </div>
+  )
+}
+
+function Reports({ reports, setErr }) {
+  const list = (reports || []).filter(r => r.filename)
+  if (!list.length) return null
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '7px 10px', maxWidth: 1120,
+      border: '1px dashed var(--border-card)', borderRadius: 10 }}>
+      <span style={{ fontFamily: MONO, fontSize: 9, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--text-faint)' }}>
+        Отчёты в ЭДО
+      </span>
+      {list.map(r => (
+        <Doc key={r.deal_id} label={`Отчёт · ${r.deal_code}`} ready title={`${r.filename} · скачать`}
+          onClick={() => downloadFile(`/sales/deals/${r.deal_id}/files/report/download`, null, setErr)} />
+      ))}
     </div>
   )
 }
@@ -176,8 +210,9 @@ export default function PackDocs({ m, canEdit, onPick, setErr, onDone }) {
       {m.docs.ds.map(d => {
         const s = start
         start += d.kits.length
-        return <Pack key={d.annex_id} d={d} kitStart={s} status={m.status} canEdit={canEdit} code={m.code} onPick={onPick} setErr={setErr} onDone={onDone} mode={mode} onView={mayView ? setView : null} />
+        return <Pack key={d.annex_id} d={d} kitStart={s} status={m.status} canEdit={canEdit} code={m.code} onPick={onPick} setErr={setErr} onDone={onDone} mode={mode} onView={mayView ? setView : null} reports={m.docs.reports} />
       })}
+      {!m.docs.paper && <Reports reports={m.docs.reports} setErr={setErr} />}
       {view && <DsViewer annexId={view.annex_id} title={shortAnnexNumber(view.number)} onClose={() => setView(null)} onError={setErr} />}
     </div>
   )

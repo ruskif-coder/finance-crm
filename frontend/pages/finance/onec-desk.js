@@ -40,7 +40,7 @@ function RedoModal({ req, onSave, onClose }) {
     try { await onSave(reason.trim()); onClose() }
     catch (e) { setErr(errText(e, 'Не удалось вернуть на переделку')) } finally { setBusy(false) }
   }
-  const later = ['выставление', 'ждём оплату', 'ждём сканы', 'архив'].includes(req.master_status)
+  const later = ['выставление', 'ждём контрагента', 'ждём оплату', 'ждём сканы', 'архив'].includes(req.master_status)
   return (
     <Modal title={`Вернуть на переделку · ${req.code}`} width={520} onClose={onClose}
       footer={<>

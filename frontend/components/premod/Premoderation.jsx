@@ -77,13 +77,15 @@ export default function Premoderation({ data, onDecide, onBulkApprove, onOpenSna
   const approve = async () => { if (!decidable || !v.nChecked) return;
     const body = { verdict: 'approved', request_ids: p.requests.filter(r => ck[r.uuid]).map(r => r.uuid), repeat: !!(p.same_creative || p.prev) };
     let d; try { d = await onDecide(p.id, body); } catch (e) { say(e.message); return; } apply(p.id, 'approved', d); const nx = nextAfter(p.id); setSel(nx || p.id);
-    say(`Одобрено ${v.nChecked} из ${p.requests.length} · ${adv.short} ${p.size || p.size_guess}${nx ? ' — открыт следующий' : ''}`); };
+    const send = d?.sent ? ' · отправлено в SSP' : d?.send_errors?.length ? ` · SSP: ${String(d.send_errors[0].error).slice(0, 80)}` : '';
+    say(`Одобрено ${v.nChecked} из ${p.requests.length} · ${adv.short} ${p.size || p.size_guess}${send}${nx ? ' — открыт следующий' : ''}`); };
   const decline = async () => { if (!rej.code) return;
     const reason = data.reasons.flatMap(g => g.items).find(x => x.code === rej.code);
     const body = { verdict: 'declined', request_ids: p.requests.filter(r => ck[r.uuid]).map(r => r.uuid), reason_code: rej.code, comment: rej.comment.trim(), repeat: !!(p.same_creative || p.prev) };
     let d; try { d = await onDecide(p.id, body); } catch (e) { say(e.message); return; }
     apply(p.id, 'declined', { ...d, reason: reason.label }); setRej({ open: false, code: '', comment: '' }); const nx = nextAfter(p.id); setSel(nx || p.id);
-    say(`Отклонено · ${adv.short} ${p.size || p.size_guess}${nx ? ' — открыт следующий' : ''}`); };
+    const send = d?.sent ? ' · отправлено в SSP' : d?.send_errors?.length ? ` · SSP: ${String(d.send_errors[0].error).slice(0, 80)}` : '';
+    say(`Отклонено${send} · ${adv.short} ${p.size || p.size_guess}${nx ? ' — открыт следующий' : ''}`); };
   const groupClean = p ? pkgs.filter(x => x.advertiser === p.advertiser && x.status === 'wait' && isClean(x, A[x.advertiser])) : [];
   const bulk = async ids => { if (!ids.length || !data.can_decide) return 0;
     let ds; try { ds = await onBulkApprove(ids); } catch (e) { say(e.message); return 0; }
@@ -117,12 +119,12 @@ export default function Premoderation({ data, onDecide, onBulkApprove, onOpenSna
           <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <span style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em' }}>Премодерация</span>
-              <Chip tone="warn" title="Решения сохраняются только у нас, в SSP не отправляются" style={{ fontSize: 12, padding: '3px 9px' }}>демо</Chip>
+              <Chip tone="warn" title={data.write_enabled ? 'Решения уходят в SSP при включённой записи' : 'Решения сохраняются только у нас, в SSP не отправляются'} style={{ fontSize: 12, padding: '3px 9px' }}>{data.write_enabled ? 'SSP' : 'демо'}</Chip>
               <span title={sy.error ? `Крон app.premod.sync: ${sy.error.message}. Очередь может быть неполной.` : `Последний запуск: забрано ${sy.fetched}, новых ${sy.new}`}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 9px', borderRadius: 8, background: sy.error ? 'var(--danger-tint)' : 'var(--bg-card)', color: sy.error ? 'var(--danger-fg)' : 'var(--text-muted)', fontFamily: MONO, fontSize: 11.5, fontWeight: 700 }}>
                 <Dot c={sy.error ? 'var(--danger)' : 'var(--income)'} />{sy.error ? `синхронизация не прошла ${msk(sy.error.at).hm} · данные на ${msk(sy.last_at).hm}` : `синхронизация ${msk(sy.last_at).hm} · обновить вручную`}</span>
             </span>
-            <span style={{ fontFamily: MONO, fontSize: 10.5, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>креативы SSP пакетами · очередь забирается кнопкой «Обновить» · решения в SSP не отправляются</span>
+            <span style={{ fontFamily: MONO, fontSize: 10.5, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>креативы SSP пакетами · очередь забирается кнопкой «Обновить» · {data.write_enabled ? 'решения уходят в SSP' : 'решения в SSP не отправляются'}</span>
           </span>
           <span role="tablist" style={{ display: 'inline-flex', gap: 6, marginLeft: 18 }}>
             {FILTERS.map(([k, label, tone]) => { const on = filter === k, n = pkgs.filter(x => inFilter(x, k) && passSsp(x)).length;

@@ -32,6 +32,8 @@ router = APIRouter()
 # Область видимости — от реестра сделок: «свои» видят пакеты, где есть их сделка.
 MD_VIEW = require_permission("master_deals", "view")
 MD_EDIT = require_permission("master_deals", "edit")
+MD_SIGN = require_permission("master_deals_sign", "edit")           # отметки подписи и отправка — финансы (04.12.2026)
+MD_SIGN_VIEW = require_permission("master_deals_sign", "view")
 MD_REVERT = require_permission("master_deals_revert", "edit")      # возврат стадии (12.11.2026)
 
 
@@ -581,6 +583,44 @@ def master_upd_basis(code: str, upd_no: int, payload: BasisIn, db: Session = Dep
 
 # ── выставление: ЭДО / бумага, сканы ──────────────────────────────────────────────────────────────
 
+@router.get("/{code}/edo/preview")
+def master_edo_preview(code: str, db: Session = Depends(get_db), user: User = Depends(MD_SIGN_VIEW)):
+    """Что уйдёт в ЭДО по пакету: ДС, комплекты, отчёты сделок, получатель и причины, почему нельзя. Ничего не пишет."""
+    from app.edo import service as EDO
+    return EDO.envelope(db, _master_ro(db, code, user))
+
+
+@router.post("/{code}/edo/draft")
+def master_edo_draft(code: str, db: Session = Depends(get_db), user: User = Depends(MD_SIGN)):
+    """Собрать локальный черновик конверта: документы и хэши, без Диадока. Один черновик на пакет."""
+    from app.edo import service as EDO
+    m = _master_rw(db, code, user)
+    try:
+        out = EDO.create_draft(db, m, user)
+        db.commit()
+        from app.edo.client import config as edo_config
+        if edo_config()["configured"]:
+            out = EDO.upload_draft(db, m, user)
+            db.commit()
+    except EDO.EdoBuildError as e:
+        EDO.discard_draft(db, m)       # старый черновик больше не соответствует документам
+        db.commit()
+        raise HTTPException(409, "; ".join(e.errors))
+    except Exception as e:             # сеть/Диадок: локальный черновик уже сохранён, его можно пересобрать
+        db.commit()
+        raise HTTPException(502, f"Черновик не выгружен в Диадок: {e}")
+    return out
+
+
+@router.delete("/{code}/edo/draft")
+def master_edo_draft_discard(code: str, db: Session = Depends(get_db), user: User = Depends(MD_SIGN)):
+    from app.edo import service as EDO
+    m = _master_rw(db, code, user)
+    done = EDO.discard_draft(db, m)
+    db.commit()
+    return {"ok": done}
+
+
 class DocSignIn(BaseModel):
     annex_id: Optional[int] = None                       # один ДС пакета …
     upd_no: Optional[int] = None                         # … или один УПД
@@ -589,7 +629,7 @@ class DocSignIn(BaseModel):
 
 
 @router.post("/{code}/doc-sign")
-def master_doc_sign(code: str, payload: DocSignIn, db: Session = Depends(get_db), user: User = Depends(MD_EDIT)):
+def master_doc_sign(code: str, payload: DocSignIn, db: Session = Depends(get_db), user: User = Depends(MD_SIGN)):
     """Отметка подписи ОДНОГО документа пакета (02.11.2026): клиент может отказать в подписи одного документа, поэтому
     отметки — у документа, а не у пакета. Все выставлены — пакет сам уходит в «ждём оплату»."""
     from app.master_deal import doc_sign as DSG
@@ -624,7 +664,7 @@ class SentIn(BaseModel):
 
 
 @router.post("/{code}/sent")
-def master_sent(code: str, payload: SentIn, db: Session = Depends(get_db), user: User = Depends(MD_EDIT)):
+def master_sent(code: str, payload: SentIn, db: Session = Depends(get_db), user: User = Depends(MD_SIGN)):
     """Отметки отправки клиенту по нескольким документам сразу (реестр v3, 12.11.2026): главная кнопка полосы — «отправил все»,
     «отменить» у документа — снять ошибочную. Отправлено всё — пакет сам уходит в «ждём оплату»."""
     from app.master_deal import doc_sign as DSG
@@ -652,7 +692,7 @@ def master_sent(code: str, payload: SentIn, db: Session = Depends(get_db), user:
 
 @router.post("/{code}/files")
 async def master_file_upload(code: str, file: UploadFile = File(...), annex_id: Optional[int] = Form(None),
-                             upd_no: Optional[int] = Form(None), db: Session = Depends(get_db), user: User = Depends(MD_EDIT)):
+                       upd_no: Optional[int] = Form(None), db: Session = Depends(get_db), user: User = Depends(MD_SIGN)):
     """Скан подписанного документа — к ОДНОМУ ДС (annex_id) или ОДНОМУ УПД (upd_no); повторная загрузка заменяет скан."""
     from app.files_safe import remove_upload
     content = await file.read()
@@ -716,7 +756,7 @@ def master_file_download(code: str, file_id: int, db: Session = Depends(get_db),
 
 
 @router.delete("/{code}/files/{file_id}")
-def master_file_delete(code: str, file_id: int, db: Session = Depends(get_db), user: User = Depends(MD_EDIT)):
+def master_file_delete(code: str, file_id: int, db: Session = Depends(get_db), user: User = Depends(MD_SIGN)):
     """Убрать скан. Без скана хоть одного документа бумажные документы снова открыты."""
     from app.files_safe import remove_upload
     m = _master_rw(db, code, user)

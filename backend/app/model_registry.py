@@ -17,6 +17,7 @@ import app.legal.models  # noqa: F401
 import app.signers.models  # noqa: F401
 import app.final_recon.models  # noqa: F401
 import app.master_deal.models  # noqa: F401
+import app.edo.models  # noqa: F401
 import app.backlog_models  # noqa: F401
 import app.bugs.models  # noqa: F401
 import app.cabinet.models  # noqa: F401

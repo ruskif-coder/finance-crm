@@ -115,8 +115,12 @@ def send(db: Session, publisher_id: int, period: str, user, today: Optional[date
     if row is None:
         raise ReconError(404, "У площадки нет размещений за этот месяц")
     if row["status"] != B.READY:
+        if row["status"] != B.WAIT:
+            raise ReconError(409, "Сверка уже отправлена")
+        # Причина вместо «ждите непонятно чего» (владелец 04.12.2026): что именно не окончено и почему.
+        why = "; ".join(f"{k} — {v}" for k, v in (row.get("open_status") or {}).items())
         raise ReconError(409, "Сверку можно отправить, когда окончены все кампании площадки за месяц"
-                         if row["status"] == B.WAIT else "Сверка уже отправлена")
+                              + (f" (не окончено: {why})" if why else ""))
     req = PublisherRequest(kind="сверка", publisher_id=publisher_id, period=period,
                            due_at=add_workdays(today, ANSWER_WORKDAYS), sent_by=user.name or user.email)
     db.add(req)

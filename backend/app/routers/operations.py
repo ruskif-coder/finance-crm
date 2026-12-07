@@ -856,6 +856,11 @@ def update_operation(
     # правка может увести операцию из отчётов, ничего не «сломав» на вид.
     _assert_operation_valid(operation)
 
+    # Оплата комплекта закрывает пакет: обе проверки (подпись + оплата) — архив ставится сам (04.12.2026).
+    if operation.master_deal_upd_id and operation.status == "ОПЛАЧЕНО":
+        from app.master_deal import status as MST
+        MST.archive_for_kit(db, operation.master_deal_upd_id, current_user)
+
     # Коммит — журналом ниже: правка и запись о ней одной записью (аудит 13.11.2026)
     # В журнал — тоже итоговые значения: иначе частичная правка запишет нули,
     # которых в операции нет.
@@ -973,6 +978,14 @@ def bulk_update_operations(
             raise HTTPException(
                 status_code=400,
                 detail=f"Операция #{operation.id}: {problem} Ничего не изменено.")
+
+    # Массовая оплата комплектов тоже закрывает пакет: обе проверки — и архив сам (04.12.2026).
+    if fields.get("status") == "ОПЛАЧЕНО":
+        from app.master_deal import status as MST
+        for operation in operations:
+            if operation.master_deal_upd_id:
+                MST.archive_for_kit(db, operation.master_deal_upd_id, current_user)
+
     db.commit()
 
     changed_desc = ", ".join(f"{k}={v}" for k, v in fields.items())
@@ -1889,6 +1902,7 @@ async def import_apply(
     confirmed = set(payload.confirmed_keys)
     inserted = updated = skipped = 0
     new_articles = []          # какие статьи файл завёл — покажем человеку
+    touched_kits = set()       # оплаченные комплекты, у которых файл поменял статус — проверить архив
 
     problems = []
     for n, row in enumerate(cached['rows'], start=1):
@@ -1924,6 +1938,10 @@ async def import_apply(
             if problem:
                 problems.append(f"строка {n}: {problem}")
                 continue
+            if op.parent_operation_id and op.status == "ОПЛАЧЕНО":
+                root = db.get(Operation, op.parent_operation_id)     # часть цепочки: комплект живёт у корня
+                if root is not None and root.master_deal_upd_id:
+                    touched_kits.add(root.master_deal_upd_id)
             db.add(op)
             inserted += 1
 
@@ -1962,6 +1980,8 @@ async def import_apply(
             # вручную добавленную в приложении.
             if data.get('document_link'):
                 existing.document_link = _validate_link(data['document_link'], raise_on_bad=False)
+            if existing.master_deal_upd_id and data['status'] == 'ОПЛАЧЕНО':
+                touched_kits.add(existing.master_deal_upd_id)
             # Правку существующей строки проверяем ТОЖЕ: файл может увести годную
             # операцию в негодное состояние — стереть статью, подменить статус.
             problem = _operation_problem(existing)
@@ -1979,6 +1999,10 @@ async def import_apply(
         db.rollback()
         IMPORT_SYNC_CACHE[payload.import_id] = claimed      # строки негодны — разбор остаётся, файл не грузить заново
         raise
+    if touched_kits:
+        from app.master_deal import status as MST
+        for kit_id in touched_kits:
+            MST.archive_for_kit(db, kit_id, current_user)
     db.commit()
 
     # ЖУРНАЛ ДЕЙСТВИЙ. Массовая запись денег — единственный путь в системе, который его

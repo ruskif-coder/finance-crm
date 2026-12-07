@@ -656,6 +656,32 @@ EOF
         echo "предрелизные дампы: удалил бы $PRE_N" >> $LOG
       fi
     fi
+    # Аплоады (почта, сканы) снимаются каждой уборкой и, когда ничего не менялось, ложатся БАЙТ В БАЙТ:
+    # за 28–30.11.2026 так легли три копии по 855 МБ (увидено 04.12.2026). Оставляем самый свежий из
+    # одинаковых, старые с тем же md5 удаляем. Сравнение по содержимому, а не по размеру: размер совпадает
+    # и у разных наборов, а лишний раз считаем хеш только у файлов этого каталога.
+    UPL=$(ls -1t "$BACKUPS_DIR"/uploads_*.tar.gz 2>/dev/null)
+    if [ -n "$UPL" ]; then
+      UPL_SEEN=""
+      UPL_DUP=""
+      UPL_N=0
+      for f in $UPL; do
+        h=$(md5sum "$f" 2>/dev/null | cut -d' ' -f1)
+        [ -n "$h" ] || continue
+        case " $UPL_SEEN " in
+          *" $h "*) UPL_DUP="$UPL_DUP $f"; UPL_N=$((UPL_N + 1)) ;;
+          *) UPL_SEEN="$UPL_SEEN $h" ;;
+        esac
+      done
+      if [ "$UPL_N" -gt 0 ]; then
+        if [ "$MODE" = "apply" ]; then
+          for f in $UPL_DUP; do rm -f "$f"; done
+          echo "аплоады: удалено одинаковых копий $UPL_N" >> $LOG
+        else
+          echo "аплоады: удалил бы одинаковых копий $UPL_N" >> $LOG
+        fi
+      fi
+    fi
     tail -n 3 $LOG
     ;;
 

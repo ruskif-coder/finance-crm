@@ -23,7 +23,10 @@ from app.premod.models import PremodPackage, PremodRequest
 
 log = logging.getLogger("premod.sync")
 UPLOADS_ROOT = "/app/uploads"
-_HTML5 = re.compile(r"<canvas\b|createjs|gsap|<video\b", re.I)
+_HTML5 = re.compile(r"<canvas\b|createjs|gsap|<video\b|yandexHTML5BannerApi|get-canvas-html5", re.I)
+# Яндекс-сборка HTML5 приходит без тега `<canvas`: контейнер создаётся скриптом, а в разметке видны
+# `yandexHTML5BannerApi` и `<base href="…/get-canvas-html5/…">`. До 07.12.2026 такой креатив
+# попадал в «прочее» — владелец обновил формат в SSP, а у нас он не показывался (пакет 105).
 
 
 def _ts(raw: Optional[str]) -> Optional[datetime]:
@@ -46,14 +49,17 @@ def kind_of(html: str) -> str:
 
 def _package(db: Session, html: str, stash, previous_id: Optional[int]) -> PremodPackage:
     h, kind = M.image_hash(html), kind_of(html)
+    size = M.size(html)
     text = None if kind == "статика" else M.visible_text(M.sanitize(html))
     pkg = db.query(PremodPackage).filter(PremodPackage.image_hash == h).first()
     if pkg:
-        pkg.kind, pkg.text = kind, text   # тот же хеш — та же разметка; обновляем, если правила разбора поменялись
+        # Тот же хеш — та же разметка. Доводим поля, если поменялись ПРАВИЛА разбора (07.12.2026:
+        # вид и размер пересчитались, а у старого пакета остались прежними — экран врал).
+        pkg.kind, pkg.text, pkg.size = kind, text, size
         return pkg
     info = M.ord_info(html) or {}
     token, _ = stash(UPLOADS_ROOT, M.sanitize(html))
-    pkg = PremodPackage(image_hash=h, size=M.size(html), kind=kind,
+    pkg = PremodPackage(image_hash=h, size=size, kind=kind,
                         advertiser_name=info.get("name") or None, advertiser_inn=info.get("inn") or None,
                         snapshot_token=token, text=text)
     prev = db.get(PremodPackage, previous_id) if previous_id else None
@@ -102,7 +108,9 @@ def sync(db: Session, *, fetch_list: Callable = ssp.fetch_list, fetch_markup: Ca
         if fresh:
             req = PremodRequest(ssp_uuid=uuid)
             db.add(req)
-        req.erid, req.crid = item.get("erid"), item.get("crid")
+        client = item.get("client_info") or {}
+        req.erid = item.get("erid") or (client.get("erid_id") if isinstance(client, dict) else None)
+        req.crid = item.get("crid") or (client.get("crid") if isinstance(client, dict) else None)
         req.ssp_publishers = [int(p) for p in item.get("publishers") or []]
         req.ssp_status = item.get("status")
         req.ssp_updated_at = updated

@@ -59,6 +59,7 @@ PATH_COLUMNS = [
     # Пропущенные хранилища (аудит 2.6.76, п. 1.17; живо в 2.7.0): их живые файлы экран показывал сиротами.
     ("creative_check", "file_path"),
     ("master_deal_files", "path"),
+    ("edo_attachments", "path"),               # доп. документы ЭДО (04.12.2026)
     ("bug_report_file", "rel_path"),
     ("publisher_request_file", "path"),     # вложения переписки сверки (2026-10-26)
 ]
@@ -608,7 +609,10 @@ def check_external_config():
             # Adfox (11.11.2026, `app/adfox`): ночной забор показов через API. Без токена факт Adfox снова только
             # ручной загрузкой «↑ ADFOX», и до неё экраны трафика показывают недокрут.
             ("ext_adfox", "Adfox", ("ADFOX_OAUTH_TOKEN",),
-             "Показы Adfox не заберутся ночью — до ручной загрузки на экранах трафика недокрут")):
+             "Показы Adfox не заберутся ночью — до ручной загрузки на экранах трафика недокрут"),
+            # ЭДО (04.12.2026, `app/edo`): выгрузка исходящих в Диадок. Без ключей конверт остаётся только собранным.
+            ("ext_edo", "Диадок", ("DIADOC_CLIENT_ID", "DIADOC_LOGIN", "DIADOC_PASSWORD", "DIADOC_BOX_ID"),
+             "Документы в ЭДО не выгрузить — останется ручной zip и отметки")):
         missing = [n for n in names if not (os.getenv(n) or "").strip()]
         out.append(_check(key, "Внешние связи", title,
                           "warn" if missing else "ok",

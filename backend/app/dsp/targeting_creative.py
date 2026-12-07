@@ -510,6 +510,12 @@ def _persist(db: Session, s: LaunchPrepCreativeSet, xxhash: str) -> str:
 # на середине.
 LIVE_DAYS = 2
 
+# Не чаще раза в 10 минут: каждое открытие дашборда трафика и сборки запуска «будило»
+# кампанию заново, и правки шли по 27–42 в день — каждая с риском таймаута на стороне DSP
+# (04.12.2026: 111 из 204 правок оборвались по ReadTimeout). Уже продлённое живёт: срок и
+# бюджет перечитываются из `getInfo` при следующем заходе, доливка считается от потраченного.
+WAKE_EVERY_MIN = 10
+
 
 def wake_campaign(db: Session, *, client: Optional[MsClient] = None) -> dict:
     """Продлить срок кампании нацеливания и запустить её — В МОМЕНТ ПОЛУЧЕНИЯ.
@@ -558,7 +564,10 @@ def wake_campaign(db: Session, *, client: Optional[MsClient] = None) -> dict:
     topped = _budget_topped_up(c, campaign, limits, start)
     extend = not end or end.date() < want_end
 
-    if extend or topped is not None:
+    # Возраст прошлой правки спрашиваем у журнала; у подменного клиента в тестах метода нет —
+    # тогда не троттлим (getattr, а не try/except: отсутствие метода это не сбой).
+    recent = getattr(c, "last_call_age_min", lambda *a: None)("Campaign.edit", campaign)
+    if (extend or topped is not None) and (recent is None or recent >= WAKE_EVERY_MIN):
         params = {"limits": topped if topped is not None else limits,
                   "date_end": (want_end if extend else end.date()).isoformat()}
         # Начало двигаем назад, только если оно в будущем: иначе кампания «запущена», а

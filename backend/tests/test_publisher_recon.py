@@ -10,6 +10,7 @@ from sqlalchemy import text
 
 import app.model_registry  # noqa: F401
 from app.database import SessionLocal
+from app.final_recon import flow as FL
 from app.main import app
 from app.publisher_recon import board as B
 from app.publisher_recon import service as S
@@ -216,6 +217,137 @@ def test_placement_closed_by_the_deal_not_by_dates():
     open_["deal_finished"] = False
     rows = B.assemble("2026-10", [open_], {}, MON)
     assert _row(rows, 1)["status"] == B.WAIT and _row(rows, 1)["open_status"] == {"в размещении": 1}
+
+
+def test_date_does_not_close_a_non_traffic_placement():
+    """ADR 004: у не-трафиковой услуги витрина закрывает размещение датой, но месяц ждёт «Завершить», а не календаря.
+    Сделка прошла «Итоговую сверку» — месяц готов; не прошла — висит с понятной причиной."""
+    pl = _pl(1, 10, status="завершён")
+    pl.update(explicit=False, deal_finished=False)
+    rows = B.assemble("2026-10", [pl], {}, MON)
+    assert _row(rows, 1)["status"] == B.WAIT
+    assert _row(rows, 1)["open_status"] == {"ждёт «Завершить»": 1}
+    pl["deal_finished"] = True
+    assert _row(B.assemble("2026-10", [pl], {}, MON), 1)["status"] == B.READY
+
+
+def test_non_traffic_campaign_points_at_the_finish_button():
+    """В таблице кампаний не-трафиковое размещение, закрытое датой, говорит о ходе: ждёт «Завершить», а не «РК идёт»."""
+    db = SessionLocal()
+    try:
+        pl = _pl(1, 10, status="завершён")
+        pl.update(kind="рк", deal_id=None, explicit=False, deal_finished=False, brand="Бренд", surface="web", erid="",
+                  date_from=None, date_to=None, plan=0)
+        camp = B.campaigns(db, [pl])[0]
+    finally:
+        db.close()
+    assert camp["open"] is True and camp["recon"] == "окончена"
+    assert "Завершить" in camp["recon_label"]
+
+
+@pytest.mark.parametrize("status, flow, kind, finished, done, reason", [
+    # трафик: закрывает свой статус витрины (в том числе по окончании периода)
+    ("завершён", FL.FULL, "рк", False, True, None),
+    ("в размещении", FL.FULL, "рк", False, False, "в размещении"),
+    ("в размещении", FL.FULL, "рк", True, True, None),
+    ("отказ", FL.FULL, "рк", False, True, None),
+    # контур аккаунта: дата (статус «завершён») не закрывает, закрывает сделка
+    ("завершён", FL.ACCOUNT, "рк", False, False, "ждёт «Завершить»"),
+    ("завершён", FL.ACCOUNT, "рк", True, True, None),
+    ("в размещении", FL.ACCOUNT, "рк", False, False, "в размещении"),
+    ("в размещении", FL.ACCOUNT, "рк", True, True, None),
+    ("отказ", FL.ACCOUNT, "рк", False, True, None),
+    # приоритезация: закрывает свой ход, как трафик
+    ("завершён", FL.PRIO, "приоритезация", False, True, None),
+    ("в размещении", FL.PRIO, "приоритезация", False, False, "в размещении"),
+    # неизвестный контур: безопаснее ждать «Завершить», чем закрыть календарём
+    ("завершён", "новый контур", "рк", False, False, "ждёт «Завершить»"),
+])
+def test_close_rule_matrix_covers_every_contour(status, flow, kind, finished, done, reason):
+    """ADR 004 одной таблицей: кто закрывает размещение — статус витрины, сделка или никак (ждёт кнопку)."""
+    p = {"status": status, "flow": flow, "kind": kind, "deal_finished": finished}
+    assert B._done(p) is done
+    if not done:
+        assert B._open_reason(p) == reason
+
+
+def test_every_placement_of_the_month_resolves_to_a_known_contour():
+    """Каждая строка сверки попадает ровно в один контур: трафик / контур аккаунта / приоритезация. Ни «прочих»,
+    ни строк без сделки или стадии — иначе закрытие нечем определить."""
+    db = SessionLocal()
+    try:
+        months = [r[0] for r in db.execute(text(
+            "SELECT DISTINCT to_char(date_from, 'YYYY-MM') FROM publisher_placement_v ORDER BY 1")).all()]
+        assert months, "в базе нет размещений"
+        for m in months:
+            places = B._placements(db, m)
+            assert places
+            assert all(p["flow"] in (FL.FULL, FL.ACCOUNT, FL.PRIO) for p in places), m
+            assert all(p["explicit"] == (p["flow"] == FL.FULL or p["kind"] == FL.PRIO) for p in places), m
+            assert all(p["deal_id"] and p["stage_id"] for p in places), m
+    finally:
+        db.close()
+
+
+def test_deal_that_left_the_funnel_does_not_hold_the_month():
+    """Терминальная стадия — сделка позади сверки или её не будет («Сделка сорвалась», «Архив успешных»): размещение
+    закрыто, иначе месяц висел бы вечно — кнопки «Завершить» на терминальной стадии нет (декабрь, GW3K5F — 14 строк)."""
+    db = SessionLocal()
+    try:
+        ids = db.execute(text("""
+            SELECT v.placement_id
+              FROM publisher_placement_v v
+              JOIN launch_prep_target t ON t.id = v.placement_id
+              JOIN sales_deals d ON d.id = t.deal_id
+              JOIN sales_stages s ON s.id = d.our_stage_id
+             WHERE s.is_terminal""")).scalars().all()
+        assert ids, "в базе нет размещений у терминальных сделок"
+        months = [r[0] for r in db.execute(text(
+            "SELECT DISTINCT to_char(date_from, 'YYYY-MM') FROM publisher_placement_v ORDER BY 1")).all()]
+        seen = 0
+        for m in months:
+            for p in B._placements(db, m):
+                if p["id"] in ids:
+                    seen += 1
+                    assert p["deal_finished"] is True, (m, p["placement_id"])
+    finally:
+        db.close()
+    # Часть строк в сверку не попадает по своим правилам (архив, «отказ» без показов) — важно, что попавшие закрыты.
+    assert 0 < seen <= len(ids)
+
+
+def test_every_service_that_reaches_recon_knows_its_contour():
+    """Услуга, у которой есть размещения в сверке, обязана разрешаться в известный контур — иначе правило закрытия
+    не определить (услуга без воронки по умолчанию считается трафиком, `flow.of_deal`)."""
+    db = SessionLocal()
+    try:
+        rows = db.execute(text("""
+            SELECT s.name, COALESCE(p.closing_flow, :full) AS flow, COUNT(t.id) AS targets
+              FROM sales_services s
+              LEFT JOIN sales_pipelines p ON p.id = s.realization_pipeline_id
+              JOIN sales_deals d ON d.service_id = s.id
+              JOIN launch_prep_target t ON t.deal_id = d.id
+             GROUP BY s.name, COALESCE(p.closing_flow, :full)"""), {"full": FL.FULL}).all()
+    finally:
+        db.close()
+    assert rows, "в базе нет услуг с размещениями"
+    unknown = [(n, f) for n, f, _ in rows if f not in (FL.FULL, FL.ACCOUNT, FL.PRIO)]
+    assert not unknown, f"услуги без контура: {unknown}"
+
+
+def test_every_pipeline_with_deals_names_its_contour():
+    """Воронка, в которой есть сделки, обязана иметь `closing_flow`: NULL сейчас читается как «полный цикл», и сделка
+    в «ДО»/«Песочнице» молча закрывалась бы календарём (там 0 сделок — проверка проходит, но ловит появление первой)."""
+    db = SessionLocal()
+    try:
+        rows = db.execute(text("""
+            SELECT p.name, p.closing_flow, COUNT(d.id) AS deals
+              FROM sales_pipelines p JOIN sales_deals d ON d.realization_pipeline_id = p.id
+             GROUP BY 1, 2""")).all()
+    finally:
+        db.close()
+    unknown = [(n, f, c) for n, f, c in rows if f not in (FL.FULL, FL.ACCOUNT, FL.PRIO)]
+    assert not unknown, f"воронки без контура: {unknown}"
 
 
 def test_refusal_with_shows_is_paid_and_closed():

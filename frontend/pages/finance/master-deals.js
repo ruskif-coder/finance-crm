@@ -35,7 +35,7 @@ import { detailText } from '@/lib/loadError'
 const COLS = '84px 76px 150px minmax(200px,1.6fr) 150px 96px minmax(140px,1.2fr) minmax(60px,0.6fr) minmax(80px,1fr) minmax(80px,1fr) 136px 52px 104px 104px 142px'
 // Порядок вкладок — как в конвейере, но «ждём закрытия» перед «черновиком» (владелец 23.11.2026). На уровне модуля: это
 // константа, и внутри компонента она давала предупреждение хуков (`ord` в зависимостях useMemo) — а гейт сборки считает их штукой.
-const TAB_ORDER = ['ждём закрытия', 'черновик', 'согласование', 'ждём 1С', 'выставление', 'ждём оплату', 'ждём сканы', 'архив']
+const TAB_ORDER = ['ждём закрытия', 'черновик', 'согласование', 'ждём 1С', 'выставление', 'ждём контрагента', 'ждём оплату', 'ждём сканы', 'архив']
 const ord = (k) => { const i = TAB_ORDER.indexOf(k); return i === -1 ? TAB_ORDER.length : i }
 export default function MasterDealsRegistry() {
   const router = useRouter()
@@ -51,13 +51,15 @@ export default function MasterDealsRegistry() {
   const [asking, setAsking] = useState(null)
   const [expanded, setExpanded] = useState(null)       // один расхлоп одновременно
   const [moved, setMoved] = useState({})            // код → статус, в который строка только что ушла (держим 3 с)
-  const [rights, setRights] = useState({ edit: false, fin: false })
+  const [rights, setRights] = useState({ edit: false, fin: false, signList: false })
   useEffect(() => {
     setMounted(true)
     const p = getPermissions()
-    setRights({ edit: can(p, 'master_deals', 'edit'), fin: can(p, 'master_deals_finance', 'view') })
+    setRights({ edit: can(p, 'master_deals', 'edit'), fin: can(p, 'master_deals_finance', 'view'),
+      signList: can(p, 'edo_requests', 'view') })
   }, [])
   const access = pageAccess(router.pathname, mounted)
+  const signView = router.query.view === 'sign'
 
   const load = useCallback(async () => {
     setErr('')
@@ -94,7 +96,10 @@ export default function MasterDealsRegistry() {
     // «Ждём сканы»: бумажный пакет дублируется сюда из «ждём оплату», пока нет подписанных документов (владелец 23.11.2026)
     return tab === 'ждём сканы' && !!r.scans
   }, [tab, hidden])
-  const shown = useMemo(() => bySearch.filter(r => inTab(r) || moved[r.code]), [bySearch, inTab, moved])
+  const shown = useMemo(() => (signView
+    ? bySearch.filter(r => (r.requests || []).length)
+    : bySearch.filter(r => inTab(r) || moved[r.code])), [bySearch, inTab, moved, signView])
+  const requestCount = useMemo(() => bySearch.filter(r => (r.requests || []).length).length, [bySearch])
   const tabs = useMemo(() => [KEEP, ...(data?.statuses || []).slice().sort((a, b) => ord(a) - ord(b))].map(key => ({
     key, count: bySearch.filter(r => (key === KEEP ? !hidden.has(r.status)
       : r.status === key || (key === 'ждём сканы' && !!r.scans))).length })), [data, bySearch, hidden])
@@ -157,7 +162,20 @@ export default function MasterDealsRegistry() {
               })}
             </PortalPopover>
           </span>
-          <StatusBar tabs={tabs} value={tab} onPick={setTab} />
+          {!signView && <StatusBar tabs={tabs} value={tab} onPick={setTab} />}
+          {rights.signList && (
+            <span style={{ display: 'inline-flex', alignItems: 'center', height: 36, padding: 3, background: 'var(--bg-card)', border: '1px solid var(--border-card)', borderRadius: 10, gap: 2 }}>
+              <span onClick={() => router.push('/finance/master-deals', undefined, { shallow: true })}
+                style={{ display: 'inline-flex', alignItems: 'center', height: 28, padding: '0 10px', borderRadius: 7, fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                  background: signView ? 'transparent' : 'var(--accent-tint)', color: signView ? 'var(--text-muted)' : 'var(--accent-fg)' }}>Реестр</span>
+              <span onClick={() => router.push('/finance/master-deals?view=sign', undefined, { shallow: true })}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 28, padding: '0 10px', borderRadius: 7, fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                  background: signView ? 'var(--warning-tint)' : 'transparent', color: signView ? 'var(--warning-fg)' : 'var(--text-muted)' }}>
+                Требует подписи
+                {!!requestCount && <span style={{ fontFamily: MONO, fontSize: 10 }}>{requestCount}</span>}
+              </span>
+            </span>
+          )}
         </div>
         {!!err && <div style={{ fontSize: 13, color: 'var(--danger-fg)' }}>{err}</div>}
 
@@ -174,8 +192,8 @@ export default function MasterDealsRegistry() {
               {data === null && <div style={{ padding: '40px 20px', textAlign: 'center', fontSize: 13, color: 'var(--text-faint)' }}>Загрузка…</div>}
               {data && !shown.length && (
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: '56px 20px' }}>
-                  <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-secondary)' }}>{rows.length ? 'Под фильтр ничего не попало' : 'Мастер-сделок пока нет'}</span>
-                  <span style={{ fontSize: 12, color: 'var(--text-faint)' }}>{filtered ? 'сбросьте поиск, месяц или статус' : 'пакет создаётся из карточки сделки — «В мастер-сделку»'}</span>
+                  <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-secondary)' }}>{signView ? 'Заявок на подпись нет' : rows.length ? 'Под фильтр ничего не попало' : 'Мастер-сделок пока нет'}</span>
+                  <span style={{ fontSize: 12, color: 'var(--text-faint)' }}>{signView ? 'заявки появятся, когда пакет выгрузят в ЭДО' : filtered ? 'сбросьте поиск, месяц или статус' : 'пакет создаётся из карточки сделки — «В мастер-сделку»'}</span>
                 </div>
               )}
 
@@ -194,9 +212,23 @@ export default function MasterDealsRegistry() {
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                       <span aria-hidden style={{ fontSize: 9, color: 'var(--text-faint)', transform: isOpen ? 'rotate(90deg)' : 'none', transition: 'transform var(--dur-base) ease' }}>▸</span>
                       <Link href={`/accounts/master/${r.code}?from=registry`} style={{ fontFamily: MONO, fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap', color: 'var(--accent)' }}>{r.code}</Link>
+                      {!!(r.requests || []).length && (
+                        <span title={(r.requests || []).map(x => `${x.kind}: ${x.state}`).join('\n')}
+                          style={{ fontFamily: MONO, fontSize: 9, fontWeight: 700, color: 'var(--warning-fg)', whiteSpace: 'nowrap' }}>
+                          · {r.requests.length} заявк{r.requests.length === 1 ? 'а' : 'и'}
+                        </span>
+                      )}
                     </span>
                     <span style={{ display: 'inline-flex', minWidth: 0 }}><ChannelChip way={r.channel} /></span>
-                    <span style={{ display: 'inline-flex', minWidth: 0 }}><MasterStatusPill status={r.status} label={r.status} /></span>
+                    <span style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
+                      <MasterStatusPill status={r.status} label={r.status} />
+                      {r.docs_total != null && (
+                        <span title="Подписано документов · оплачено комплектов" style={{ fontFamily: MONO, fontSize: 9, color: 'var(--text-faint)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          подписано {r.signed}/{r.docs_total}
+                          {r.kits_total ? ` · оплачено ${r.paid_kits}/${r.kits_total}` : ''}
+                        </span>
+                      )}
+                    </span>
                     <span title={t ? `${t.text} — очередь: ${t.who}` : 'пакет закрыт'} style={{ display: 'flex', alignItems: 'flex-start', gap: 9, minWidth: 0 }}>
                       <span aria-hidden style={{ width: 8, height: 8, borderRadius: 2, background: t && !arch ? TODO_DOT[t.tone] : 'transparent', flex: '0 0 8px', marginTop: 5 }} />
                       <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>

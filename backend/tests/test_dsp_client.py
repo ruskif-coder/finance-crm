@@ -295,7 +295,7 @@ def test_a_definite_refusal_is_journaled_with_an_answer():
     for transport, answered in ((refuse, True), (timeout, False)):
         c = MsClient(url="https://dsp.test/", token="t", partner_xxhash="0" * 16,
                      transport=transport, journal=False)
-        c._journal = lambda *a: seen.append(a)
+        c._journal = lambda *a, **kw: seen.append(a)
         with pytest.raises(MsError):
             c.call("Campaign.add", {}, entity_type="campaign", local_ref=1)
         resp = seen[-1][4]
@@ -354,5 +354,74 @@ def test_a_resolution_mark_resets_the_unknown_on_the_real_journal():
                       {"resolved": "not_found"}, None, False, "сверено вручную")
         assert c.unknown_outcome("Creative.add", "creative", ref) is False
         assert c.unknown_refs("Creative.add", "creative", [ref]) == set()
+    finally:
+        _cleanup_journal(ref)
+
+
+# ── таймауты, повтор и длительность (04.12.2026) ──────────────────────────
+#
+# Прод 04.12.2026: за неделю 111 из 204 правок кампании нацеливания оборвались по
+# ReadTimeout, при том что `getInfo` той же кампании отвечал за секунду. Разбор — по журналу.
+
+def test_edit_gets_its_own_timeout_and_others_keep_the_default(monkeypatch):
+    """Таймаут — ПО МЕТОДУ: правка кампании у DSP идёт десятки секунд, остальные вызовы
+    укладываются в 30. Один общий таймаут либо рвал правку, либо заставлял ждать зря."""
+    import app.dsp.client as C
+    import app.external_writes as EW
+    monkeypatch.setattr(EW, "allowed", lambda *a, **k: True)
+    seen = []
+
+    class R:
+        status_code = 200
+        def raise_for_status(self): pass
+        def json(self): return {"result": {}}
+
+    monkeypatch.setattr(C.httpx, "post", lambda url, **kw: (seen.append(kw.get("timeout")), R())[1])
+    c = MsClient(url="https://example.invalid/api/v2/", token="t", partner_xxhash=TEST_PARTNER, journal=False)
+    c.campaign_edit("XX", {"limits": {}})
+    c.campaign_get_info("XX")
+    assert seen == [C.SLOW_TIMEOUTS["Campaign.edit"], C.DEFAULT_TIMEOUT]
+
+
+def test_read_timeout_is_retried_once_for_edit_and_never_for_add():
+    """Повтор на таймаут — только для безопасных вызовов: правка идемпотентна, а создание
+    кампании повторять нельзя — «ушло без ответа» остаётся запертым (иначе вторая РК)."""
+    import httpx
+    calls = []
+
+    def transport(method, body):
+        calls.append(method)
+        if method == "Campaign.add" or calls.count("Campaign.edit") == 1:
+            raise httpx.ReadTimeout("timed out")
+        return {"result": {"xxhash": XX}}
+
+    c = MsClient(url="https://example.invalid/api/v2/", token="t", partner_xxhash=TEST_PARTNER,
+                 transport=transport, journal=False)
+    assert c.campaign_edit("XX", {"limits": {}}) == {"xxhash": XX}
+    assert calls == ["Campaign.edit", "Campaign.edit"], "правка повторяется один раз"
+    calls.clear()
+    with pytest.raises(MsError):
+        c.campaign_add({"title": "x"})
+    assert calls == ["Campaign.add"], "создание не повторяем"
+
+
+@pytest.mark.skipif(not HAS_DSP, reason="нет DSP_DATABASE_URL — аналит. база не подключена")
+def test_journal_keeps_duration_and_its_age():
+    """Длительность вызова и возраст последнего вызова — по ним видно «долго у них» против
+    «наша сеть», и на возрасте держится троттлинг «пробуждения» кампании нацеливания."""
+    from app.dsp.db import dsp_engine
+    ref = "TEST-dur-1"
+    _cleanup_journal(ref)
+    try:
+        c, _ = _client({"Campaign.edit": {"result": {}}})
+        c.campaign_edit("XX", {"limits": {}}, local_ref=ref)
+        with dsp_engine().connect() as conn:
+            dur, age = conn.execute(text(
+                "SELECT duration_ms, extract(epoch FROM (now() - ts)) / 60 FROM dsp_send_log "
+                "WHERE local_ref = :r ORDER BY id DESC LIMIT 1"), {"r": ref}).first()
+        assert dur is not None and dur >= 0, "длительность пишется"
+        assert 0 <= age < 5
+        assert 0 <= (c.last_call_age_min("Campaign.edit", ref) or 999) < 5
+        assert c.last_call_age_min("Campaign.edit", "TEST-никогда") is None
     finally:
         _cleanup_journal(ref)

@@ -7,6 +7,7 @@ import { useState } from 'react'
 import api, { auth } from '@/lib/api'
 import { fmtDateTimeShort } from '@/lib/dates'
 import { SignBadge } from '@/components/master/docParts'
+import { can, getPermissions } from '@/lib/auth'
 import { detailText } from '@/lib/loadError'
 
 const ISSUE = 'выставление'
@@ -50,6 +51,7 @@ export function SendBadge({ sign, mode }) {
 export function SendButton({ code, target, sign, label, onDone, setErr }) {
   const [busy, setBusy] = useState(false)
   const s = sign?.state
+  if (!can(getPermissions(), 'master_deals_sign', 'edit')) return null
   if (s === 'подписан') return null
   const on = s !== 'выставлен'
   const run = async (e) => {

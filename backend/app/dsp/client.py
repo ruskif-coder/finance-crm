@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import re
+import time
 from typing import Any, Callable, Dict, Optional
 
 import httpx
@@ -123,11 +124,29 @@ def safe_error(e: Exception) -> str:
     return _URL_RE.sub("<адрес DSP>", f"{e.__class__.__name__}: {e}")
 
 
+DEFAULT_TIMEOUT = 30.0
+
+# Таймаут ПО МЕТОДУ. `Campaign.edit` у DSP считается заметно дольше остальных вызовов, и 30 с
+# не хватало: за неделю 04.12.2026 из 204 правок 111 оборвались по ReadTimeout, при том что
+# `Campaign.getInfo` той же кампании отвечал за секунду (разбор — `docs/memory/traffic.md`).
+SLOW_TIMEOUTS = {"Campaign.edit": 90.0}
+
+# Повтор на таймаут — только там, где повтор БЕЗОПАСЕН: правка идемпотентна, в неё уходит
+# полное состояние (лимиты, даты), и второй такой же запрос ничего не задваивает. Создающие
+# вызовы (Campaign.add, Creative.add, Upload.*) НЕ повторяем: «ушло без ответа» специально
+# остаётся запертым, иначе повтор вслепую завёл бы вторую кампанию (см. campaigns.create).
+RETRY_ON_TIMEOUT = frozenset({
+    "Campaign.edit", "Campaign.getInfo", "Campaign.setStatus",
+    "Creative.edit", "Creative.getInfo", "Creative.setStatus",
+    "Targeting.setUserSetting", "Statistic.getPeriod",
+})
+
+
 class MsClient:
     def __init__(self, url: Optional[str] = None, token: Optional[str] = None,
                  partner_xxhash: Optional[str] = None,
                  transport: Optional[Callable[[str, dict], dict]] = None,
-                 journal_engine=None, journal: bool = True, timeout: float = 30.0,
+                 journal_engine=None, journal: bool = True, timeout: float = DEFAULT_TIMEOUT,
                  contour: str = PROD):
         # journal=False — совсем без журнала (чистые тесты); иначе engine подхватится лениво.
         self._journal_on = journal
@@ -158,7 +177,7 @@ class MsClient:
         r = httpx.post(f"{self.url}?method={method}",
                        headers={"Authorization": f"Bearer {self.token}",
                                 "Content-Type": "application/json"},
-                       json=body, timeout=self._timeout)
+                       json=body, timeout=SLOW_TIMEOUTS.get(method, self._timeout))
         r.raise_for_status()
         return r.json()
 
@@ -169,7 +188,8 @@ class MsClient:
             self._journal_engine = dsp_engine()
         return self._journal_engine
 
-    def _journal(self, method, entity_type, local_ref, body, resp, ms_xxhash, ok, error):
+    def _journal(self, method, entity_type, local_ref, body, resp, ms_xxhash, ok, error,
+                 duration_ms=None):
         if not self._journal_on:
             return
         body, resp = _redact(body), _redact(resp)
@@ -177,13 +197,13 @@ class MsClient:
             with self._engine().begin() as c:
                 c.execute(text(
                     "INSERT INTO dsp_send_log (contour, method, entity_type, local_ref, "
-                    "request, response, ms_xxhash, ok, error) VALUES (:ct, :m, :et, :lr, "
-                    "CAST(:rq AS jsonb), CAST(:rs AS jsonb), :xx, :ok, :err)"),
+                    "request, response, ms_xxhash, ok, error, duration_ms) VALUES (:ct, :m, :et, :lr, "
+                    "CAST(:rq AS jsonb), CAST(:rs AS jsonb), :xx, :ok, :err, :dur)"),
                     dict(ct=self.contour, m=method, et=entity_type,
                          lr=(str(local_ref) if local_ref is not None else None),
                          rq=json.dumps(body, ensure_ascii=False),
                          rs=(json.dumps(resp, ensure_ascii=False) if resp is not None else None),
-                         xx=ms_xxhash, ok=ok, err=error))
+                         xx=ms_xxhash, ok=ok, err=error, dur=duration_ms))
         except Exception as e:  # noqa: BLE001 — журнал не должен ронять вызов
             log.warning("dsp_send_log: не записалось (%s) для %s/%s", e, method, local_ref)
 
@@ -307,7 +327,40 @@ class MsClient:
             log.warning("dsp_send_log: чтение не удалось (%s)", e)
             return set()
 
+    def last_call_age_min(self, method: str, local_ref) -> Optional[float]:
+        """Сколько минут назад по этой ссылке был вызов метода (любой исход). None — не было.
+
+        Нужен, чтобы не дёргать медленный `Campaign.edit` чаще, чем раз в N минут: каждое
+        открытие дашборда трафика «будило» кампанию нацеливания заново (04.12.2026)."""
+        if not self._journal_on:
+            return None
+        try:
+            with self._engine().connect() as conn:
+                row = conn.execute(text(
+                    "SELECT extract(epoch FROM (now() - max(ts))) / 60 FROM dsp_send_log "
+                    "WHERE contour = :ct AND method = :m AND local_ref = :lr"),
+                    {"ct": self.contour, "m": method, "lr": str(local_ref)}).scalar()
+            return float(row) if row is not None else None
+        except Exception as e:  # noqa: BLE001 — журнал недоступен: не мешаем работать
+            log.warning("dsp_send_log: возраст вызова не прочитан (%s)", e)
+            return None
+
     # ── базовый вызов ──────────────────────────────────────────────────────
+    def _send(self, method: str, body: dict) -> dict:
+        """Транспорт с ОДНИМ повтором на таймаут — и только для безопасных методов.
+
+        `Campaign.edit` у DSP периодически не укладывается в таймаут (прод 04.12.2026: 111 из 204),
+        а сама правка идемпотентна — уходит полное состояние, поэтому повтор безвреден. Создающие
+        вызовы не повторяем: там «ушло без ответа» должно остаться запертым (`campaigns.create`).
+        """
+        try:
+            return self._transport(method, body)
+        except httpx.ReadTimeout:
+            if method not in RETRY_ON_TIMEOUT:
+                raise
+            log.warning("DSP: %s не ответил за таймаут — повторяю один раз", method)
+            return self._transport(method, body)
+
     def call(self, method: str, params: Dict[str, Any], *, entity_type: Optional[str] = None,
              local_ref=None) -> Any:
         # Не настроено — отказ ДО журнала: запрос никуда не уходил, и строка «без ответа»
@@ -317,8 +370,9 @@ class MsClient:
         self._id += 1
         body = {"jsonrpc": "2.0", "method": method, "params": params, "id": self._id}
         resp, result, ok, err = None, None, False, None
+        started = time.monotonic()
         try:
-            resp = self._transport(method, body)
+            resp = self._send(method, body)
             if not isinstance(resp, dict):
                 raise MsError(f"{method}: ответ не JSON-объект: {str(resp)[:200]}")
             if resp.get("error"):
@@ -347,7 +401,8 @@ class MsClient:
                 resp = {**resp, "error": json.loads(_URL_RE.sub(
                     "<адрес DSP>", json.dumps(resp["error"], ensure_ascii=False)))}
             self._journal(method, entity_type, local_ref, body, resp,
-                          _extract_xxhash(result) if ok else None, ok, err)
+                          _extract_xxhash(result) if ok else None, ok, err,
+                          duration_ms=int((time.monotonic() - started) * 1000))
 
     # ── кампании ───────────────────────────────────────────────────────────
     def campaign_add(self, params: dict, local_ref=None) -> str:

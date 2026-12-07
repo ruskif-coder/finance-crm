@@ -32,6 +32,18 @@ def creative(erid="2Wabc", trk="TRK1", domain="site1%2Eru", rnd="111", ad_id="AA
     )
 
 
+def test_erid_from_client_info_is_enough_without_meta():
+    from app.premod import checks as C
+    out = C.erid_check("2Waaa", "<html><body>canvas</body></html>")
+    assert out["state"] == "ok" and "client_info" in out["detail"]
+
+
+def test_erid_mismatch_in_meta_is_still_bad():
+    from app.premod import checks as C
+    out = C.erid_check("2Waaa", '<meta name="ad.erid" content="2Wzzz">')
+    assert out["state"] == "bad"
+
+
 def test_reads_erid_ord_and_size_from_meta():
     h = creative()
     assert M.erid(h) == "2Wabc"
@@ -94,3 +106,28 @@ def test_same_customer_written_differently_gives_one_hash():
     assert a != b
     assert M.ord_info(a) == M.ord_info(b)
     assert M.image_hash(a) == M.image_hash(b)
+
+
+# ── Яндекс-сборка HTML5 и гибкая ширина (07.12.2026) ─────────────────────
+#
+# Живой креатив (пакет 105, ЕРИД j1SUmXCw46AqjZy4L): тега `<canvas>` нет, контейнер создаётся
+# скриптом; в разметке — `yandexHTML5BannerApi` и `<base href="…/get-canvas-html5/…">`,
+# а размер объявлен как `width=100%,height=250`. До правки такой креатив был «прочее» без размера.
+
+
+def test_yandex_canvas_banner_is_html5_without_canvas_tag():
+    from app.premod import sync as S
+    html = ('<html><head><base href="https://storage.example/get-canvas-html5/1/x/">'
+            '<script>var yandexHTML5BannerApi = (function() { return 1; })();</script></head><body></body></html>')
+    assert S.kind_of(html) == "HTML5"
+
+
+def test_flexible_width_is_shown_as_declared():
+    html = '<meta name="ad.size" content="width=100%,height=250">'
+    assert M.size(html) == "100%x250"
+
+
+def test_plain_pixels_still_numeric_and_adaptive_stays_adaptive():
+    assert M.size('<meta name="ad.size" content="width=300,height=250">') == "300x250"
+    assert M.size('<meta name="ad.size" content="width=0,height=0">') == "адаптивный"
+    assert M.size("<html></html>") is None
