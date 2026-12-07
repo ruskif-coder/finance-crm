@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import re
 from collections import defaultdict
 
 from sqlalchemy import text
@@ -38,6 +39,16 @@ COLS = {
 
 def _norm(v) -> str:
     return str(v or "").strip().lower().replace("ё", "е")
+
+
+# Имя в отчёте может нести хвост «номер креатива_инициалы» (`94U2FB-GSR-cr5-01_DG`), которого в
+# `ms_title` нет: ДС хранит `СДЕЛКА-ПЛОЩАДКА-crN` (07.12.2026, отчёт Бондюэля пришёл с хвостами).
+TITLE_RE = re.compile(r"^\s*([A-Za-z0-9]{4,8}-[A-Za-z0-9]{2,4}-cr\d+)", re.I)
+
+
+def title_of(name: str) -> str:
+    m = TITLE_RE.match(str(name or ""))
+    return m.group(1) if m else str(name or "").strip()
 
 
 def parse(path: str) -> list[dict]:
@@ -64,7 +75,7 @@ def parse(path: str) -> list[dict]:
         name = str(r[idx["name"]] or "").strip()
         if not name:
             continue
-        out.append({"date": day, "ms_title": name,
+        out.append({"date": day, "ms_title": title_of(name),
                     "shows": int(r[idx["shows"]] or 0),
                     "clicks": int(r[idx["clicks"]] or 0),
                     "uniques": None if idx.get("uniques") is None else r[idx["uniques"]]})

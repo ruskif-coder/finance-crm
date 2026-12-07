@@ -34,6 +34,8 @@ class EdoDocument(Base):
     upd_id = Column(Integer, ForeignKey("master_deal_upds.id", ondelete="CASCADE"))
     content_hash = Column(String(64))
     markup = Column(JSONB, nullable=False, default=dict)   # тип/номер/дата/сумма/договор для Диадока
+    custom_id = Column(String(200))                        # CustomDocumentId, который мы послали
+    entity_id = Column(String(80))                         # EntityId Диадока после PostMessage
     state = Column(String(24), nullable=False, default="в сообщении")
     sent_at = Column(DateTime)
     signed_at = Column(DateTime)

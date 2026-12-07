@@ -156,7 +156,25 @@ class DiadokClient:
         data = self._call("GET", "/GetOrganizationsByInnKpp", params=params)
         return data.get("Organizations") or []
 
+    def counteragents(self, query: str) -> list:
+        """Контрагенты ящика по ИНН/названию. `myBoxId` — GUID, не полный BoxId."""
+        box = self.resolve_box()
+        guid = box.split("@", 1)[0]
+        data = self._call("GET", "/V3/GetCounteragents",
+                          params={"myBoxId": guid, "query": query, "pageSize": 100})
+        return data.get("Counteragents") or []
+
     def recipient_box(self, inn: str, kpp: Optional[str] = None) -> Optional[str]:
+        """Ящик получателя: сначала из контрагентов (там бывает не тот ящик, что в справочнике организаций)."""
+        for c in self.counteragents(inn):
+            org = c.get("Organization") or {}
+            if org.get("Inn") != inn or (kpp and org.get("Kpp") not in (None, kpp)):
+                continue
+            if c.get("CurrentStatus") != "IsMyCounteragent":
+                continue
+            boxes = org.get("Boxes") or []
+            if boxes and boxes[0].get("BoxId"):
+                return boxes[0]["BoxId"]
         for org in self.organizations_by_inn(inn, kpp):
             boxes = org.get("Boxes") or []
             if boxes and boxes[0].get("BoxId"):
@@ -182,8 +200,10 @@ class DiadokClient:
         return self._call("GET", "/V3/GetDocflowEvents", params=params)
 
     def recycle_draft(self, message_id: str) -> dict:
-        return self._call("POST", "/V3/RecycleDraft", params={"boxId": self.resolve_box()},
-                          json={"MessageId": message_id})
+        """Черновик: POST /RecycleDraft?boxId=<GUID>&draftId=<message_id>, без тела."""
+        box = self.resolve_box()
+        return self._call("POST", "/RecycleDraft",
+                          params={"boxId": box.split("@", 1)[0], "draftId": message_id})
 
     def post_patch(self, payload: Dict[str, Any]) -> dict:
         return self._call("POST", "/V3/PostMessagePatch", params={"boxId": self.resolve_box()}, json=payload)

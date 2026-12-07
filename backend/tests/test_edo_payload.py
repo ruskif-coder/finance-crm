@@ -8,7 +8,7 @@ from app.edo import service as EDO
 
 
 def test_refuses_when_envelope_has_errors(monkeypatch):
-    monkeypatch.setattr(EDO, "envelope", lambda db, m: {"docs": [], "errors": ["нет XML УПД"]})
+    monkeypatch.setattr(EDO, "envelope", lambda db, m, require_reports=True: {"docs": [], "errors": ["нет XML УПД"]})
     with pytest.raises(EDO.EdoBuildError) as e:
         EDO.message_docs(None, object())
     assert "нет XML УПД" in str(e.value)

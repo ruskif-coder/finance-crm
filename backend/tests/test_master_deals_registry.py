@@ -24,7 +24,8 @@ def test_every_route_is_gated_by_master_deals_permission():
     assert 'require_permission("master_deals", "view")' in src and 'require_permission("master_deals", "edit")' in src
     sign = {("POST", "/{code}/doc-sign"), ("POST", "/{code}/sent"),
             ("POST", "/{code}/files"), ("DELETE", "/{code}/files/{file_id}"),
-            ("POST", "/{code}/edo/draft"), ("DELETE", "/{code}/edo/draft")}   # отметки, сканы, черновик — финансы
+            ("POST", "/{code}/edo/draft"), ("DELETE", "/{code}/edo/draft"),
+            ("POST", "/{code}/edo/sync")}   # отметки, сканы, черновик и статусы — финансы
     for route in R.router.routes:
         calls = {d.call for d in route.dependant.dependencies}
         writes = bool(route.methods & {"PUT", "POST", "DELETE"}) and not route.path.endswith("/preview")

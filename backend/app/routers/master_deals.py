@@ -621,6 +621,23 @@ def master_edo_draft_discard(code: str, db: Session = Depends(get_db), user: Use
     return {"ok": done}
 
 
+@router.post("/{code}/edo/sync")
+def master_edo_sync(code: str, db: Session = Depends(get_db), user: User = Depends(MD_SIGN)):
+    """Сверить статусы документов с Диадоком (по кнопке)."""
+    from app.edo import service as EDO
+    m = _master_rw(db, code, user)
+    try:
+        out = EDO.sync_package(db, m, user)
+        db.commit()
+    except EDO.EdoBuildError as e:
+        db.rollback()
+        raise HTTPException(409, "; ".join(e.errors))
+    except Exception as e:  # noqa: BLE001 — сеть/Диадок: понятный отказ, локальное состояние не трогаем
+        db.rollback()
+        raise HTTPException(502, f"Статусы не получены: {e}")
+    return out
+
+
 class DocSignIn(BaseModel):
     annex_id: Optional[int] = None                       # один ДС пакета …
     upd_no: Optional[int] = None                         # … или один УПД

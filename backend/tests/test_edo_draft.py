@@ -29,7 +29,7 @@ def test_draft_is_idempotent_and_discardable(package, monkeypatch):
     content = {"h": "h"}
     markup = {"document_type": "Приложение к договору", "number": "17", "date": "2026-10-01"}
     monkeypatch.setattr(EDO, "message_docs",
-                        lambda db, m: [{"kind": "ДС", "annex_id": annex_id, "label": "ДС № 1", "filename": "ds.pdf",
+                        lambda db, m, require_reports=True: [{"kind": "ДС", "annex_id": annex_id, "label": "ДС № 1", "filename": "ds.pdf",
                                         "content": b"x", "hash": content["h"], "markup": markup}])
     EDO.discard_draft(db, m)
     db.commit()
@@ -57,11 +57,11 @@ def test_upload_draft_stores_message_id(package, monkeypatch):
     if not annex_id:
         pytest.skip("у пакета нет подтверждённого ДС")
     monkeypatch.setattr(EDO, "message_docs",
-                        lambda db, m: [{"kind": "ДС", "annex_id": annex_id, "label": "ДС", "filename": "ds.pdf",
+                        lambda db, m, require_reports=True: [{"kind": "ДС", "annex_id": annex_id, "label": "ДС", "filename": "ds.pdf",
                                         "content": b"x", "hash": "h", "markup": {}}])
     from app.edo import payload as P
 
-    monkeypatch.setattr(P, "message_payload", lambda db, m, client: {"FromBoxId": "f", "ToBoxId": "t"})
+    monkeypatch.setattr(P, "message_payload", lambda db, m, client, require_reports=True: {"FromBoxId": "f", "ToBoxId": "t"})
 
     class FakeClient:
         def post_message(self, payload, operation_id=None):

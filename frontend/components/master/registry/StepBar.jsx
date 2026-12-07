@@ -37,8 +37,14 @@ export default function StepBar({ m, canEdit, onDone, setErr }) {
   const { prompt } = useDialogs()
   const [busy, setBusy] = useState(false)
   const [draftBusy, setDraftBusy] = useState(false)
+  const [syncBusy, setSyncBusy] = useState(false)
   const draft = m.edo_draft
   const reload = async () => { const r = await api.get(`/master-deals/${m.code}`, auth()); onDone(r.data) }
+  const syncEdo = async () => {
+    setSyncBusy(true); setErr('')
+    try { await api.post(`/master-deals/${m.code}/edo/sync`, {}, auth()); await reload() }
+    catch (e) { setErr(detailText(e, 'Статусы ЭДО не получены')) } finally { setSyncBusy(false) }
+  }
   const makeDraft = async () => {
     setDraftBusy(true); setErr('')
     try { await api.post(`/master-deals/${m.code}/edo/draft`, {}, auth()); await reload() }
@@ -119,7 +125,13 @@ export default function StepBar({ m, canEdit, onDone, setErr }) {
             <span onClick={() => mayDelete && !draftBusy && dropDraft()} title="Убрать черновик" style={{ marginLeft: 2, cursor: 'pointer', fontWeight: 800 }}>×</span>
           </span>
         )}
-        {!!b.btn && (!!b.btn.status || maySign) && (
+        {m.edo_configured && !!draft?.message_id && (
+          <span onClick={() => !syncBusy && syncEdo()} title="Забрать статусы подписи и доставки из Диадока"
+            style={{ ...BTN, padding: '0 12px', border: '1px solid var(--border-card)', background: 'var(--bg-card)', color: 'var(--text-secondary)', cursor: syncBusy ? 'default' : 'pointer', opacity: syncBusy ? 0.6 : 1 }}>
+            <Svg d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" />Проверить статусы
+          </span>
+        )}
+        {!!b.btn && (!!b.btn.status || maySign) && (!m.edo_configured || m.issue?.paper) && (
           <button type="button" data-act="main" disabled={busy} onClick={run} title={b.btn.title}
             style={{ ...BTN, border: 'none', background: 'var(--accent)', color: 'var(--on-accent)', cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1 }}>
             <Svg d="M5 12.5l4.5 4.5L19 7.5" w={2.4} />{b.btn.label}</button>

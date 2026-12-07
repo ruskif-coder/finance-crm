@@ -6,6 +6,7 @@
 """
 import hashlib
 import json
+from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import text
@@ -80,7 +81,7 @@ def _ds_markup(db: Session, annex) -> dict:
     contract = db.get(Contract, annex.contract_id) if annex.contract_id else None
     kind = DK.resolve(getattr(annex, "doc_kind", None), getattr(contract, "annex_word", None), is_master=True)
     return {"document_type": "Дополнительное соглашение" if kind == "дс" else "Приложение к договору",
-            "document_kind": kind, "type_named_id": None,
+            "document_kind": kind, "type_named_id": "SupplementaryAgreement" if kind == "дс" else "ContractAppendix",
             "number": str(annex.no) if annex.no is not None else None, "number_text": annex.number,
             "date": _iso(annex.date), "amount": annex.total_amount, "currency": annex.currency or "RUB",
             "contract_number": getattr(contract, "contract_number", None),
@@ -124,8 +125,9 @@ def markup_label(kind: str, markup: dict) -> str:
     return name
 
 
-def envelope(db: Session, m) -> dict:
-    """Что уйдёт в ЭДО: ДС, комплекты (УПД + счёт), отчёты сделок. `ready` — можно собирать конверт."""
+def envelope(db: Session, m, require_reports: bool = True) -> dict:
+    """Что уйдёт в ЭДО: ДС, комплекты (УПД + счёт), отчёты сделок. `ready` — можно собирать конверт.
+    `require_reports=False` — только для тестового черновика: отчёт станет предупреждением, не блокирует."""
     from app.onec_desk import invoice_xml as IX
     from app.master_deal import doc_sign as DSG
     from app.sales.models import SalesAnnex
@@ -192,7 +194,8 @@ def envelope(db: Session, m) -> dict:
         rep = db.query(SalesDealFile).filter(SalesDealFile.deal_id == deal_id,
                                              SalesDealFile.kind == "report").first()
         if rep is None:
-            errors.append(f"сделка {code}: отчёта нет — приложите его в карточке сделки")
+            msg = f"сделка {code}: отчёта нет — приложите его в карточке сделки"
+            (errors if require_reports else warnings).append(msg)
             continue
         docs.append({"kind": "доп", "label": f"отчёт по РК · {code}", "deal_id": deal_id,
                      "file": rep.filename, "ready": True, "markup": _report_markup(rep, code)})
@@ -230,7 +233,7 @@ def _kit_file(db: Session, m, upd_no: int, kind: str):
             .order_by(MasterDealFile.id.desc()).first())
 
 
-def message_docs(db: Session, m) -> list:
+def message_docs(db: Session, m, require_reports: bool = True) -> list:
     """Документы конверта с содержимым: [{kind,label,filename,content,hash}]. Только чтение, без Диадока.
 
     Содержимое нужно, когда клиент Диадока подключён: ДС — PDF печатной формы (внешний — файл клиента), комплект —
@@ -240,7 +243,7 @@ def message_docs(db: Session, m) -> list:
     from app.sales import annex_external as X
     from app.sales.models import SalesAnnex, SalesDealFile
 
-    env = envelope(db, m)
+    env = envelope(db, m, require_reports=require_reports)
     errors = list(env["errors"])
     docs = []
     for d in env["docs"]:
@@ -280,13 +283,14 @@ def message_docs(db: Session, m) -> list:
             errors.append(f"{d.get('label') or d['kind']}: {e}")
             continue
         docs.append({"kind": d["kind"], "label": d.get("label"), "filename": name, "content": data,
+                     "annex_id": d.get("annex_id"), "upd_id": d.get("upd_id"), "deal_id": d.get("deal_id"),
                      "markup": d.get("markup") or {}, "hash": d.get("hash") or _hash(data)})
     if errors:
         raise EdoBuildError(errors)
     return docs
 
 
-def create_draft(db: Session, m, user=None) -> dict:
+def create_draft(db: Session, m, user=None, require_reports: bool = True) -> dict:
     """Черновик конверта в нашей базе: документы и хэши, без Диадока и без отправки.
 
     Идемпотентно: у пакета один черновик. Выгрузка в Диадок — следующий шаг, когда настроены ключи; черновик переживает
@@ -297,7 +301,7 @@ def create_draft(db: Session, m, user=None) -> dict:
     allowed = m.status == ST.ISSUE or (kind == KIND_START and m.status in (ST.AGREE, ST.WAIT_CLOSE))
     if not allowed:
         raise EdoBuildError(["черновик конверта собирается с «выставления» (стартовый ДС — в фазе старта)"])
-    docs = message_docs(db, m)          # причины — EdoBuildError, наружу их отдаёт роутер
+    docs = message_docs(db, m, require_reports=require_reports)  # причины — EdoBuildError, наружу их отдаёт роутер
     live = (db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id, EdoMessage.state == "черновик")
             .order_by(EdoMessage.id.desc()).first())
     rebuilt = False
@@ -317,39 +321,105 @@ def create_draft(db: Session, m, user=None) -> dict:
                      created_by=getattr(user, "id", None))
     db.add(msg)
     db.flush()
-    for d in docs:
+    for idx, d in enumerate(docs, start=1):
         db.add(EdoDocument(message_id=msg.id, kind=d["kind"], annex_id=d.get("annex_id"), upd_id=d.get("upd_id"),
+                           custom_id=f"{m.code}/{d['kind']}-{idx}",
                            content_hash=d["hash"], markup=d.get("markup") or {}, source="вручную"))
     db.flush()
     return {"id": msg.id, "kind": msg.kind, "state": msg.state, "documents": len(docs),
             "message_id": msg.message_id, "rebuilt": rebuilt}
 
 
-def upload_draft(db: Session, m, user=None) -> dict:
+def upload_draft(db: Session, m, user=None, require_reports: bool = True) -> dict:
     """Локальный черновик → черновик в Диадоке (`PostMessage` с `IsDraft=true`). Возвращает message_id."""
     from app.edo.client import DiadokClient
     from app.edo.payload import message_payload
-    draft = create_draft(db, m, user)
+    draft = create_draft(db, m, user, require_reports=require_reports)
     if draft.get("message_id"):
         from app.edo.models import EdoMessage
         _ensure_request(db, m, db.get(EdoMessage, draft["id"]), user)
         db.flush()
         return {**draft, "remote": True}
     client = DiadokClient()
-    payload = message_payload(db, m, client)
+    payload = message_payload(db, m, client, require_reports=require_reports)
     res = client.post_message(payload, operation_id=f"edo-{m.id}-{draft['id']}")
     message_id = (res or {}).get("MessageId")
     if not message_id:
         raise EdoBuildError(["Диадок не вернул MessageId черновика"])
-    from app.edo.models import EdoMessage
+    from app.edo.models import EdoDocument, EdoMessage
     msg = db.get(EdoMessage, draft["id"])
     msg.message_id = message_id
     msg.meta = {"remote": True, "to_box": payload.get("ToBoxId")}
+    # Диадок возвращает EntityId и наш CustomDocumentId — сохраняем для последующей синхронизации.
+    try:
+        got = client.get_message(message_id)
+        by_custom = {d.custom_id: d for d in db.query(EdoDocument).filter(EdoDocument.message_id == msg.id)}
+        for entity in got.get("Entities") or []:
+            info = entity.get("DocumentInfo") or {}
+            row = by_custom.get(info.get("CustomDocumentId"))
+            if row is not None:
+                row.entity_id = entity.get("EntityId") or info.get("EntityId")
+    except Exception:  # noqa: BLE001 — черновик уже создан; идентификаторы догоним при синхронизации
+        pass
     _ensure_request(db, m, msg, user)
     db.flush()
     return {**draft, "message_id": message_id, "remote": True}
 
 
+def sync_package(db: Session, m, user=None) -> dict:
+    """Сверить сообщение в Диадоке с нашими документами. Пока по кнопке; крон — после пилота."""
+    from app.edo.client import DiadokClient
+    from app.edo.models import EdoDocument, EdoMessage
+    from app.master_deal import doc_sign as DS
+    from app.master_deal import issue as IS
+    msg = (db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id, EdoMessage.message_id.isnot(None))
+           .order_by(EdoMessage.id.desc()).first())
+    if msg is None:
+        raise EdoBuildError(["у пакета нет выгруженного черновика"])
+    got = DiadokClient().get_message(msg.message_id)
+    is_draft = bool(got.get("IsDraft"))
+    if not is_draft:
+        msg.state = "отправлен"
+        if msg.sent_at is None:
+            msg.sent_at = datetime.utcnow()
+    rows = {d.entity_id: d for d in db.query(EdoDocument).filter(EdoDocument.message_id == msg.id) if d.entity_id}
+    by_custom = {d.custom_id: d for d in db.query(EdoDocument).filter(EdoDocument.message_id == msg.id) if d.custom_id}
+    marked = 0
+    for entity in got.get("Entities") or []:
+        info = entity.get("DocumentInfo") or {}
+        row = rows.get(entity.get("EntityId")) or by_custom.get(info.get("CustomDocumentId"))
+        if row is None:
+            continue
+        row.entity_id = row.entity_id or entity.get("EntityId") or info.get("EntityId")
+        text = ((info.get("DocflowStatus") or {}).get("PrimaryStatus") or {}).get("StatusText") or ""
+        low = text.lower()
+        target = None
+        if "завершен" in low or "подписан" in low:
+            target = DS.SIGNED
+        elif "доставлен" in low or "отправлен" in low:
+            target = DS.SENT
+        elif "отказ" in low or "отклон" in low:
+            target = DS.REJECTED
+        if target:
+            row.state = target
+            if row.reject_reason is None and target == DS.REJECTED:
+                row.reject_reason = text[:500]
+            doc = None
+            if row.annex_id:
+                doc = db.get(__import__("app.sales.models", fromlist=["SalesAnnex"]).SalesAnnex, row.annex_id)
+            elif row.upd_id:
+                from app.master_deal.models import MasterDealUpd
+                doc = db.get(MasterDealUpd, row.upd_id)
+            if doc is not None:
+                try:
+                    DS.mark(db, doc, target, user, reason=text or None, source="Диадок")
+                    marked += 1
+                except DS.SignError:
+                    pass
+    IS.sync(db, m, user)
+    db.flush()
+    return {"message_id": msg.message_id, "is_draft": is_draft, "marked": marked,
+            "state": msg.state, "documents": len(rows)}
 def _ensure_request(db: Session, m, msg, user=None) -> None:
     """Заявка «отправить» на подпись: одна активная на сообщение (unique-индекс в миграции)."""
     from app.edo.models import EdoRequest

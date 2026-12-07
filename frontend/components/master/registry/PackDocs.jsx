@@ -79,7 +79,7 @@ function Doc({ label, num, ready, title, onClick, tail }) {
   )
 }
 
-function KitRow({ k, i, code, onPick, setErr, canEdit, onDone, mode, reports }) {
+function KitRow({ k, i, code, onPick, setErr, canEdit, onDone, mode, reports, edo }) {
   const s = k.sign?.state || 'upd'
   const hasReport = (reports || []).some(r => r.filename && (k.deals || []).includes(r.deal_code))
   return (
@@ -118,16 +118,16 @@ function KitRow({ k, i, code, onPick, setErr, canEdit, onDone, mode, reports }) 
             </>} />
           <Doc label="Отчёт" ready={!!hasReport} title={hasReport ? 'Отчёт по РК приложен в карточке сделки — в конверте' : 'Отчёта нет: приложите его в карточке сделки'} />
           {/* отметка отправки — последней справа (владелец 12.11.2026) */}
-          {canEdit && mode === 'send' && <SendButton code={code} target={{ upd_no: k.upd_no }} sign={k.sign} label={`комплект ${i}`} onDone={onDone} setErr={setErr} />}
+          {!edo && canEdit && mode === 'send' && <SendButton code={code} target={{ upd_no: k.upd_no }} sign={k.sign} label={`комплект ${i}`} onDone={onDone} setErr={setErr} />}
         </span>
       )}
-      {canEdit && mode !== 'send' && <SignActions code={code} target={{ upd_no: k.upd_no }} sign={k.sign} onDone={onDone} setErr={setErr} small stack />}
+      {!edo && canEdit && mode !== 'send' && <SignActions code={code} target={{ upd_no: k.upd_no }} sign={k.sign} onDone={onDone} setErr={setErr} small stack />}
       </span>
     </div>
   )
 }
 
-function Pack({ d, kitStart, status, canEdit, code, onPick, setErr, onDone, mode, onView, reports }) {
+function Pack({ d, kitStart, status, canEdit, code, onPick, setErr, onDone, mode, onView, reports, edo }) {
   const edit = canEdit && EDIT_STATUSES.has(status)
   const extra = d.kind === 'extra'
   return (
@@ -172,11 +172,11 @@ function Pack({ d, kitStart, status, canEdit, code, onPick, setErr, onDone, mode
               <Svg d={ICON.dl} />ДС pdf</span>
             {scanOpen(d) && <ScanTail scan={d.scan} what="ДС" onScan={() => downloadScan(code, d.scan, setErr)} onPick={() => onPick(`a${d.annex_id}`)} />}
           </span>}
-          {canEdit && mode === 'send' && <SendButton code={code} target={{ annex_id: d.annex_id }} sign={d.sign} label={shortAnnexNumber(d.number)} onDone={onDone} setErr={setErr} />}
-          {canEdit && mode !== 'send' && <SignActions code={code} target={{ annex_id: d.annex_id }} sign={d.sign} onDone={onDone} setErr={setErr} small stack />}
+          {!edo && canEdit && mode === 'send' && <SendButton code={code} target={{ annex_id: d.annex_id }} sign={d.sign} label={shortAnnexNumber(d.number)} onDone={onDone} setErr={setErr} />}
+          {!edo && canEdit && mode !== 'send' && <SignActions code={code} target={{ annex_id: d.annex_id }} sign={d.sign} onDone={onDone} setErr={setErr} small stack />}
         </span>
       </div>
-      {d.kits.map((k, j) => <KitRow key={k.upd_no} k={k} i={kitStart + j} code={code} onPick={onPick} setErr={setErr} canEdit={canEdit} onDone={onDone} mode={mode} reports={reports} />)}
+      {d.kits.map((k, j) => <KitRow key={k.upd_no} k={k} i={kitStart + j} code={code} onPick={onPick} setErr={setErr} canEdit={canEdit} onDone={onDone} mode={mode} reports={reports} edo={edo} />)}
     </div>
   )
 }
@@ -201,6 +201,7 @@ function Reports({ reports, setErr }) {
 /** Все ДС пакета с отметками подписи каждого документа (02.11.2026). Скан — только у бумаги, ушедшей клиенту. */
 export default function PackDocs({ m, canEdit, onPick, setErr, onDone }) {
   const mode = sendMode(m)
+  const edo = !!m.edo_configured && !m.issue?.paper
   const [view, setView] = useState(null)          // ДС, открытый окном просмотра
   const [mayView, setMayView] = useState(false)   // просмотр берёт ДС из «Приложений» — без их права кнопки нет (ревью 12.11.2026)
   useEffect(() => { setMayView(can(getPermissions(), 'annexes', 'view')) }, [])
@@ -210,7 +211,7 @@ export default function PackDocs({ m, canEdit, onPick, setErr, onDone }) {
       {m.docs.ds.map(d => {
         const s = start
         start += d.kits.length
-        return <Pack key={d.annex_id} d={d} kitStart={s} status={m.status} canEdit={canEdit} code={m.code} onPick={onPick} setErr={setErr} onDone={onDone} mode={mode} onView={mayView ? setView : null} reports={m.docs.reports} />
+        return <Pack key={d.annex_id} d={d} kitStart={s} status={m.status} canEdit={canEdit} code={m.code} onPick={onPick} setErr={setErr} onDone={onDone} mode={mode} onView={mayView ? setView : null} reports={m.docs.reports} edo={edo} />
       })}
       {!m.docs.paper && <Reports reports={m.docs.reports} setErr={setErr} />}
       {view && <DsViewer annexId={view.annex_id} title={shortAnnexNumber(view.number)} onClose={() => setView(null)} onError={setErr} />}

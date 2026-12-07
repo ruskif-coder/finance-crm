@@ -20,6 +20,20 @@ UPD_VERSION = "utd970_05_03_01"
 def _meta(d: dict) -> list:
     m = d.get("markup") or {}
     out = [{"Key": "FileName", "Value": d.get("filename") or f"{d['kind']}.bin"}]
+    if d.get("kind") == "УПД":
+        return out                      # формализованный XML не принимает дополнительные метаданные
+    if d.get("kind") == "ДС":
+        # Тип ДС требует договор; для «Доп. соглашения» ещё сумму/валюту (см. GetDocumentTypes).
+        out.append({"Key": "DocumentNumber", "Value": str(m.get("number") or "")})
+        if m.get("document_kind") == "дс":
+            out += [{"Key": "DocumentDate", "Value": m.get("date") or ""},
+                    {"Key": "TotalSum", "Value": f"{float(m.get('amount') or 0):.2f}"},
+                    {"Key": "CurrencyCode", "Value": "643"}]
+        if m.get("contract_number"):
+            out.append({"Key": "ContractDocumentNumber", "Value": str(m["contract_number"])})
+        if m.get("contract_date"):
+            out.append({"Key": "ContractDocumentDate", "Value": m["contract_date"]})
+        return out
     if m.get("number"):
         out.append({"Key": "DocumentNumber", "Value": str(m["number"])})
     if m.get("date"):
@@ -27,9 +41,18 @@ def _meta(d: dict) -> list:
     return out
 
 
-def message_payload(db: Session, m, client, recipient: Optional[dict] = None) -> dict:
+def _type_of(d: dict) -> str:
+    if d.get("kind") == "УПД":
+        return UPD_TYPE
+    if d.get("kind") == "ДС":
+        return "SupplementaryAgreement" if (d.get("markup") or {}).get("document_kind") == "дс" else "ContractAppendix"
+    return "Nonformalized"
+
+
+def message_payload(db: Session, m, client, recipient: Optional[dict] = None,
+                    require_reports: bool = True) -> dict:
     """Собрать тело PostMessage. `client` — DiadokClient (нужен для ящиков); без ящика получателя — отказ."""
-    env = envelope(db, m)
+    env = envelope(db, m, require_reports=require_reports)
     if env["errors"]:
         raise EdoBuildError(env["errors"])
     rec = recipient or env["recipient"]
@@ -40,15 +63,16 @@ def message_payload(db: Session, m, client, recipient: Optional[dict] = None) ->
         raise EdoBuildError([f"контрагент ИНН {rec['inn']} не найден в Диадоке — пригласите его"])
     from_box = client.resolve_box()
     attachments = []
-    for i, d in enumerate(message_docs(db, m), start=1):
+    for i, d in enumerate(message_docs(db, m, require_reports=require_reports), start=1):
         kind = d["kind"]
         item = {
             "SignedContent": {"Content": base64.b64encode(d["content"]).decode("ascii")},
             "NeedRecipientSignature": kind in ("ДС", "УПД"),
             "CustomDocumentId": f"{m.code}/{kind}-{i}",
-            "Metadata": _meta(d),
-            "TypeNamedId": UPD_TYPE if kind == "УПД" else "Nonformalized",
+            "TypeNamedId": _type_of(d),
         }
+        if kind != "УПД":
+            item["Metadata"] = _meta(d)
         if kind == "УПД":
             item["Function"] = UPD_FUNCTION
             item["Version"] = UPD_VERSION
