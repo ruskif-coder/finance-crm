@@ -14,9 +14,10 @@ import { mln } from '@/components/accounts/dashboard/ladder'
 import PackAction from '@/components/accounts/deals/packAction'
 import { plural } from '@/components/master/kit'
 import { DOC_STAGES, packMine, packTurn } from '@/components/accounts/deals/contours'
+import { ST } from '@/lib/statusModel'
 
-const SUB = { 'черновик': 'раскладка по ДС и комплектам', 'согласование': 'юрист и аккаунт', 'ждём 1С': 'бухгалтер делает счёт и УПД',
-  'выставление': 'финансы отправляют клиенту', 'ждём оплату': 'вне фокуса аккаунта — ведут финансы' }
+const SUB = { [ST.DRAFT]: 'раскладка по ДС и комплектам', [ST.AGREE]: 'юрист и аккаунт', [ST.WAIT_1C]: 'бухгалтер делает счёт и УПД',
+  [ST.ISSUE]: 'финансы отправляют клиенту', [ST.WAIT_PAY]: 'вне фокуса аккаунта — ведут финансы' }
 const SEC = { fontFamily: MONO, fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', padding: '0 4px' }
 const deals = (p) => (p.deal_codes || []).length
 
@@ -84,7 +85,7 @@ export default function PackBoard({ packs, picked, canEdit, onReload }) {
         const list = packs.filter(p => p.status === st.key)
         const mineL = list.filter(packMine)
         const rest = list.filter(p => !packMine(p))
-        const pay = st.key === 'ждём оплату'
+        const pay = st.key === ST.WAIT_PAY
         const n = { mine: mineL.length, wait: rest.length }
         return (
           <div key={st.key} style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>

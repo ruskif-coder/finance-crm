@@ -9,9 +9,10 @@ import { fmtDateTimeShort } from '@/lib/dates'
 import { SignBadge } from '@/components/master/docParts'
 import { can, getPermissions } from '@/lib/auth'
 import { detailText } from '@/lib/loadError'
+import { ST } from '@/lib/statusModel'
 
-const ISSUE = 'выставление'
-const WAIT = new Set(['ждём оплату', 'ждём сканы'])
+const ISSUE = ST.ISSUE
+const WAIT = new Set([ST.WAIT_PAY, ST.WAIT_SCANS])
 const CLOCK = 'M12 6v6l4 2'
 const OK = 'M5 12.5l4.5 4.5L19 7.5'
 
@@ -31,8 +32,12 @@ function Pill({ text, bg, fg, border, dashed, icon, title }) {
   )
 }
 
-export function SendBadge({ sign, mode }) {
+export function SendBadge({ sign, mode, draft }) {
   const s = sign?.state
+  if (mode === 'send' && draft && s !== 'подписан' && s !== 'отклонён' && s !== 'выставлен') {
+    return <Pill text="ждёт подписи" bg="var(--warning-bg)" fg="var(--warning-fg)" border="var(--warning-border)" dashed icon={CLOCK}
+      title="Черновик в ЭДО создан — подпишите его в Диадоке" />
+  }
   if (mode === 'send' && s === 'выставлен') {
     return <Pill text={`отправлен · ${fmtDateTimeShort(sign.sent_at)}`} bg="var(--accent-tint)" fg="var(--accent-fg)" border="var(--accent-border)" icon={OK}
       title={`Отмечено: отправлен клиенту в Диадок ${fmtDateTimeShort(sign.sent_at)}${sign.sent_by ? ` · ${sign.sent_by}` : ''}`} />

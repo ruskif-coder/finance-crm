@@ -1,0 +1,71 @@
+# -*- coding: utf-8 -*-
+"""Замки ЭДО (план, раздел 8): пока по документу есть живой конверт, ручные отметки и возвраты запрещены.
+
+Живой — черновик (его видит только отправитель) и отправленное сообщение. Аннулированное/удалённое не держит документ.
+Проверки точечные, по документу: у пакета может быть несколько конвертов и часть документов уже ушла.
+"""
+from sqlalchemy.orm import Session
+
+from app.edo import state as S
+from app.edo.models import EdoDocument, EdoMessage
+
+
+def live_message(db: Session, message_id: int):
+    if db is None or not message_id:
+        return None
+    return (db.query(EdoMessage)
+            .filter(EdoMessage.id == message_id, EdoMessage.state.in_((S.MESSAGE_DRAFT, S.MESSAGE_SENT)))
+            .first())
+
+
+def locked(db: Session, doc):
+    """Живой конверт, в котором лежит этот ДС/УПД, или None. Аннулированный документ больше не держим."""
+    if db is None or not hasattr(db, "query") or doc is None or getattr(doc, "id", None) is None:
+        return None
+    annex = getattr(doc, "id") if getattr(doc, "__tablename__", "") == "sales_annexes" else None
+    upd = getattr(doc, "id") if getattr(doc, "__tablename__", "") == "master_deal_upds" else None
+    q = db.query(EdoDocument).filter(EdoDocument.message_id.in_(
+        db.query(EdoMessage.id).filter(EdoMessage.state.in_((S.MESSAGE_DRAFT, S.MESSAGE_SENT)))))
+    if annex:
+        q = q.filter(EdoDocument.annex_id == annex)
+    elif upd:
+        q = q.filter(EdoDocument.upd_id == upd)
+    else:
+        return None
+    row = q.first()
+    if row is None or row.state == S.DOC_ANNULLED:
+        return None
+    return row
+
+
+def package_locked(db: Session, m):
+    """Живой конверт пакета, в котором есть хотя бы один не аннулированный документ."""
+    if db is None or m is None or getattr(m, "id", None) is None:
+        return None
+    rows = (db.query(EdoDocument)
+            .join(EdoMessage, EdoMessage.id == EdoDocument.message_id)
+            .filter(EdoMessage.master_deal_id == m.id,
+                    EdoMessage.state.in_((S.MESSAGE_DRAFT, S.MESSAGE_SENT)))
+            .all())
+    for row in rows:
+        if row.state != S.DOC_ANNULLED:
+            return row
+    return None
+
+
+def package_reason(db: Session, m) -> str:
+    row = package_locked(db, m)
+    if row is None:
+        return ""
+    msg = live_message(db, row.message_id)
+    when = f" с {msg.sent_at:%d.%m.%Y %H:%M}" if msg and msg.sent_at else ""
+    return f"Пакет в ЭДО{when} — правки и возвраты только после удаления черновика или аннулирования"
+
+
+def reason(db: Session, doc) -> str:
+    row = locked(db, doc)
+    if row is None:
+        return ""
+    msg = live_message(db, row.message_id)
+    when = f" с {msg.sent_at:%d.%m.%Y %H:%M}" if msg and msg.sent_at else ""
+    return f"Документ в ЭДО{when} — правки и отметки только после удаления черновика или аннулирования"

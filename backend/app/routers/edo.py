@@ -4,7 +4,7 @@
 Пока только чтение — список «Требует вашей подписи» и счётчик для бейджа. Создание заявок, черновики и поллер —
 шаги 2–5; ручки появятся там же. Право `edo_requests`: владелец и бухгалтер.
 """
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -16,6 +16,21 @@ from app.routers.auth import get_current_user
 router = APIRouter()
 
 VIEW = require_permission("edo_requests", "view")
+EDIT = require_permission("edo_requests", "edit")
+SYNC = require_permission("master_deals_sign", "edit")
+
+
+@router.post("/sync")
+def sync_box(db: Session = Depends(get_db), user: User = Depends(get_current_user), _=Depends(SYNC)):
+    """Один проход по ящику после курсора; кнопка/крон вызывают его, не трогая пакеты напрямую."""
+    from app.edo import sync as SY
+    try:
+        out = SY.sync_box(db, user)
+        db.commit()
+        return out
+    except Exception as e:  # noqa: BLE001 — ошибка уже записана в edo_sync_state.last_error
+        db.rollback()
+        raise HTTPException(502, f"Синхронизация ЭДО не прошла: {e}")
 
 _SQL = text("""
     SELECT r.id, r.kind, r.state, r.reason, r.created_at,
@@ -36,6 +51,21 @@ def requests_list(db: Session = Depends(get_db), user: User = Depends(get_curren
                   _=Depends(VIEW)):
     rows = [dict(x) for x in db.execute(_SQL).mappings().all()]
     return {"rows": rows, "count": len(rows)}
+
+
+@router.post("/requests/{request_id}/cancel")
+def request_cancel(request_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user),
+                   _=Depends(EDIT)):
+    """Передумали: заявка закрывается, документы не трогаем."""
+    row = db.execute(text("SELECT id, state FROM edo_requests WHERE id = :i FOR UPDATE"), {"i": request_id}).mappings().first()
+    if not row:
+        raise HTTPException(404, "Заявка не найдена")
+    if row["state"] not in ("ждёт подписи", "подписано, ждём подтверждения"):
+        raise HTTPException(409, f"Заявка уже «{row['state']}»")
+    db.execute(text("UPDATE edo_requests SET state='отклонена', closed_at=now(), closed_by=:u WHERE id=:i"),
+               {"u": getattr(user, "id", None), "i": request_id})
+    db.commit()
+    return {"ok": True, "id": request_id}
 
 
 @router.get("/requests/count")

@@ -72,6 +72,9 @@ def _set_composition(db: Session, m: MasterDeal, deals: list) -> None:
 
 
 def rebuild(db: Session, m: MasterDeal, deal_ids: list, reason: str, user=None) -> dict:
+    from app.edo import locks
+    if locks.package_locked(db, m):
+        raise MS.MasterError(409, locks.package_reason(db, m))
     """Пересобрать пакет под новый состав. → {mode, deals, annexes, total}. `commit` — за вызывающим."""
     from app.models import Contract
     from app.sales.models import SalesAnnex

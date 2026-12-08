@@ -12,6 +12,7 @@ import { CLOSE_MODE, MasterStatusPill } from '@/lib/masterStatus'
 import EfficiencyRow from '@/components/master/EfficiencyRow'
 import StagePipeline from '@/components/master/StagePipeline'
 import RevertStage from '@/components/master/RevertStage'
+import { ST } from '@/lib/statusModel'
 
 // хендофф «реестр + карточка»: код·название · статус · сверка · режим · цена за ед.·модель · к закрытию до НДС · с НДС · ×
 const GRID = 'minmax(0,2fr) 150px minmax(0,1.2fr) 100px 110px 150px 150px 26px'
@@ -64,7 +65,7 @@ export default function MasterHeader({ m, locked, busy, onAdd, onRemove, onDisba
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
         <span style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.025em', whiteSpace: 'nowrap' }}>Мастер-сделка {m.code}</span>
         <span style={{ alignSelf: 'center' }}><MasterStatusPill status={m.status} label={m.status} height={24} /></span>
-        {!!m.docs && m.status !== 'черновик' && <span style={{ fontFamily: MONO, fontSize: 9, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--text-faint)' }}>{m.docs.paper ? 'бумага' : 'ЭДО'}</span>}
+        {!!m.docs && m.status !== ST.DRAFT && <span style={{ fontFamily: MONO, fontSize: 9, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--text-faint)' }}>{m.docs.paper ? 'бумага' : 'ЭДО'}</span>}
         <span style={{ fontSize: 12, color: 'var(--text-muted)', minWidth: 0 }}>
           договор <span style={{ fontFamily: MONO, color: 'var(--text-secondary)', ...nw }}>№ {m.contract?.number || '—'}</span> от <span style={nw}>{fmtDateFull(m.contract?.date)}</span>
           {' · '}{m.payer?.name || 'плательщик не задан'}{m.payer?.inn ? <>, ИНН <span style={{ fontFamily: MONO, ...nw }}>{m.payer.inn}</span></> : ''}

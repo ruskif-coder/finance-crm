@@ -15,6 +15,7 @@ import { InEdo, SignActions, SignBadge, downloadScan, scanOpen, signFrame } from
 import DsViewer from '@/components/onecDesk/DsViewer'
 import { SendBadge, SendButton, sendFrame, sendMode } from '@/components/master/registry/SendMark'
 import { shortAnnexNumber } from '@/lib/annexNumber'
+import { ST } from '@/lib/statusModel'
 
 const GRID = { display: 'grid', gridTemplateColumns: '260px minmax(120px,1fr) 150px max-content', gap: 10, alignItems: 'center' }
 // Первая ячейка ДС и комплекта: название строкой, статус подписи — второй строкой под ним, одинаково у обоих (владелец 18.11.2026: «разнобой», «можно 2 строкой»)
@@ -24,7 +25,7 @@ const TITLE_CELL = { display: 'flex', flexDirection: 'column', alignItems: 'flex
 const BADGE_LEFT = { alignSelf: 'flex-start' }
 const ICON = { dl: 'M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14', none: 'M5 12h14', ok: 'M5 12.5l4.5 4.5L19 7.5', plus: 'M12 5v14M5 12h14',
   clock: 'M12 8v4l2.5 1.5' }
-const EDIT_STATUSES = new Set(['черновик', 'согласование'])
+const EDIT_STATUSES = new Set([ST.DRAFT, ST.AGREE])
 
 const Svg = ({ d, size = 11, w = 2, children }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={w} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{children || <path d={d} />}</svg>
@@ -79,7 +80,7 @@ function Doc({ label, num, ready, title, onClick, tail }) {
   )
 }
 
-function KitRow({ k, i, code, onPick, setErr, canEdit, onDone, mode, reports, edo }) {
+function KitRow({ k, i, code, onPick, setErr, canEdit, onDone, mode, reports, edo, draft }) {
   const s = k.sign?.state || 'upd'
   const hasReport = (reports || []).some(r => r.filename && (k.deals || []).includes(r.deal_code))
   return (
@@ -90,7 +91,7 @@ function KitRow({ k, i, code, onPick, setErr, canEdit, onDone, mode, reports, ed
           <span style={{ fontFamily: MONO, fontSize: 11.5, fontWeight: 700, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
             Комплект {i}{k.upd_doc_no ? ` · УПД № ${k.upd_doc_no}` : ''}</span>
         </span>
-        <span style={BADGE_LEFT}>{mode ? <SendBadge sign={k.sign} mode={mode} /> : <SignBadge s={s} small />}</span>
+        <span style={BADGE_LEFT}>{mode ? <SendBadge sign={k.sign} mode={mode} draft={draft} /> : <SignBadge s={s} small />}</span>
       </span>
       <span title={k.deals.length ? `сделки: ${k.deals.join(', ')}` : undefined}
         style={{ fontSize: 11.5, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{k.group}</span>
@@ -127,7 +128,7 @@ function KitRow({ k, i, code, onPick, setErr, canEdit, onDone, mode, reports, ed
   )
 }
 
-function Pack({ d, kitStart, status, canEdit, code, onPick, setErr, onDone, mode, onView, reports, edo }) {
+function Pack({ d, kitStart, status, canEdit, code, onPick, setErr, onDone, mode, onView, reports, edo, draft }) {
   const edit = canEdit && EDIT_STATUSES.has(status)
   const extra = d.kind === 'extra'
   return (
@@ -135,7 +136,7 @@ function Pack({ d, kitStart, status, canEdit, code, onPick, setErr, onDone, mode
       <div style={{ ...GRID, padding: '6px 10px', background: 'var(--bg-subtle)', borderBottom: '1px solid var(--border-inner)' }}>
         <span style={TITLE_CELL}>
           <span style={{ fontFamily: MONO, fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap' }} title={d.number}>{shortAnnexNumber(d.number)}</span>
-          <span style={BADGE_LEFT}>{d.edo_link ? <InEdo link={d.edo_link} small /> : mode ? <SendBadge sign={d.sign} mode={mode} /> : <SignBadge s={d.sign?.state || 'none'} small />}</span>
+          <span style={BADGE_LEFT}>{d.edo_link ? <InEdo link={d.edo_link} small /> : mode ? <SendBadge sign={d.sign} mode={mode} draft={draft} /> : <SignBadge s={d.sign?.state || 'none'} small />}</span>
         </span>
         <span title={`Услуги в ДС: ${d.services.join(', ')}`} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap' }}>
           <span style={{ display: 'flex', alignItems: 'baseline', gap: '4px 8px', flex: '0 0 auto' }}>
@@ -154,7 +155,7 @@ function Pack({ d, kitStart, status, canEdit, code, onPick, setErr, onDone, mode
         <span style={{ display: 'flex', alignItems: 'center', gap: 5, justifyContent: 'flex-end', flexWrap: 'nowrap', whiteSpace: 'nowrap' }}>
           {edit && (
             <Link href={`/directory/annexes/${d.annex_id}`} data-noexp
-              title={status === 'согласование' ? 'Редактировать ДС — согласование у юриста начнётся заново' : 'Редактировать ДС в конструкторе'}
+              title={status === ST.AGREE ? 'Редактировать ДС — согласование у юриста начнётся заново' : 'Редактировать ДС в конструкторе'}
               style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 24, boxSizing: 'border-box', border: '1px solid var(--accent-border)',
                 borderRadius: 7, background: 'var(--bg-card)', color: 'var(--accent)', textDecoration: 'none' }}>
               <Svg size={12}><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3z" /><path d="M13.5 6.5l3 3" /></Svg>
@@ -176,7 +177,7 @@ function Pack({ d, kitStart, status, canEdit, code, onPick, setErr, onDone, mode
           {!edo && canEdit && mode !== 'send' && <SignActions code={code} target={{ annex_id: d.annex_id }} sign={d.sign} onDone={onDone} setErr={setErr} small stack />}
         </span>
       </div>
-      {d.kits.map((k, j) => <KitRow key={k.upd_no} k={k} i={kitStart + j} code={code} onPick={onPick} setErr={setErr} canEdit={canEdit} onDone={onDone} mode={mode} reports={reports} edo={edo} />)}
+      {d.kits.map((k, j) => <KitRow key={k.upd_no} k={k} i={kitStart + j} code={code} onPick={onPick} setErr={setErr} canEdit={canEdit} onDone={onDone} mode={mode} reports={reports} edo={edo} draft={draft} />)}
     </div>
   )
 }
@@ -201,7 +202,8 @@ function Reports({ reports, setErr }) {
 /** Все ДС пакета с отметками подписи каждого документа (02.11.2026). Скан — только у бумаги, ушедшей клиенту. */
 export default function PackDocs({ m, canEdit, onPick, setErr, onDone }) {
   const mode = sendMode(m)
-  const edo = !!m.edo_configured && !m.issue?.paper
+  const edo = m.issue?.channel === 'ЭДО' && !m.issue?.paper
+  const draft = !!m.edo_draft
   const [view, setView] = useState(null)          // ДС, открытый окном просмотра
   const [mayView, setMayView] = useState(false)   // просмотр берёт ДС из «Приложений» — без их права кнопки нет (ревью 12.11.2026)
   useEffect(() => { setMayView(can(getPermissions(), 'annexes', 'view')) }, [])
@@ -211,7 +213,7 @@ export default function PackDocs({ m, canEdit, onPick, setErr, onDone }) {
       {m.docs.ds.map(d => {
         const s = start
         start += d.kits.length
-        return <Pack key={d.annex_id} d={d} kitStart={s} status={m.status} canEdit={canEdit} code={m.code} onPick={onPick} setErr={setErr} onDone={onDone} mode={mode} onView={mayView ? setView : null} reports={m.docs.reports} edo={edo} />
+        return <Pack key={d.annex_id} d={d} kitStart={s} status={m.status} canEdit={canEdit} code={m.code} onPick={onPick} setErr={setErr} onDone={onDone} mode={mode} onView={mayView ? setView : null} reports={m.docs.reports} edo={edo} draft={!!m.edo_draft} />
       })}
       {!m.docs.paper && <Reports reports={m.docs.reports} setErr={setErr} />}
       {view && <DsViewer annexId={view.annex_id} title={shortAnnexNumber(view.number)} onClose={() => setView(null)} onError={setErr} />}

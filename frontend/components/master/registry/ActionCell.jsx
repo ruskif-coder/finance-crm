@@ -7,6 +7,7 @@ import { MONO } from '@/components/salesTableKit'
 import { STEP, stepLabel } from '@/lib/masterSteps'
 import StepConfirm from '@/components/master/StepConfirm'
 import { BTN_ARCH, BTN_LINK, BTN_STEP } from '@/components/master/registry/kit'
+import { ST } from '@/lib/statusModel'
 
 export default function ActionCell({ r, canEdit, open, onAsk, onClose, onDone, onExpand }) {
   const step = canEdit ? STEP[r.step] : null
@@ -20,7 +21,7 @@ export default function ActionCell({ r, canEdit, open, onAsk, onClose, onDone, o
       ) : r.step === 'contract' ? (
         <Link href={`/directory/contracts?q=${encodeURIComponent(r.contract?.number || '')}`} title="Открыть договор: не задано ЭДО или бумага"
           style={{ ...BTN_LINK, color: 'var(--danger-fg)', fontWeight: 700 }}>в договор</Link>
-      ) : r.status !== 'архив' ? (
+      ) : r.status !== ST.ARCHIVE ? (
         <Link href={`/accounts/master/${r.code}`} title="Открыть карточку пакета" style={BTN_LINK}>открыть</Link>
       ) : null}
       {!!r.moved && <span style={{ fontFamily: MONO, fontSize: 9, letterSpacing: '.04em', color: 'var(--income-fg)', whiteSpace: 'nowrap' }}>✓ перешёл в «{r.moved}»</span>}

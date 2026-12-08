@@ -1,0 +1,273 @@
+# -*- coding: utf-8 -*-
+"""Синхронизация ЭДО: события ящика, курсор, факты документа, закрытие заявок (план, шаг 5).
+
+Точка входа для кнопки «Проверить статусы» — `sync_message`; общий проход по ящику — `sync_box` (курсор
+`edo_sync_state`, идемпотентность по `edo_events.event_id`). Наружу не бросаем «сырые» ответы Диадока: ошибка
+пишется в `last_error`, локальные данные не меняются.
+"""
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy.orm import Session
+
+from app.edo import state as S
+from app.edo.client import DiadokClient, EdoError
+from app.edo.models import EdoDocument, EdoEvent, EdoMessage, EdoRequest, EdoSyncState
+from app.master_deal import doc_sign as DS
+from app.master_deal import issue as IS
+from app.master_deal import status as MST
+from app.master_deal.models import MasterDeal
+
+
+def state_for(text_status: str, is_draft: bool = False) -> str:
+    """Текст `DocflowStatus.PrimaryStatus.StatusText` → наше состояние документа."""
+    t = (text_status or "").lower()
+    if is_draft or "требуется подписать и отправить" in t:
+        return S.DOC_IN_MESSAGE
+    if "ожидается аннулирование" in t or "запрошено аннулирование" in t:
+        return S.DOC_ANNUL_WAIT
+    if "аннулир" in t:
+        return S.DOC_ANNULLED
+    if "отказ" in t or "отклон" in t:
+        return S.DOC_REJECTED
+    if "подписан" in t or "завершен" in t:
+        return S.DOC_SIGNED
+    if "доставлен" in t or "отправлен" in t or "ожидается подпись" in t:
+        return S.DOC_DELIVERED
+    return S.DOC_IN_MESSAGE
+
+
+def _event_id(event: dict) -> str:
+    return str(event.get("EventId") or event.get("IndexKey") or "")
+
+
+def _remember(db: Session, event: dict) -> bool:
+    """True — событие новое; False — уже было (повтор не двигает статусы)."""
+    eid = _event_id(event)
+    if not eid:
+        return False
+    if db.query(EdoEvent.id).filter(EdoEvent.event_id == eid).first():
+        return False
+    doc = event.get("Document") or {}
+    db.add(EdoEvent(event_id=eid, type=str(event.get("Type") or "docflow"),
+                    message_id=(doc.get("DocumentId") or {}).get("MessageId"),
+                    payload=event))
+    db.flush()
+    return True
+
+
+def _find_doc(db: Session, doc: dict) -> EdoDocument | None:
+    did = doc.get("DocumentId") or {}
+    entity = did.get("EntityId")
+    if entity:
+        row = db.query(EdoDocument).filter(EdoDocument.entity_id == entity).first()
+        if row:
+            return row
+    info = doc.get("DocumentInfo") or {}
+    custom = info.get("CustomDocumentId")
+    if custom:
+        return db.query(EdoDocument).filter(EdoDocument.custom_id == custom).first()
+    return None
+
+
+def rejection_reason(info: dict) -> str:
+    """Причина отказа из Диадока; пусто — честная пометка, а не выдуманная причина."""
+    for key in ("SignatureRejectionInfo", "RejectionInfo"):
+        x = info.get(key) or {}
+        text = x.get("ErrorMessage") or x.get("Reason") or x.get("Comment")
+        if text:
+            return str(text)[:5000]
+    return "причина не указана"
+
+
+def _mark_doc(db: Session, row: EdoDocument, status_text: str, user=None, info: dict | None = None) -> bool:
+    target = state_for(status_text)
+    if target == S.DOC_IN_MESSAGE:
+        row.state = target
+        return False
+    row.state = target
+    if target == S.DOC_ANNUL_WAIT:
+        row.annul_state = status_text
+        return False
+    if target == S.DOC_ANNULLED:
+        row.annul_state = status_text
+        return False
+    doc = None
+    if row.annex_id:
+        from app.sales.models import SalesAnnex
+        doc = db.get(SalesAnnex, row.annex_id)
+    elif row.upd_id:
+        from app.master_deal.models import MasterDealUpd
+        doc = db.get(MasterDealUpd, row.upd_id)
+    if doc is None:
+        return False
+    sign_state = {S.DOC_SIGNED: DS.SIGNED, S.DOC_DELIVERED: DS.SENT,
+                  S.DOC_REJECTED: DS.REJECTED}.get(target)
+    if sign_state is None:
+        return False
+    why = rejection_reason(info or {}) if target == S.DOC_REJECTED else f"Диадок: {status_text}"
+    if target == S.DOC_REJECTED:
+        row.reject_reason = why
+        row.reject_at = datetime.utcnow()
+    try:
+        DS.mark(db, doc, sign_state, user, reason=why, source="ЭДО")
+        return True
+    except DS.SignError:
+        return False
+
+
+def _close_send_requests(db: Session, msg: EdoMessage, user=None) -> int:
+    if msg is None:
+        return 0
+    q = db.query(EdoRequest).filter(EdoRequest.message_id == msg.id,
+                                    EdoRequest.kind == S.REQUEST_SEND,
+                                    EdoRequest.state.in_((S.REQUEST_WAIT, S.REQUEST_SIGNED)))
+    n = 0
+    for r in q:
+        r.state = S.REQUEST_CLOSED
+        r.closed_at = datetime.utcnow()
+        r.closed_by = getattr(user, "id", None)
+        n += 1
+    return n
+
+
+def apply_message(db: Session, data: dict, user=None) -> dict:
+    """Разобрать `GetMessage`/событие: обновить документы, сообщение и заявки."""
+    msg_id = data.get("MessageId")
+    msg = db.query(EdoMessage).filter(EdoMessage.message_id == msg_id).first() if msg_id else None
+    is_draft = bool(data.get("IsDraft"))
+    if msg is not None:
+        msg.state = S.MESSAGE_DRAFT if is_draft else S.MESSAGE_SENT
+        if not is_draft and msg.sent_at is None:
+            msg.sent_at = datetime.utcnow()
+    rows = 0
+    marked = 0
+    for entity in data.get("Entities") or []:
+        info = entity.get("DocumentInfo") or {}
+        status = ((info.get("DocflowStatus") or {}).get("PrimaryStatus") or {}).get("StatusText") or ""
+        row = _find_doc(db, {"DocumentId": {"EntityId": entity.get("EntityId")}, "DocumentInfo": info})
+        if row is None and msg is not None:
+            custom = info.get("CustomDocumentId")
+            row = (db.query(EdoDocument).filter(EdoDocument.message_id == msg.id,
+                                                EdoDocument.custom_id == custom).first())
+        if row is None:
+            continue
+        rows += 1
+        if entity.get("EntityId") and not row.entity_id:
+            row.entity_id = entity["EntityId"]
+        if _mark_doc(db, row, status, user, info):
+            marked += 1
+    closed = 0
+    if msg is not None and not is_draft:
+        closed = _close_send_requests(db, msg, user)
+        IS.sync(db, db.get(MasterDeal, msg.master_deal_id), user)
+    return {"message_id": msg_id, "is_draft": is_draft, "documents": rows, "marked": marked, "requests_closed": closed}
+
+
+def recover_deleted_draft(db: Session, msg: EdoMessage, user=None) -> dict:
+    """Черновик удалили вручную в Диадоке: локальную тень убираем, документы остаются на прежнем шаге.
+
+    Диадок на `GetMessage` отвечает 404; это не сеть и не «неизвестно». Заявка закрывается, событие
+    `draft_deleted` остаётся в `edo_events`, пакет возвращается на «выставление» (если уже успел уйти дальше —
+    не откатываем: удалить отправленное нельзя).
+    """
+    if msg.state != S.MESSAGE_DRAFT:
+        raise EdoError(409, "Сообщение уже не черновик — удаление не откатываем")
+    msg.state = S.MESSAGE_DELETED
+    for row in db.query(EdoDocument).filter(EdoDocument.message_id == msg.id):
+        row.state = S.DOC_IN_MESSAGE
+        row.annul_state = "черновик удалён в Диадоке"
+    closed = 0
+    for req in db.query(EdoRequest).filter(EdoRequest.message_id == msg.id,
+                                           EdoRequest.state.in_((S.REQUEST_WAIT, S.REQUEST_SIGNED))):
+        req.state = S.REQUEST_CANCELLED
+        req.closed_at = datetime.utcnow()
+        req.closed_by = getattr(user, "id", None)
+        closed += 1
+    event_id = f"draft-deleted:{msg.message_id}"
+    if not db.query(EdoEvent.id).filter(EdoEvent.event_id == event_id).first():
+        db.add(EdoEvent(event_id=event_id, type="draft_deleted", message_id=msg.message_id,
+                        payload={"reason": "GetMessage 404: черновик удалён вручную"}))
+    m = db.get(MasterDeal, msg.master_deal_id)
+    if m is not None and m.status == MST.WAIT_CONTRACTOR:
+        m.status = MST.ISSUE
+        IS.sync(db, m, user)
+    db.flush()
+    return {"message_id": msg.message_id, "recovered": True, "state": msg.state,
+            "documents": 0, "requests_closed": closed}
+
+
+def sync_message(db: Session, msg: EdoMessage, user=None) -> dict:
+    try:
+        got = DiadokClient().get_message(msg.message_id)
+    except EdoError as e:
+        if e.status in (404, 410):
+            return recover_deleted_draft(db, msg, user)
+        raise
+    stamp = None
+    for e in got.get("Entities") or []:
+        info = e.get("DocumentInfo") or {}
+        stamp = info.get("LastModificationTimestampTicks") or stamp
+    event_id = f"message:{msg.message_id}:{stamp or ''}"
+    if not db.query(EdoEvent.id).filter(EdoEvent.event_id == event_id).first():
+        db.add(EdoEvent(event_id=event_id, type="message", message_id=msg.message_id, payload={"MessageId": msg.message_id}))
+        db.flush()
+    return apply_message(db, got, user)
+
+
+def sync_box(db: Session, user=None, *, page_size: int = 500, max_pages: int = 20,
+             since_days: int = 30) -> dict:
+    """Один проход по ящику: события после курсора, без повторов, только вперёд."""
+    client = DiadokClient()
+    box = client.resolve_box()
+    state = db.query(EdoSyncState).filter(EdoSyncState.box_id == box).first()
+    if state is None:
+        state = EdoSyncState(box_id=box, pages=0)
+        db.add(state)
+        db.flush()
+    request = {"PopulateDocuments": True, "InjectEntityContent": False, "Limit": page_size}
+    if state.after_index_key:
+        request["AfterIndexKey"] = state.after_index_key
+    else:
+        frm = datetime.now(timezone.utc) - timedelta(days=since_days)
+        request["Filter"] = {"FromTimestamp": {"Ticks": int((frm - datetime(1, 1, 1, tzinfo=timezone.utc)).total_seconds() * 10_000_000)}}
+    new = pages = 0
+    touched = set()
+    try:
+        while pages < max_pages:
+            raw = client._call("POST", "/V5/GetDocflowEvents",
+                               params={"boxId": box.split("@", 1)[0]}, json=request)
+            events = raw.get("Events") or []
+            pages += 1
+            for event in events:
+                if not _remember(db, event):
+                    continue
+                new += 1
+                doc = event.get("Document") or {}
+                row = _find_doc(db, doc)
+                if row is None:
+                    continue
+                status = ((doc.get("Docflow") or {}).get("DocflowStatus") or {}).get("PrimaryStatus") or {}
+                _mark_doc(db, row, status.get("StatusText") or "", user, doc.get("DocumentInfo") or {})
+                touched.add(row.id)
+                msg = db.get(EdoMessage, row.message_id) if row.message_id else None
+                if msg is not None and msg.message_id and (doc.get("DocumentId") or {}).get("MessageId"):
+                    msg.state = S.MESSAGE_SENT
+                    _close_send_requests(db, msg, user)
+            if not events:
+                break
+            state.after_index_key = events[-1].get("IndexKey")
+            request["AfterIndexKey"] = state.after_index_key
+            if len(events) < page_size:
+                break
+        state.last_run_at = datetime.utcnow()
+        state.last_error = None
+        state.pages = pages
+        for mid in {db.get(EdoDocument, i).message_id for i in touched if db.get(EdoDocument, i)}:
+            msg = db.get(EdoMessage, mid)
+            if msg:
+                IS.sync(db, db.get(MasterDeal, msg.master_deal_id), user)
+        return {"events": new, "pages": pages, "cursor": state.after_index_key, "documents": len(touched)}
+    except Exception as e:  # noqa: BLE001
+        state.last_error = str(e)[:1000]
+        db.flush()
+        raise

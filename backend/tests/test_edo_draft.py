@@ -77,6 +77,8 @@ def test_upload_draft_stores_message_id(package, monkeypatch):
     from app.edo.models import EdoMessage, EdoRequest
     msg = db.get(EdoMessage, out["id"])
     assert msg.message_id == "mid-1"
+    assert msg.created_at is not None, "дата выгрузки должна сохраняться"
+    assert msg.sent_at is None, "черновик ещё не отправлен — дата отправки пустая"
     req = db.query(EdoRequest).filter(EdoRequest.message_id == msg.id, EdoRequest.kind == "отправить").one()
     assert req.master_deal_id == m.id and req.state == "ждёт подписи"
     EDO.discard_draft(db, m)

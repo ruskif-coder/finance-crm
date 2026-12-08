@@ -13,6 +13,7 @@ import { detailText } from '@/lib/loadError'
 import { shortAnnexNumber } from '@/lib/annexNumber'
 import { can, getPermissions } from '@/lib/auth'
 import { useDialogs } from '@/components/dialogs'
+import { ST } from '@/lib/statusModel'
 
 const CAPS = { fontFamily: MONO, fontSize: 8.5, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--text-cap)' }
 const ICON = {
@@ -33,7 +34,7 @@ export const downloadScan = (code, scan, setErr) => downloadFile(`/master-deals/
  * (с 05.11.2026 их вносит бухгалтер в «Документах для 1С»). Бухгалтер вернула комплект — красная строка и «Исправлено». */
 export function KitDocs({ kit, upd_no, paper, code, onPick, setErr, canEdit, onDone }) {
   const f = kit?.onec_files || {}
-  const pdf = (file, no) => (file ? { off: false, onDoc: () => downloadScan(code, file, setErr) } : { off: true, offText: no ? 'PDF нет' : 'ждём 1С' })
+  const pdf = (file, no) => (file ? { off: false, onDoc: () => downloadScan(code, file, setErr) } : { off: true, offText: no ? 'PDF нет' : ST.WAIT_1C })
   const dated = (no, d) => (no ? ` № ${no}${d ? ` от ${String(d).slice(8, 10)}.${String(d).slice(5, 7)}` : ''}` : '')
   return (
     <span data-noexp onClick={e => e.stopPropagation()} style={{ display: 'flex', flexDirection: 'column', gap: 5, paddingLeft: 12, borderLeft: '1px solid var(--accent-border)', alignSelf: 'start' }}>
@@ -127,7 +128,7 @@ export function SignBadge({ s, small = false }) {
 }
 
 /** «электронный | скан»: левая половина — файл (или «ждём 1С»), правая — скан бумажного: зелёный ✓ или жёлтый пунктир «+». */
-export function DocButton({ label, off, offText = 'ждём 1С', onDoc, paper, scan, onScan, onPick, wide = false }) {
+export function DocButton({ label, off, offText = ST.WAIT_1C, onDoc, paper, scan, onScan, onPick, wide = false }) {
   const hasScan = paper
   const line = hasScan && !scan ? 'dashed' : 'solid'
   return (
@@ -219,7 +220,7 @@ export function ScansPanel({ m, picked, setPicked, canEdit, onChanged }) {
   const dot = (c) => <span aria-hidden style={{ width: 6, height: 6, borderRadius: 2, background: c, flex: '0 0 6px' }} />
   return (
     // NAVY (README §3): на «ждём сканы» ход за нами — оранжевый --signal; раньше сканы можно приложить заранее — морской (как было)
-    <div data-scans data-scans-due={m.status === 'ждём сканы' ? '' : undefined} style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '11px 14px',
+    <div data-scans data-scans-due={m.status === ST.WAIT_SCANS ? '' : undefined} style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '11px 14px',
       background: 'var(--scans-bg, var(--warning-bg))', border: '1px solid var(--scans-bd, var(--warning-border))', borderRadius: 12 }}>
       <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--scans-fg, var(--warning-fg))' }}>
         {dot('var(--scans-dot, var(--warning))')}Ждём скан подписанного: {targets.map(t => t.label).join(', ')} — скан и есть отметка «подписан»</span>

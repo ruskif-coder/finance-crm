@@ -10,6 +10,8 @@
 - «Обновить из сделки» не переносит в комплект бренд из текущих данных или работает вне «согласования»;
 - «ДС проверены → в 1С» уводит пакет с неподтверждёнными ДС.
 Каждый тест — на живом пакете стенда в транзакции с откатом."""
+from types import SimpleNamespace
+
 import pytest
 from sqlalchemy import text
 
@@ -202,3 +204,13 @@ def test_recall_all_kits_from_issue_writes_the_reason(pack):
                                 JOIN master_deal_upds k ON k.id = e.upd_id
                                WHERE k.master_deal_id = :m"""), {"m": m.id}).all()
     assert any(kind == "переделка" and "не тот КПП во всех УПД" in (txt or "") for kind, txt in evs), evs
+
+
+def test_revert_is_blocked_while_package_is_in_live_edo(monkeypatch):
+    from app.edo import locks
+    monkeypatch.setattr(locks, "package_locked", lambda db, m: object())
+    monkeypatch.setattr(locks, "package_reason", lambda db, m: "Пакет в ЭДО — сначала аннулирование")
+    m = SimpleNamespace(id=1, code="M-T", status="ждём оплату")
+    with pytest.raises(RV.RevertError) as e:
+        RV.revert(None, m, "ждём 1С", SimpleNamespace(id=7), "переделать")
+    assert e.value.status == 409 and "ЭДО" in e.value.message

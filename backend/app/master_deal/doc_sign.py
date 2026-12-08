@@ -12,6 +12,7 @@
 только со сканом. Отказ — только с причиной; переделка документа после отказа в системе пока не строится (владелец 02.11:
 «проблемы будущего»): документ переделывают вне системы и выставляют снова с тем же номером.
 До подключения Диадока все отметки ставятся руками (`source='вручную'`); потом их будет ставить ЭДО (`source='ЭДО'`)."""
+from app.timez import msk_now
 from typing import Optional
 
 from sqlalchemy import text
@@ -104,7 +105,15 @@ def mark(db: Session, doc, state: str, user, *, reason: Optional[str] = None, so
             raise SignError(409, "Бумага уходит клиенту подписанной — сначала «подписан у нас»")
     if state not in _allowed(doc, channel):
         raise SignError(409, f"{label(doc)}: из «{doc.sign_state or 'черновик'}» в «{state}» нельзя")
+    if source != "ЭДО":
+        from app.edo import locks
+        if locks.locked(db, doc):
+            raise SignError(409, locks.reason(db, doc))
     reason = (reason or "").strip() or None
+    if source == "ЭДО":
+        # В журнале видно, когда именно Диадок подтвердил статус: at — техническое время,
+        # а эта строка читается человеком в истории документа.
+        reason = _with_now(reason or "Диадок")
     if state == REJECTED and not reason:
         raise SignError(400, "Отказ клиента — с причиной: без неё документ не переделать")
     file_id = None
@@ -116,22 +125,31 @@ def mark(db: Session, doc, state: str, user, *, reason: Optional[str] = None, so
         doc.sign_channel = channel
     doc.sign_state = state
     # `reason`: у отказа — причина клиента, у отправки бумаги — трек (что ушло и где искать), остальным не нужен.
-    _write_event(db, doc, state=state, channel=doc.sign_channel, source=source, reason=reason if state in (REJECTED, SENT) else None,
+    _write_event(db, doc, state=state, channel=doc.sign_channel, source=source,
+                 reason=reason if state in (REJECTED, SENT) or source == "ЭДО" else None,
                  file_id=file_id, by_user=getattr(user, "id", None))
     return doc
+
+
+def _with_now(reason: Optional[str]) -> str:
+    """Читаемая причина с датой и временем: в истории видно, КОГДА это произошло."""
+    return f"{(reason or 'смена статуса').strip()} · {msk_now():%d.%m.%Y %H:%M}"
 
 
 def issued(db: Session, doc, user, *, reason: Optional[str] = None) -> None:
     """ДС подтверждён (или пересобран по факту) — «выпущен»; прежний круг подписи не наследуется: текст другой."""
     doc.sign_state, doc.sign_channel = ISSUED, None
-    _write_event(db, doc, state=ISSUED, channel=None, source="вручную", reason=reason, file_id=None,
+    _write_event(db, doc, state=ISSUED, channel=None, source="вручную", reason=_with_now(reason), file_id=None,
                  by_user=getattr(user, "id", None))
 
 
 def unsign(db: Session, doc, user, *, reason: str) -> None:
     """Снять подпись бумаги, когда убрали её скан: документ снова «выставлен» — у клиента, подписанного у нас нет."""
+    from app.edo import locks
+    if locks.locked(db, doc):
+        raise SignError(409, locks.reason(db, doc))
     doc.sign_state = SENT
-    _write_event(db, doc, state=SENT, channel=doc.sign_channel, source="вручную", reason=reason, file_id=None,
+    _write_event(db, doc, state=SENT, channel=doc.sign_channel, source="вручную", reason=_with_now(reason), file_id=None,
                  by_user=getattr(user, "id", None))
 
 
@@ -144,8 +162,11 @@ def unsend(db: Session, doc, user) -> None:
     это ответ клиента, а не наша ошибка."""
     if doc.sign_state != SENT:
         raise SignError(409, f"{label(doc)}: отменить можно только отметку «выставлен», сейчас — «{doc.sign_state or 'не отправлен'}»")
+    from app.edo import locks
+    if locks.locked(db, doc):
+        raise SignError(409, locks.reason(db, doc))
     doc.sign_state = OURS if doc.sign_channel == PAPER else (AGREED if is_annex(doc) else None)
-    _write_event(db, doc, state=UNSENT, channel=doc.sign_channel, source="вручную", reason=None, file_id=None,
+    _write_event(db, doc, state=UNSENT, channel=doc.sign_channel, source="вручную", reason=_with_now("отправка снята"), file_id=None,
                  by_user=getattr(user, "id", None))
 
 

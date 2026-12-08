@@ -28,6 +28,7 @@ import { useThemeKey } from '@/lib/theme'
 import StatusBar from '@/components/master/registry/StatusBar'
 import { CAPS, KEEP } from '@/components/master/registry/kit'
 import { detailText } from '@/lib/loadError'
+import { ST } from '@/lib/statusModel'
 
 // 15 колонок хендоффа v2 (21.10.2026): ширины фиксированных — как в макете; текстовые — без жёсткого минимума (`minmax(0,…)`, доли — из
 // макета): делят свободное место и обрезаются многоточием, полный текст в title. Окно владельца ≈ 2000 px — минимумы макета (200 px)
@@ -35,7 +36,7 @@ import { detailText } from '@/lib/loadError'
 const COLS = '84px 76px 150px minmax(200px,1.6fr) 150px 96px minmax(140px,1.2fr) minmax(60px,0.6fr) minmax(80px,1fr) minmax(80px,1fr) 136px 52px 104px 104px 142px'
 // Порядок вкладок — как в конвейере, но «ждём закрытия» перед «черновиком» (владелец 23.11.2026). На уровне модуля: это
 // константа, и внутри компонента она давала предупреждение хуков (`ord` в зависимостях useMemo) — а гейт сборки считает их штукой.
-const TAB_ORDER = ['ждём закрытия', 'черновик', 'согласование', 'ждём 1С', 'выставление', 'ждём контрагента', 'ждём оплату', 'ждём сканы', 'архив']
+const TAB_ORDER = [ST.WAIT_CLOSE, ST.DRAFT, ST.AGREE, ST.WAIT_1C, ST.ISSUE, ST.WAIT_CONTRACTOR, ST.WAIT_PAY, ST.WAIT_SCANS, ST.ARCHIVE]
 const ord = (k) => { const i = TAB_ORDER.indexOf(k); return i === -1 ? TAB_ORDER.length : i }
 export default function MasterDealsRegistry() {
   const router = useRouter()
@@ -51,21 +52,26 @@ export default function MasterDealsRegistry() {
   const [asking, setAsking] = useState(null)
   const [expanded, setExpanded] = useState(null)       // один расхлоп одновременно
   const [moved, setMoved] = useState({})            // код → статус, в который строка только что ушла (держим 3 с)
-  const [rights, setRights] = useState({ edit: false, fin: false, signList: false })
+  const [rights, setRights] = useState({ edit: false, fin: false, signList: false, signEdit: false })
   useEffect(() => {
     setMounted(true)
     const p = getPermissions()
     setRights({ edit: can(p, 'master_deals', 'edit'), fin: can(p, 'master_deals_finance', 'view'),
-      signList: can(p, 'edo_requests', 'view') })
+      signList: can(p, 'edo_requests', 'view'), signEdit: can(p, 'edo_requests', 'edit') })
   }, [])
-  const access = pageAccess(router.pathname, mounted)
   const signView = router.query.view === 'sign'
+  const access = pageAccess(router.pathname, mounted)
 
   const load = useCallback(async () => {
     setErr('')
     try { setData((await api.get('/master-deals/registry/list', auth())).data) }
     catch (e) { setErr(detailText(e, 'Не удалось загрузить мастер-сделки')); setData({ rows: [], statuses: [], hidden: [] }) }
   }, [])
+  const cancelRequest = useCallback(async (id) => {
+    setErr('')
+    try { await api.post(`/edo/requests/${id}/cancel`, {}, auth()); await load() }
+    catch (e) { setErr(detailText(e, 'Заявка не отменена')) }
+  }, [load])
   useEffect(() => { if (access === 'ok') load() }, [access, load])
   useRefreshOnReturn(load, { enabled: access === 'ok' && !asking })
   useEffect(() => {
@@ -94,7 +100,7 @@ export default function MasterDealsRegistry() {
     if (tab === KEEP) return !hidden.has(r.status)
     if (r.status === tab) return true
     // «Ждём сканы»: бумажный пакет дублируется сюда из «ждём оплату», пока нет подписанных документов (владелец 23.11.2026)
-    return tab === 'ждём сканы' && !!r.scans
+    return tab === ST.WAIT_SCANS && !!r.scans
   }, [tab, hidden])
   const shown = useMemo(() => (signView
     ? bySearch.filter(r => (r.requests || []).length)
@@ -102,7 +108,7 @@ export default function MasterDealsRegistry() {
   const requestCount = useMemo(() => bySearch.filter(r => (r.requests || []).length).length, [bySearch])
   const tabs = useMemo(() => [KEEP, ...(data?.statuses || []).slice().sort((a, b) => ord(a) - ord(b))].map(key => ({
     key, count: bySearch.filter(r => (key === KEEP ? !hidden.has(r.status)
-      : r.status === key || (key === 'ждём сканы' && !!r.scans))).length })), [data, bySearch, hidden])
+      : r.status === key || (key === ST.WAIT_SCANS && !!r.scans))).length })), [data, bySearch, hidden])
   const months = useMemo(() => [...new Set(rows.map(r => r.period))].sort().reverse(), [rows])
 
   const done = useCallback(async (r) => {
@@ -199,7 +205,7 @@ export default function MasterDealsRegistry() {
 
               {shown.map(r => {
                 const t = r.todo
-                const arch = r.status === 'архив'
+                const arch = r.status === ST.ARCHIVE
                 const e = r.efficiency
                 const leaving = !!moved[r.code] && !inTab(r)
                 const party = r.payer && r.payer !== r.counterparty ? `${r.counterparty || '—'} · плательщик ${r.payer}` : (r.counterparty || '—')
@@ -214,8 +220,13 @@ export default function MasterDealsRegistry() {
                       <Link href={`/accounts/master/${r.code}?from=registry`} style={{ fontFamily: MONO, fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap', color: 'var(--accent)' }}>{r.code}</Link>
                       {!!(r.requests || []).length && (
                         <span title={(r.requests || []).map(x => `${x.kind}: ${x.state}`).join('\n')}
-                          style={{ fontFamily: MONO, fontSize: 9, fontWeight: 700, color: 'var(--warning-fg)', whiteSpace: 'nowrap' }}>
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontFamily: MONO, fontSize: 9, fontWeight: 700, color: 'var(--warning-fg)', whiteSpace: 'nowrap' }}>
                           · {r.requests.length} заявк{r.requests.length === 1 ? 'а' : 'и'}
+                          {signView && rights.signEdit && r.requests.map(x => (
+                            <button key={x.id} type="button" data-noexp title={`Отменить заявку: ${x.kind}`}
+                              onClick={(ev) => { ev.stopPropagation(); cancelRequest(x.id) }}
+                              style={{ border: 0, background: 'transparent', color: 'var(--danger-fg)', cursor: 'pointer', padding: '0 2px', fontSize: 12, lineHeight: 1 }}>×</button>
+                          ))}
                         </span>
                       )}
                     </span>

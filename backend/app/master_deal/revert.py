@@ -123,6 +123,9 @@ def _deals_back(db: Session, m, was: str, user) -> dict:
 
 def revert(db: Session, m, to: str, user, reason: str) -> dict:
     """Вернуть пакет на стадию `to`. Без commit — его делает ручка. → {was, kits, in_1c, ds, deals}."""
+    from app.edo import locks
+    if locks.package_locked(db, m):
+        raise RevertError(409, locks.package_reason(db, m))
     reason = (reason or "").strip()
     if not reason:
         raise RevertError(400, "Возврат стадии — с причиной: что переделываем")
@@ -167,6 +170,9 @@ def refresh(db: Session, m, user) -> dict:
 
 def _rebuild_all(db: Session, m, user) -> dict:
     """Пересборка ДС и комплектов пакета по текущим данным — без проверки стадии: её делают `refresh` и `preview`."""
+    from app.edo import locks
+    if locks.package_locked(db, m):
+        raise RevertError(409, locks.package_reason(db, m))
     from app.annex_tpl import document as tpl_doc
     from app.master_deal import layout as LY
     from app.master_deal import to_annex as TA
@@ -249,6 +255,9 @@ def redo_kit(db: Session, m, k, user, reason: str) -> dict:
     """«Вернуть на переделку» из «Закрывающих документов» (владелец 12.11.2026): ОДИН внесённый комплект снова у бухгалтера —
     ответ 1С и отметки отправки сняты, соседние внесённые не трогаем. Пакет дальше «ждём 1С» возвращается туда (очередь
     бухгалтера берёт пакеты от «ждём 1С»), сделки — на «Подготовку ДС»; внесёт заново — пакет пойдёт дальше сам."""
+    from app.edo import locks
+    if locks.package_locked(db, m):
+        raise RevertError(409, locks.package_reason(db, m))
     reason = (reason or "").strip()
     if not reason:
         raise RevertError(400, "Вернуть на переделку — с причиной: что не так в документах")

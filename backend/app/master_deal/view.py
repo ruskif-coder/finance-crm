@@ -23,12 +23,29 @@ def _at(v):
     return v.isoformat(timespec="seconds") if v else None
 
 
+def _rejected_details(db: Session, m) -> list:
+    """Отклонённые документы с причиной из журнала: бухгалтеру нужна не только фамилия документа."""
+    from app.master_deal import doc_sign as DS
+    from app.master_deal import issue as IS
+    out = []
+    for d in IS.docs(db, m):
+        if getattr(d, "sign_state", None) != DS.REJECTED:
+            continue
+        rows = DS.history(db, d)
+        last = next((r for r in reversed(rows) if r.get("state") == DS.REJECTED), None)
+        out.append({"label": DS.label(d), "kind": "ДС" if DS.is_annex(d) else "УПД",
+                    "reason": (last or {}).get("reason") or "причина не указана",
+                    "at": (last or {}).get("at"), "signer": (last or {}).get("who")})
+    return out
+
+
 def issue(db: Session, m) -> dict:
     """Выставление: канал договора, бумага ли пакет, сводка подписи по документам, когда документы последний раз уходили
     клиенту и срок ожидания подписанных. Отметки — у документов (`docs`), не у пакета (02.11.2026)."""
     from app.master_deal import issue as IS
     return {"channel": MST.channel_of(db, m), "paper": MST.is_paper(db, m), "summary": IS.state(db, m),
-            "rejected": IS.rejected(db, m), "last_sent_at": _at(IS.last_sent_at(db, m)), "due_days": IS.due_days(db),
+            "rejected": IS.rejected(db, m), "rejected_details": _rejected_details(db, m),
+            "last_sent_at": _at(IS.last_sent_at(db, m)), "due_days": IS.due_days(db),
             "start": {"issued_at_start": bool(m.issued_at_start), "phase": SP.in_start_phase(db, m)}}
 
 

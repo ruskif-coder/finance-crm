@@ -1,3 +1,4 @@
+import { ST } from '@/lib/statusModel'
 // Три контура «Моих сделок» (дашборд аккаунта v5, 13.11.2026): Песочница — до брони, В работе — от брони до конца кампании,
 // Документы — мастер-сделки. Стадия строки — по слоту сервера (`row.slot`) и подколонке «чей ход» (`row.turn.col`) для песочницы.
 // «Чей ход» считает сервер (`app/sales/account_turn.py`); здесь только раскладка по контурам, стадиям и группам.
@@ -21,10 +22,10 @@ const WORK = ['booking', 'prep', 'live', 'recon', 'unmapped']
 
 // Статусы пакета в контуре «Документы»: архив — вне экрана.
 export const DOC_STAGES = [
-  { key: 'черновик', label: 'Черновик' }, { key: 'согласование', label: 'Согласование' },
-  { key: 'ждём 1С', label: 'Ждём 1С' }, { key: 'выставление', label: 'Выставление' },
-  { key: 'ждём контрагента', label: 'Ждут подпись' },
-  { key: 'ждём оплату', label: 'Ждут оплату' },
+  { key: ST.DRAFT, label: 'Черновик' }, { key: ST.AGREE, label: 'Согласование' },
+  { key: ST.WAIT_1C, label: 'Ждём 1С' }, { key: ST.ISSUE, label: 'Выставление' },
+  { key: ST.WAIT_CONTRACTOR, label: 'Ждут подпись' },
+  { key: ST.WAIT_PAY, label: 'Ждут оплату' },
 ]
 
 export const contourOf = (r) => (SANDBOX.includes(r.slot) ? 'sandbox' : WORK.includes(r.slot) ? 'work' : null)
@@ -72,8 +73,8 @@ export function groups(rows) {
 
 // Пакеты мастер-сделок: ход аккаунта — только до «ждём 1С» (владелец 13.11.2026: дальше ЭДО, подпись и оплата — финансов).
 // Реестр пишет `todo.who = аккаунт` и у «выставления» — для «Моих сделок» это ход финансов, как и у сделок (`account_turn.py`).
-const PACK_ACCOUNT = ['черновик', 'согласование']
-const PACK_WHO = { 'ждём 1С': 'бухгалтер', 'выставление': 'финансы', 'ждём контрагента': 'финансы', 'ждём оплату': 'финансы' }
+const PACK_ACCOUNT = [ST.DRAFT, ST.AGREE]
+const PACK_WHO = { [ST.WAIT_1C]: 'бухгалтер', [ST.ISSUE]: 'финансы', [ST.WAIT_CONTRACTOR]: 'финансы', [ST.WAIT_PAY]: 'финансы' }
 
 /** {mine, who} пакета. */
 export function packTurn(p) {

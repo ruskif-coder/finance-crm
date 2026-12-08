@@ -7,6 +7,7 @@ import { MONO } from '@/components/salesTableKit'
 import { useThemeKey } from '@/lib/theme'
 import { CONTOURS, DOC_STAGES, summary, hot, mine, good, packMine } from './contours'
 import { mln } from '@/components/accounts/dashboard/ladder'
+import { ST } from '@/lib/statusModel'
 
 const BAR = { sandbox: 'var(--text-faint)', work: 'var(--warning)', docs: 'var(--income)' }
 
@@ -85,10 +86,10 @@ export default function ContourCards({ rows, packs, contour, picked, onContour, 
       onPick={() => onContour(c.key)} onStage={onStage} tone={tone} />
   })
   const pk = packs || []
-  const active = pk.filter(p => p.status !== 'ждём оплату')
-  const pay = pk.filter(p => p.status === 'ждём оплату')
+  const active = pk.filter(p => p.status !== ST.WAIT_PAY)
+  const pay = pk.filter(p => p.status === ST.WAIT_PAY)
   const docBars = DOC_STAGES.map(st => ({ key: st.key, label: st.label, n: pk.filter(p => p.status === st.key).length,
-    bg: st.key === 'ждём оплату' ? 'var(--border-hover)' : undefined }))
+    bg: st.key === ST.WAIT_PAY ? 'var(--border-hover)' : undefined }))
   const dSel = contour === 'docs' && picked.length ? pk.filter(p => picked.includes(p.status)) : active
   const pMine = packMine
   const docLabels = Object.fromEntries(DOC_STAGES.map(st => [st.key, st.label]))

@@ -621,6 +621,35 @@ def master_edo_draft_discard(code: str, db: Session = Depends(get_db), user: Use
     return {"ok": done}
 
 
+@router.post("/{code}/edo/annul")
+def master_edo_annul(code: str, payload: dict, db: Session = Depends(get_db), user: User = Depends(MD_REVERT)):
+    """Заявка на аннулирование; подписывает и отправляет человек в Диадоке."""
+    from app.edo import service as EDO
+    m = _master_rw(db, code, user)
+    try:
+        out = EDO.request_annul(db, m, user, (payload or {}).get("reason"))
+    except EDO.EdoBuildError as e:
+        db.rollback()
+        raise HTTPException(409, "; ".join(e.errors))
+    return _done(db, user, m, "master_deal_edo_annul", f"заявка на аннулирование №{out['id']}", annul=out)
+
+
+@router.post("/{code}/edo/send")
+def master_edo_send(code: str, db: Session = Depends(get_db), user: User = Depends(MD_SIGN)):
+    """Поставить заявку «отправить»: черновик в Диадоке + заявка; подписывает владелец в кабинете."""
+    from app.edo import service as EDO
+    m = _master_rw(db, code, user)
+    try:
+        EDO.send_draft(db, m, user)
+    except EDO.EdoBuildError as e:
+        db.rollback()
+        raise HTTPException(409, "; ".join(e.errors))
+    except Exception as e:  # noqa: BLE001
+        db.rollback()
+        raise HTTPException(502, f"Диадок не принял черновик: {e}")
+    return _done(db, user, m, "master_deal_edo_send", "черновик в Диадоке, заявка на подпись")
+
+
 @router.post("/{code}/edo/sync")
 def master_edo_sync(code: str, db: Session = Depends(get_db), user: User = Depends(MD_SIGN)):
     """Сверить статусы документов с Диадоком (по кнопке)."""

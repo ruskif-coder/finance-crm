@@ -135,6 +135,9 @@ def disband(db: Session, m: MasterDeal) -> dict:
     снимается. Всё — одной транзакцией, `commit` за вызывающим."""
     from app.master_deal import status as ST
     from app.sales.models import SalesAnnex
+    from app.edo import locks
+    if locks.package_locked(db, m):
+        raise MS.MasterError(409, locks.package_reason(db, m))
     if m.status != ST.DRAFT:
         raise MS.MasterError(409, f"{m.code} — не черновик ({m.status}): расформировать можно только черновик")
     left = items_count(db, m)

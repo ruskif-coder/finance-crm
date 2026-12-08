@@ -7,6 +7,7 @@
 Поломки, которые ловит набор: прыжок через шаг (ДС «подписан» сразу после выпуска), подпись бумаги без скана, отказ без
 причины, отметка на черновике, ДС без «согласован» уходит клиенту, у УПД появляются шаги ДС."""
 from types import SimpleNamespace
+import re
 
 import pytest
 
@@ -117,6 +118,35 @@ def test_contract_without_channel_cannot_send(env):
     with pytest.raises(DS.SignError) as e:
         DS.mark(None, _ds("согласован"), "выставлен", U)
     assert "ЭДО или бумага" in e.value.message
+
+
+def test_edo_status_reason_has_when(env):
+    """В истории ЭДО-статуса видно не только «подписан», но и когда это случилось."""
+    d = _ds("выставлен", "ЭДО")
+    DS.mark(None, d, DS.SIGNED, U, source="ЭДО", reason="Диадок: подписан контрагентом")
+    assert re.search(r"\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}", env["events"][-1]["reason"])
+
+
+def test_return_reasons_have_when(env):
+    """Возврат отправки и снятие подписи — тоже событие с датой, иначе в журнале не понять, когда откатили."""
+    d = _ds("выставлен", "ЭДО")
+    DS.unsend(None, d, U)
+    assert d.sign_state == "согласован" and re.search(r"\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}", env["events"][-1]["reason"])
+    p = _ds("подписан", "бумага")
+    DS.unsign(None, p, U, reason="убрали скан")
+    assert p.sign_state == "выставлен" and re.search(r"\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}", env["events"][-1]["reason"])
+
+
+def test_manual_marks_are_locked_while_document_is_in_edo(monkeypatch):
+    from app.edo import locks
+    monkeypatch.setattr(locks, "locked", lambda db, doc: object())
+    monkeypatch.setattr(locks, "reason", lambda db, doc: "Документ в ЭДО — правки после аннулирования")
+    for d, state in ((_ds("согласован", "ЭДО"), "выставлен"), (_ds("выставлен", "ЭДО"), "подписан")):
+        with pytest.raises(DS.SignError) as e:
+            DS.mark(None, d, state, U)
+        assert e.value.status == 409 and "ЭДО" in e.value.message
+    with pytest.raises(DS.SignError):
+        DS.unsend(None, _ds("выставлен", "ЭДО"), U)
 
 
 def test_summary_of_pack_docs():

@@ -4,6 +4,7 @@
  */
 // [подложка, рамка, текст, маркер] — как в хендоффе «мастер и шапка» (19.10.2026)
 import { MONO } from '@/components/salesTableKit'
+import { ST } from './statusModel.js'
 
 // В NAVY (хендофф design_handoff_master_deal_navy §3, 18.11.2026) цвета стадий задаёт navy.css переменными `--mst-<группа>-*`:
 // оранжевый `--signal` — где ход за нами (сборка, выставление, сканы), морской `--attn` — ждём других, `--ok` — архив. Без них
@@ -12,24 +13,24 @@ const st = (g, bg, bd, fg, dot) => [`var(--mst-${g}-bg, ${bg})`, `var(--mst-${g}
 const ACC = ['var(--accent-tint)', 'var(--accent-border)', 'var(--accent-fg)', 'var(--accent)']
 const WARN = ['var(--warning-tint)', 'var(--warning-border)', 'var(--warning-fg)', 'var(--warning)']
 export const MASTER_TONE = {
-  'черновик': st('our', ...ACC),                 // §6: сборка и согласование — синие
-  'согласование': st('wait', ...ACC),
-  'ждём закрытия': st('wait', ...ACC),            // ДС на старте — до итоговой сверки
-  'ждём 1С': st('wait', 'var(--violet-tint)', 'var(--violet-border)', 'var(--violet-fg)', 'var(--violet-fg)'),
-  'выставление': st('our', ...WARN),
-  'ждём контрагента': st('wait', ...WARN),
-  'ждём оплату': st('wait', ...WARN),
-  'ждём сканы': st('our', ...WARN),
-  'архив': st('done', 'var(--income-tint)', 'var(--income-border)', 'var(--income-fg)', 'var(--income)'),
+  [ST.DRAFT]: st('our', ...ACC),                 // §6: сборка и согласование — синие
+  [ST.AGREE]: st('wait', ...ACC),
+  [ST.WAIT_CLOSE]: st('wait', ...ACC),            // ДС на старте — до итоговой сверки
+  [ST.WAIT_1C]: st('wait', 'var(--violet-tint)', 'var(--violet-border)', 'var(--violet-fg)', 'var(--violet-fg)'),
+  [ST.ISSUE]: st('our', ...WARN),
+  [ST.WAIT_CONTRACTOR]: st('wait', ...WARN),
+  [ST.WAIT_PAY]: st('wait', ...WARN),
+  [ST.WAIT_SCANS]: st('our', ...WARN),
+  [ST.ARCHIVE]: st('done', 'var(--income-tint)', 'var(--income-border)', 'var(--income-fg)', 'var(--income)'),
 }
 // Режим суммы ДС на итоговой сверке — одна подпись для карточки пакета и блока сверки (было объявлено дважды)
 export const CLOSE_MODE = { fact: 'по факту', plan: 'под МП', manual: 'вручную' }
 export const capFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s)
 
-export const statusDot = (s) => (MASTER_TONE[s] || MASTER_TONE['черновик'])[3]
+export const statusDot = (s) => (MASTER_TONE[s] || MASTER_TONE[ST.DRAFT])[3]
 
 export function MasterStatusPill({ status, label, height = 26 }) {
-  const [bg, bd, fg, dot] = MASTER_TONE[status] || MASTER_TONE['черновик']
+  const [bg, bd, fg, dot] = MASTER_TONE[status] || MASTER_TONE[ST.DRAFT]
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height, padding: '0 10px', background: bg, border: `1px solid ${bd}`,
       borderRadius: 8, fontSize: 11.5, fontWeight: 700, color: fg, whiteSpace: 'nowrap', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', boxSizing: 'border-box' }}>

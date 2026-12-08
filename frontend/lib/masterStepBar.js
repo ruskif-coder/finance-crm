@@ -8,11 +8,12 @@
  */
 import { nextAction } from './masterNext.js'
 import { plural } from './publisherRecon.mjs'
+import { ST } from './statusModel.js'
 
 const SENT = 'выставлен'
 const OURS = 'подписан у нас'
 const OUT = new Set([SENT, 'подписан'])
-const NO = { 'черновик': 1, 'согласование': 2, 'ждём закрытия': 2, 'ждём 1С': 3, 'выставление': 4, 'ждём контрагента': 5, 'ждём оплату': 5, 'ждём сканы': 5, 'архив': 6 }
+const NO = { [ST.DRAFT]: 1, [ST.AGREE]: 2, [ST.WAIT_CLOSE]: 2, [ST.WAIT_1C]: 3, [ST.ISSUE]: 4, [ST.WAIT_CONTRACTOR]: 5, [ST.WAIT_PAY]: 5, [ST.WAIT_SCANS]: 5, [ST.ARCHIVE]: 6 }
 
 export const docsWord = (n) => plural(n, 'документ', 'документа', 'документов')
 
@@ -89,28 +90,28 @@ export function stepBar(m, canEdit) {
   const docs = packDocs(m)
   const href = `/accounts/master/${m.code}`
   const base = (() => {
-    if (['ждём 1С', 'выставление'].includes(m.status) && !m.issue?.channel) {
+    if ([ST.WAIT_1C, ST.ISSUE].includes(m.status) && !m.issue?.channel) {
       return bar('bad', 'В договоре не задано, как выставляем: ЭДО или бумага', 'Без этого документы не уйдут клиенту. Укажите канал в карточке договора.',
         { link: { label: 'Открыть договор', href: `/directory/contracts/${m.contract?.id ?? ''}`, tone: 'bad' } })
     }
     const act = nextAction(m)      // сверка, сборка, согласование — тем же текстом, что карточка (владелец 12.11.2026)
     if (act) {
       return bar(act.who === 'юрист' ? 'wait' : 'act', act.text, act.hint || '',
-        { link: act.link ? { ...act.link, tone: 'act' } : (act.who === 'юрист' ? null : { label: m.status === 'согласование' ? 'К согласованию ДС →' : 'Перейти к ДС →', href, tone: 'act' }) })
+        { link: act.link ? { ...act.link, tone: 'act' } : (act.who === 'юрист' ? null : { label: m.status === ST.AGREE ? 'К согласованию ДС →' : 'Перейти к ДС →', href, tone: 'act' }) })
     }
     switch (m.status) {
-      case 'черновик': return bar('act', `Соберите пакет: ${m.todo?.text || 'создать ДС'}`, 'Очередь: аккаунт. ДС собирается в конструкторе — дальше согласование у юриста.',
+      case ST.DRAFT: return bar('act', `Соберите пакет: ${m.todo?.text || 'создать ДС'}`, 'Очередь: аккаунт. ДС собирается в конструкторе — дальше согласование у юриста.',
         { link: { label: 'Перейти к ДС →', href, tone: 'act' } })
-      case 'согласование': return m.todo?.who === 'юрист'
+      case ST.AGREE: return m.todo?.who === 'юрист'
         ? bar('wait', 'ДС у юриста — ждём согласования', 'От вас ничего не нужно. Правка ДС запустит согласование заново.')
         : bar('act', 'Проверьте и подтвердите ДС', `${m.todo?.text || ''} · после подтверждения пакет уйдёт в 1С.`, { link: { label: 'К согласованию ДС →', href, tone: 'act' } })
-      case 'ждём закрытия': return bar('wait', 'ДС на старте выпущен — ждём закрытия сделок', 'От вас ничего не нужно до итоговой сверки.')
-      case 'ждём 1С': return bar('wait', 'Ждём счёт и УПД из 1С', 'От вас ничего не нужно. Номера счёта и УПД придут из 1С — после этого пакет перейдёт в «выставление».')
-      case 'выставление': return m.issue?.paper ? issuePaper(docs, canEdit) : issueEdo(docs, canEdit)
-      case 'ждём контрагента': return waitSign(m, docs)
-      case 'ждём оплату': return waitPay(m, docs, canEdit)
-      case 'ждём сканы': return scans(docs, canEdit)
-      case 'архив': return bar('ok', 'Пакет закрыт', 'Оплачено, документы подписаны.')
+      case ST.WAIT_CLOSE: return bar('wait', 'ДС на старте выпущен — ждём закрытия сделок', 'От вас ничего не нужно до итоговой сверки.')
+      case ST.WAIT_1C: return bar('wait', 'Ждём счёт и УПД из 1С', 'От вас ничего не нужно. Номера счёта и УПД придут из 1С — после этого пакет перейдёт в «выставление».')
+      case ST.ISSUE: return m.issue?.paper ? issuePaper(docs, canEdit) : issueEdo(docs, canEdit)
+      case ST.WAIT_CONTRACTOR: return waitSign(m, docs)
+      case ST.WAIT_PAY: return waitPay(m, docs, canEdit)
+      case ST.WAIT_SCANS: return scans(docs, canEdit)
+      case ST.ARCHIVE: return bar('ok', 'Пакет закрыт', 'Оплачено, документы подписаны.')
       default: return bar('wait', m.todo?.text || m.status, '')
     }
   })()

@@ -10,9 +10,10 @@ import { useRouter } from 'next/router'
 import api, { auth } from '@/lib/http'
 import { MONO, Modal, inp, btn, primaryBtn } from '@/components/salesTableKit'
 import { detailText } from '@/lib/loadError'
+import { ST } from '@/lib/statusModel'
 
 // Внешний ДС грузят в пакет, где ДС ещё не подтверждены: «черновик» (ДС создаст кнопка) и «согласование» (черновик уже есть).
-const OPEN = ['черновик', 'согласование']
+const OPEN = [ST.DRAFT, ST.AGREE]
 
 export default function ExternalUploadPick() {
   const router = useRouter()
@@ -34,7 +35,7 @@ export default function ExternalUploadPick() {
     try {
       const m = (await api.get(`/master-deals/${code}`, auth())).data
       let draft = (m.annexes || []).find(a => !a.confirmed)
-      if (!draft && m.status === 'черновик') {
+      if (!draft && m.status === ST.DRAFT) {
         const made = (await api.post(`/master-deals/${code}/to-annex`, {}, auth())).data
         draft = (made.annexes || [])[0]
       }

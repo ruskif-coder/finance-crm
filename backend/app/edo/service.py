@@ -6,7 +6,6 @@
 """
 import hashlib
 import json
-from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import text
@@ -330,6 +329,20 @@ def create_draft(db: Session, m, user=None, require_reports: bool = True) -> dic
             "message_id": msg.message_id, "rebuilt": rebuilt}
 
 
+def send_draft(db: Session, m, user=None, require_reports: bool = True) -> dict:
+    """«Отправить в ЭДО»: с ключами — удалённый черновик + заявка; без ключей — локальный черновик + заявка
+    (локальный стенд не должен требовать Диадока, но и молча «отправлять» не должен)."""
+    from app.edo.client import config
+    if config().get("configured"):
+        return upload_draft(db, m, user, require_reports=require_reports)
+    from app.edo.models import EdoMessage
+    draft = create_draft(db, m, user, require_reports=require_reports)
+    msg = db.get(EdoMessage, draft["id"])
+    _ensure_request(db, m, msg, user)
+    db.flush()
+    return {**draft, "remote": False, "local_only": True}
+
+
 def upload_draft(db: Session, m, user=None, require_reports: bool = True) -> dict:
     """Локальный черновик → черновик в Диадоке (`PostMessage` с `IsDraft=true`). Возвращает message_id."""
     from app.edo.client import DiadokClient
@@ -368,58 +381,40 @@ def upload_draft(db: Session, m, user=None, require_reports: bool = True) -> dic
 
 def sync_package(db: Session, m, user=None) -> dict:
     """Сверить сообщение в Диадоке с нашими документами. Пока по кнопке; крон — после пилота."""
-    from app.edo.client import DiadokClient
-    from app.edo.models import EdoDocument, EdoMessage
-    from app.master_deal import doc_sign as DS
-    from app.master_deal import issue as IS
+    from app.edo import sync as SY
+    from app.edo.models import EdoMessage
     msg = (db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id, EdoMessage.message_id.isnot(None))
            .order_by(EdoMessage.id.desc()).first())
     if msg is None:
         raise EdoBuildError(["у пакета нет выгруженного черновика"])
-    got = DiadokClient().get_message(msg.message_id)
-    is_draft = bool(got.get("IsDraft"))
-    if not is_draft:
-        msg.state = "отправлен"
-        if msg.sent_at is None:
-            msg.sent_at = datetime.utcnow()
-    rows = {d.entity_id: d for d in db.query(EdoDocument).filter(EdoDocument.message_id == msg.id) if d.entity_id}
-    by_custom = {d.custom_id: d for d in db.query(EdoDocument).filter(EdoDocument.message_id == msg.id) if d.custom_id}
-    marked = 0
-    for entity in got.get("Entities") or []:
-        info = entity.get("DocumentInfo") or {}
-        row = rows.get(entity.get("EntityId")) or by_custom.get(info.get("CustomDocumentId"))
-        if row is None:
-            continue
-        row.entity_id = row.entity_id or entity.get("EntityId") or info.get("EntityId")
-        text = ((info.get("DocflowStatus") or {}).get("PrimaryStatus") or {}).get("StatusText") or ""
-        low = text.lower()
-        target = None
-        if "завершен" in low or "подписан" in low:
-            target = DS.SIGNED
-        elif "доставлен" in low or "отправлен" in low:
-            target = DS.SENT
-        elif "отказ" in low or "отклон" in low:
-            target = DS.REJECTED
-        if target:
-            row.state = target
-            if row.reject_reason is None and target == DS.REJECTED:
-                row.reject_reason = text[:500]
-            doc = None
-            if row.annex_id:
-                doc = db.get(__import__("app.sales.models", fromlist=["SalesAnnex"]).SalesAnnex, row.annex_id)
-            elif row.upd_id:
-                from app.master_deal.models import MasterDealUpd
-                doc = db.get(MasterDealUpd, row.upd_id)
-            if doc is not None:
-                try:
-                    DS.mark(db, doc, target, user, reason=text or None, source="Диадок")
-                    marked += 1
-                except DS.SignError:
-                    pass
-    IS.sync(db, m, user)
+    return SY.sync_message(db, msg, user)
+
+
+def request_annul(db: Session, m, user, reason: str) -> dict:
+    """Заявка на аннулирование: подпись и отправку делает человек в Диадоке, мы только готовим заявку."""
+    from app.edo.models import EdoDocument, EdoMessage, EdoRequest
+    reason = (reason or "").strip()
+    if not reason:
+        raise EdoBuildError(["Аннулирование — с причиной"])
+    msg = (db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id, EdoMessage.message_id.isnot(None),
+                                       EdoMessage.state.in_(("черновик", "отправлен")))
+           .order_by(EdoMessage.id.desc()).first())
+    if msg is None:
+        raise EdoBuildError(["у пакета нет выгруженного сообщения"])
+    live = (db.query(EdoRequest).filter(EdoRequest.message_id == msg.id, EdoRequest.kind == "аннулировать",
+                                        EdoRequest.state.in_(("ждёт подписи", "подписано, ждём подтверждения")))
+            .first())
+    if live:
+        return {"id": live.id, "state": live.state, "existing": True}
+    req = EdoRequest(kind="аннулировать", master_deal_id=m.id, message_id=msg.id, reason=reason,
+                     state="ждёт подписи", created_by=getattr(user, "id", None))
+    db.add(req)
+    for row in db.query(EdoDocument).filter(EdoDocument.message_id == msg.id):
+        row.annul_state = "аннулирование ждёт"
     db.flush()
-    return {"message_id": msg.message_id, "is_draft": is_draft, "marked": marked,
-            "state": msg.state, "documents": len(rows)}
+    return {"id": req.id, "state": req.state, "existing": False}
+
+
 def _ensure_request(db: Session, m, msg, user=None) -> None:
     """Заявка «отправить» на подпись: одна активная на сообщение (unique-индекс в миграции)."""
     from app.edo.models import EdoRequest

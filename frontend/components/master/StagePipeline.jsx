@@ -12,9 +12,10 @@ import { MONO } from '@/components/salesTableKit'
 import StepConfirm from '@/components/master/StepConfirm'
 import { lineBtn } from '@/components/master/kit'
 import { contrastTone, useThemeKey } from '@/lib/theme'
+import { ST } from '@/lib/statusModel'
 
-const TAIL = { 'ждём сканы': 'оплачено, без подписанных в архив не уехать', 'ждём оплату': 'документы у клиента' }
-const WAITING = { 'ждём 1С': 'Ждём счёт и УПД от бухгалтерии', 'ждём оплату': 'Ждём оплату' }
+const TAIL = { [ST.WAIT_SCANS]: 'оплачено, без подписанных в архив не уехать', [ST.WAIT_PAY]: 'документы у клиента' }
+const WAITING = { [ST.WAIT_1C]: 'Ждём счёт и УПД от бухгалтерии', [ST.WAIT_PAY]: 'Ждём оплату' }
 
 export default function StagePipeline({ m, canEdit, onDone, onScans }) {
   const [asking, setAsking] = useState(false)
@@ -35,7 +36,7 @@ export default function StagePipeline({ m, canEdit, onDone, onScans }) {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 9, minWidth: 0 }}>
       <div style={{ display: 'flex', gap: 3, minWidth: 0 }}>
         {seq.map(({ key, label: s }, i) => {
-          const tone = MASTER_TONE[key] || MASTER_TONE['черновик']
+          const tone = MASTER_TONE[key] || MASTER_TONE[ST.DRAFT]
           const now = i === cur
           return (
             <span key={key} style={{ flex: now ? '2.2 1 0' : '1 1 0', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
