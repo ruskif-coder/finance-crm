@@ -81,6 +81,11 @@ def rejection_reason(info: dict) -> str:
 
 def _mark_doc(db: Session, row: EdoDocument, status_text: str, user=None, info: dict | None = None) -> bool:
     target = state_for(status_text)
+    # Счёт не подписывается контрагентом и не определяет статус пакета: фиксируем только доставку/
+    # аннулирование, а ДС и УПД ведут подпись как раньше.
+    if row.kind == S.DOC_INVOICE:
+        row.state = target if target in (S.DOC_ANNULLED, S.DOC_ANNUL_WAIT, S.DOC_REJECTED) else S.DOC_DELIVERED
+        return True
     if target == S.DOC_IN_MESSAGE:
         row.state = target
         return False

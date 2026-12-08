@@ -54,6 +54,15 @@ def _iso(v, **kw):
     return v.isoformat(**kw) if v else None
 
 
+def _edo_stage(db: Session, m) -> str:
+    """Стадия ЭДО для строки реестра и массовой выгрузки: new | draft | sent."""
+    from app.edo.models import EdoMessage
+    msg = (db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id,
+                                       EdoMessage.state.in_(("черновик", "отправлен")))
+           .order_by(EdoMessage.id.desc()).first())
+    return "draft" if msg is not None and msg.state == "черновик" else "sent" if msg is not None else "new"
+
+
 def rows(db: Session, user) -> list:
     """Строки реестра. Сверка сделки — один раз за запрос (`CL.memo`, аудит 21.10.2026)."""
     from app.final_recon import closing as CL
@@ -117,6 +126,7 @@ def _rows(db: Session, user) -> list:
                     "deal_codes": list(r[15] or []),           # поиск реестра по коду исходной сделки (12.11.2026)
                     "contract_id": m.contract_id, "step": MST.row_step(db, m), "send": MST.send_count(db, m),
                     "requests": reqs.get(m.id, []),
+                    "edo_stage": _edo_stage(db, m),
                     # канал — отдельной колонкой (хендофф v2): бумажный по факту пакет остаётся бумажным, иначе — из договора
                     "channel": MST.PAPER if MST.is_paper(db, m) else MST.channel_of(db, m),
                     # «Ждём сканы» (23.11.2026, владелец): бумажный пакет ждёт сканов и в «ждём оплату», и в «ждём сканы» —

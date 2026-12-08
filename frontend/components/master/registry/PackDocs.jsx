@@ -80,7 +80,7 @@ function Doc({ label, num, ready, title, onClick, tail }) {
   )
 }
 
-function KitRow({ k, i, code, onPick, setErr, canEdit, onDone, mode, reports, edo, draft }) {
+function KitRow({ k, i, code, onPick, setErr, canEdit, onDone, mode, reports, edo, draft, stage }) {
   const s = k.sign?.state || 'upd'
   const hasReport = (reports || []).some(r => r.filename && (k.deals || []).includes(r.deal_code))
   return (
@@ -91,7 +91,7 @@ function KitRow({ k, i, code, onPick, setErr, canEdit, onDone, mode, reports, ed
           <span style={{ fontFamily: MONO, fontSize: 11.5, fontWeight: 700, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
             Комплект {i}{k.upd_doc_no ? ` · УПД № ${k.upd_doc_no}` : ''}</span>
         </span>
-        <span style={BADGE_LEFT}>{mode ? <SendBadge sign={k.sign} mode={mode} draft={draft} /> : <SignBadge s={s} small />}</span>
+        <span style={BADGE_LEFT}>{mode ? <SendBadge sign={k.sign} mode={mode} draft={draft} stage={stage} /> : <SignBadge s={s} small />}</span>
       </span>
       <span title={k.deals.length ? `сделки: ${k.deals.join(', ')}` : undefined}
         style={{ fontSize: 11.5, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{k.group}</span>
@@ -108,8 +108,15 @@ function KitRow({ k, i, code, onPick, setErr, canEdit, onDone, mode, reports, ed
           {/* PDF из 1С — тот же файл, что в карточке пакета (до 12.11.2026 у этих кнопок не было клика) */}
           <Doc label="Счёт" num={k.invoice_no} ready={!!k.onec_files?.invoice} onClick={() => downloadScan(code, k.onec_files.invoice, setErr)}
             title={k.onec_files?.invoice ? `Счёт${k.invoice_no ? ` № ${k.invoice_no}` : ''} · скачать PDF из 1С` : 'PDF счёта из 1С не загружен'}
-            tail={k.invoice_no ? <XmlTail file title="XML счёта для Диадока по формату ФНС"
-              onXml={() => downloadFile(`/master-deals/${code}/upd/${k.upd_no}/invoice-xml`, null, setErr)} /> : null} />
+            tail={<>
+              {k.invoice_no ? <XmlTail file title="XML счёта для Диадока по формату ФНС"
+                onXml={() => downloadFile(`/master-deals/${code}/upd/${k.upd_no}/invoice-xml`, null, setErr)} /> : null}
+              {edo && stage !== 'new' && (
+                <span title="Счёт не требует подписи контрагента — только доставка" style={{ fontFamily: MONO, fontSize: 9, fontWeight: 700, color: 'var(--accent-fg)', whiteSpace: 'nowrap' }}>
+                  {stage === 'sent' ? 'отправлен' : 'в сообщении'}
+                </span>
+              )}
+            </>} />
           <Doc label="УПД" num={k.upd_doc_no} ready={!!k.onec_files?.upd} onClick={() => downloadScan(code, k.onec_files.upd, setErr)}
             title={k.onec_files?.upd ? `УПД${k.upd_doc_no ? ` № ${k.upd_doc_no}` : ''} · скачать PDF из 1С` : 'PDF УПД из 1С не загружен'}
             tail={<>
@@ -128,7 +135,7 @@ function KitRow({ k, i, code, onPick, setErr, canEdit, onDone, mode, reports, ed
   )
 }
 
-function Pack({ d, kitStart, status, canEdit, code, onPick, setErr, onDone, mode, onView, reports, edo, draft }) {
+function Pack({ d, kitStart, status, canEdit, code, onPick, setErr, onDone, mode, onView, reports, edo, draft, stage }) {
   const edit = canEdit && EDIT_STATUSES.has(status)
   const extra = d.kind === 'extra'
   return (
@@ -136,7 +143,7 @@ function Pack({ d, kitStart, status, canEdit, code, onPick, setErr, onDone, mode
       <div style={{ ...GRID, padding: '6px 10px', background: 'var(--bg-subtle)', borderBottom: '1px solid var(--border-inner)' }}>
         <span style={TITLE_CELL}>
           <span style={{ fontFamily: MONO, fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap' }} title={d.number}>{shortAnnexNumber(d.number)}</span>
-          <span style={BADGE_LEFT}>{d.edo_link ? <InEdo link={d.edo_link} small /> : mode ? <SendBadge sign={d.sign} mode={mode} draft={draft} /> : <SignBadge s={d.sign?.state || 'none'} small />}</span>
+          <span style={BADGE_LEFT}>{d.edo_link ? <InEdo link={d.edo_link} small /> : mode ? <SendBadge sign={d.sign} mode={mode} draft={draft} stage={stage} /> : <SignBadge s={d.sign?.state || 'none'} small />}</span>
         </span>
         <span title={`Услуги в ДС: ${d.services.join(', ')}`} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap' }}>
           <span style={{ display: 'flex', alignItems: 'baseline', gap: '4px 8px', flex: '0 0 auto' }}>
@@ -177,7 +184,7 @@ function Pack({ d, kitStart, status, canEdit, code, onPick, setErr, onDone, mode
           {!edo && canEdit && mode !== 'send' && <SignActions code={code} target={{ annex_id: d.annex_id }} sign={d.sign} onDone={onDone} setErr={setErr} small stack />}
         </span>
       </div>
-      {d.kits.map((k, j) => <KitRow key={k.upd_no} k={k} i={kitStart + j} code={code} onPick={onPick} setErr={setErr} canEdit={canEdit} onDone={onDone} mode={mode} reports={reports} edo={edo} draft={draft} />)}
+      {d.kits.map((k, j) => <KitRow key={k.upd_no} k={k} i={kitStart + j} code={code} onPick={onPick} setErr={setErr} canEdit={canEdit} onDone={onDone} mode={mode} reports={reports} edo={edo} draft={draft} stage={stage} />)}
     </div>
   )
 }
@@ -204,6 +211,7 @@ export default function PackDocs({ m, canEdit, onPick, setErr, onDone }) {
   const mode = sendMode(m)
   const edo = m.issue?.channel === 'ЭДО' && !m.issue?.paper
   const draft = !!m.edo_draft
+  const stage = m.edo_sent?.message_id ? 'sent' : m.edo_draft?.message_id ? 'draft' : 'new'
   const [view, setView] = useState(null)          // ДС, открытый окном просмотра
   const [mayView, setMayView] = useState(false)   // просмотр берёт ДС из «Приложений» — без их права кнопки нет (ревью 12.11.2026)
   useEffect(() => { setMayView(can(getPermissions(), 'annexes', 'view')) }, [])
@@ -213,7 +221,7 @@ export default function PackDocs({ m, canEdit, onPick, setErr, onDone }) {
       {m.docs.ds.map(d => {
         const s = start
         start += d.kits.length
-        return <Pack key={d.annex_id} d={d} kitStart={s} status={m.status} canEdit={canEdit} code={m.code} onPick={onPick} setErr={setErr} onDone={onDone} mode={mode} onView={mayView ? setView : null} reports={m.docs.reports} edo={edo} draft={!!m.edo_draft} />
+        return <Pack key={d.annex_id} d={d} kitStart={s} status={m.status} canEdit={canEdit} code={m.code} onPick={onPick} setErr={setErr} onDone={onDone} mode={mode} onView={mayView ? setView : null} reports={m.docs.reports} edo={edo} draft={!!m.edo_draft} stage={stage} />
       })}
       {!m.docs.paper && <Reports reports={m.docs.reports} setErr={setErr} />}
       {view && <DsViewer annexId={view.annex_id} title={shortAnnexNumber(view.number)} onClose={() => setView(null)} onError={setErr} />}

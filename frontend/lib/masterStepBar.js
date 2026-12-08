@@ -7,15 +7,12 @@
  * «Оплачено», потом сканы и «В архив». У ЭДО подпись клиента до подключения Диадока отмечают руками у документов ниже.
  */
 import { nextAction } from './masterNext.js'
-import { plural } from './publisherRecon.mjs'
 import { ST } from './statusModel.js'
 
 const SENT = 'выставлен'
 const OURS = 'подписан у нас'
 const OUT = new Set([SENT, 'подписан'])
 const NO = { [ST.DRAFT]: 1, [ST.AGREE]: 2, [ST.WAIT_CLOSE]: 2, [ST.WAIT_1C]: 3, [ST.ISSUE]: 4, [ST.WAIT_CONTRACTOR]: 5, [ST.WAIT_PAY]: 5, [ST.WAIT_SCANS]: 5, [ST.ARCHIVE]: 6 }
-
-export const docsWord = (n) => plural(n, 'документ', 'документа', 'документов')
 
 /** Документы пакета, уходящие клиенту, по порядку экрана: ДС и его комплекты; комплекты — сквозной номер, как в расхлопе. */
 export function packDocs(m) {
@@ -34,19 +31,20 @@ export function packDocs(m) {
 // zip — какой архив предложить рядом с кнопкой: 'diadoc' (ЭДО) | 'paper' (печать бумажного пакета, 20.11.2026) | false
 const bar = (tone, title, sub, extra = {}) => ({ tone, title, sub, zip: false, btn: null, link: null, ...extra })
 
-function issueEdo(docs, canEdit) {
-  // отклонённый клиентом в «отправил все» не входит: его сначала переделывают и отмечают у документа (ревью 12.11.2026)
-  const left = docs.filter(d => !OUT.has(d.sign?.state) && d.sign?.state !== 'отклонён')
-  if (!left.length && docs.some(d => d.sign?.state === 'отклонён')) {
-    return bar('bad', 'Клиент отклонил документ — переделайте и отправьте снова', 'Отметка «отметить отправку» — у отклонённого документа ниже, после переделки.')
+function issueEdo(docs, canEdit, m) {
+  // Три стадии ЭДО (владелец 08.12.2026): выгрузка → наша подпись в кабинете → подпись контрагента.
+  if (m.edo_sent?.message_id) {
+    return bar('wait', 'Ждём подписи контрагента',
+      'Пакет отправлен в Диадок и подписан с нашей стороны. Подпись клиента придёт туда; вернитесь и нажмите «Проверить статусы».')
   }
-  if (!left.length) return bar('ok', 'Всё отправлено клиенту в Диадок', 'Пакет переходит в «ждём контрагента»: ждём подпись клиента.')
-  const sent = docs.length - left.length
-  const all = left.length === docs.length
-  return bar('act', `${sent ? 'Осталось отправить' : 'Отправьте'} клиенту через Диадок: ${left.length} ${docsWord(left.length)} — ${left.map(d => d.label).join(', ')}`,
-    `Скачайте файлы, загрузите в Диадок, отправьте клиенту — и отметьте здесь. Отправлено ${sent} из ${docs.length}; после последней отметки пакет перейдёт в «ждём контрагента».`,
-    { zip: 'diadoc', btn: canEdit ? { label: all ? `Отметить: отправил все ${docs.length}` : left.length === 1 ? `Отметить: отправил ${left[0].label}` : `Отметить: отправил остальные ${left.length}`,
-      title: 'Отметить отправку всех оставшихся документов разом', body: { items: left.map(d => d.ref), on: true, state: SENT } } : null })
+  if (m.edo_draft?.message_id) {
+    return bar('act', 'Ждёт нашей подписи',
+      'Черновик в Диадоке создан. Подпишите и отправьте его в кабинете Диадока, затем нажмите «Проверить статусы» — пакет перейдёт к ожиданию подписи контрагента.',
+      { zip: 'diadoc' })
+  }
+  return bar('act', 'Ждёт выгрузки',
+    'Соберите пакет и выгрузите его в Диадок одной кнопкой «Отправить в ЭДО». После выгрузки он будет ждать нашей подписи в кабинете.',
+    { zip: 'diadoc' })
 }
 
 function issuePaper(docs, canEdit) {
@@ -82,8 +80,12 @@ function waitSign(m, docs) {
   if (docs.some(d => d.sign?.state === 'отклонён')) {
     return bar('bad', 'Клиент отклонил документ — переделайте и отправьте снова', 'Отказ виден у документа ниже; правка — через возврат стадии.')
   }
-  return bar('wait', `Ждём подпись клиента в Диадоке${left.length ? ` · ${left.length}` : ''}`,
-    'Пакет уйдёт в «ждём оплату» или сразу в архив, когда подпись и оплата сойдутся. Пока Диадок не подключён, подпись отметьте у документа ниже.')
+  if (!m.issue?.paper) {
+    return bar('wait', `Ждём подписи контрагента${left.length ? ` · ${left.length}` : ''}`,
+      'Пакет подписан и отправлен. Подпись клиента придёт в Диадоке; вернитесь и нажмите «Проверить статусы».')
+  }
+  return bar('wait', `Ждём подпись клиента${left.length ? ` · ${left.length}` : ''}`,
+    'Пакет уйдёт в «ждём оплату» или сразу в архив, когда подпись и оплата сойдутся. Подпись отметьте у документа ниже.')
 }
 
 export function stepBar(m, canEdit) {
@@ -107,7 +109,7 @@ export function stepBar(m, canEdit) {
         : bar('act', 'Проверьте и подтвердите ДС', `${m.todo?.text || ''} · после подтверждения пакет уйдёт в 1С.`, { link: { label: 'К согласованию ДС →', href, tone: 'act' } })
       case ST.WAIT_CLOSE: return bar('wait', 'ДС на старте выпущен — ждём закрытия сделок', 'От вас ничего не нужно до итоговой сверки.')
       case ST.WAIT_1C: return bar('wait', 'Ждём счёт и УПД из 1С', 'От вас ничего не нужно. Номера счёта и УПД придут из 1С — после этого пакет перейдёт в «выставление».')
-      case ST.ISSUE: return m.issue?.paper ? issuePaper(docs, canEdit) : issueEdo(docs, canEdit)
+      case ST.ISSUE: return m.issue?.paper ? issuePaper(docs, canEdit) : issueEdo(docs, canEdit, m)
       case ST.WAIT_CONTRACTOR: return waitSign(m, docs)
       case ST.WAIT_PAY: return waitPay(m, docs, canEdit)
       case ST.WAIT_SCANS: return scans(docs, canEdit)

@@ -167,7 +167,7 @@ export default function MasterDealPage() {
             setBusy(true); setErr('')
             try {
               await api.post(`/master-deals/${m.code}/disband`, {}, auth())
-              router.push('/finance/master-deals')
+              window.location.assign('/finance/master-deals')
             } catch (e) { setErr(detailText(e, 'Не удалось расформировать')) } finally { setBusy(false) }
           }}
           onRemove={async (d) => { if (await confirm(`Убрать ${d.code} из пакета ${m.code}?`, { danger: true })) call(() => api.delete(`/master-deals/${m.code}/deals/${d.id}`, auth())) }} />

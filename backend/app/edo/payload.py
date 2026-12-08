@@ -2,8 +2,8 @@
 """Сборка MessageToPost для Диадока: конверт пакета → DocumentAttachments.
 
 Черновик (`IsDraft=true`): содержимое без подписи, `SignedContent.Content` в base64. Подписывает человек в Диадоке.
-Тип `Nonformalized` для ДС/отчёта, `UniversalTransferDocument` для УПД. Точные `TypeNamedId`/метаданные проверяются
-на тестовом контуре; здесь — контракт из документации Диадока.
+Тип `Nonformalized` для ДС/отчёта, `UniversalTransferDocument` для УПД, `XmlProformaInvoice` для счёта.
+Точные `TypeNamedId`/метаданные проверены по `GetDocumentTypes` рабочего ящика (08.12.2026).
 """
 import base64
 from typing import Optional
@@ -15,6 +15,9 @@ from app.edo.service import EdoBuildError, message_docs, envelope
 UPD_TYPE = "UniversalTransferDocument"
 UPD_FUNCTION = "СЧФДОП"
 UPD_VERSION = "utd970_05_03_01"
+INVOICE_TYPE = "XmlProformaInvoice"
+INVOICE_FUNCTION = "default"
+INVOICE_VERSION = "proformainvoice29_05_01_01"
 
 
 def _meta(d: dict) -> list:
@@ -25,9 +28,10 @@ def _meta(d: dict) -> list:
     if d.get("kind") == "ДС":
         # Тип ДС требует договор; для «Доп. соглашения» ещё сумму/валюту (см. GetDocumentTypes).
         out.append({"Key": "DocumentNumber", "Value": str(m.get("number") or "")})
+        if m.get("date"):
+            out.append({"Key": "DocumentDate", "Value": m["date"]})
         if m.get("document_kind") == "дс":
-            out += [{"Key": "DocumentDate", "Value": m.get("date") or ""},
-                    {"Key": "TotalSum", "Value": f"{float(m.get('amount') or 0):.2f}"},
+            out += [{"Key": "TotalSum", "Value": f"{float(m.get('amount') or 0):.2f}"},
                     {"Key": "CurrencyCode", "Value": "643"}]
         if m.get("contract_number"):
             out.append({"Key": "ContractDocumentNumber", "Value": str(m["contract_number"])})
@@ -44,6 +48,8 @@ def _meta(d: dict) -> list:
 def _type_of(d: dict) -> str:
     if d.get("kind") == "УПД":
         return UPD_TYPE
+    if d.get("kind") == "счёт":
+        return INVOICE_TYPE
     if d.get("kind") == "ДС":
         return "SupplementaryAgreement" if (d.get("markup") or {}).get("document_kind") == "дс" else "ContractAppendix"
     return "Nonformalized"
@@ -71,10 +77,15 @@ def message_payload(db: Session, m, client, recipient: Optional[dict] = None,
             "CustomDocumentId": f"{m.code}/{kind}-{i}",
             "TypeNamedId": _type_of(d),
         }
-        if kind != "УПД":
+        if kind not in ("УПД", "счёт"):
             item["Metadata"] = _meta(d)
         if kind == "УПД":
             item["Function"] = UPD_FUNCTION
             item["Version"] = UPD_VERSION
+        if kind == "счёт":
+            # Формализованный счёт: Диадок разбирает XML по схеме и показывает документ с разметкой,
+            # а не вложением. Metadata не передаём — поля берутся из XML (Source=Xml).
+            item["Function"] = INVOICE_FUNCTION
+            item["Version"] = INVOICE_VERSION
         attachments.append(item)
     return {"FromBoxId": from_box, "ToBoxId": to_box, "IsDraft": True, "DocumentAttachments": attachments}

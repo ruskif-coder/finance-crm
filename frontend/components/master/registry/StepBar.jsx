@@ -11,6 +11,7 @@ import { can, getPermissions } from '@/lib/auth'
 import { MONO } from '@/components/salesTableKit'
 import { detailText } from '@/lib/loadError'
 import { useDialogs } from '@/components/dialogs'
+import { Cube } from '@/components/LogoLoader'
 import { ST } from '@/lib/statusModel'
 
 const TONE = {
@@ -40,14 +41,22 @@ export default function StepBar({ m, canEdit, onDone, setErr }) {
   const [sendBusy, setSendBusy] = useState(false)
   const [sendErr, setSendErr] = useState('')
   const [syncBusy, setSyncBusy] = useState(false)
+  const [syncMsg, setSyncMsg] = useState('')
   const [annulBusy, setAnnulBusy] = useState(false)
   const draft = m.edo_draft
+  const sent = m.edo_sent
   const edo = m.issue?.channel === 'ЭДО' && !m.issue?.paper
   const reload = async () => { const r = await api.get(`/master-deals/${m.code}`, auth()); onDone(r.data) }
   const syncEdo = async () => {
-    setSyncBusy(true); setErr('')
-    try { await api.post(`/master-deals/${m.code}/edo/sync`, {}, auth()); await reload() }
-    catch (e) { setErr(detailText(e, 'Статусы ЭДО не получены')) } finally { setSyncBusy(false) }
+    setSyncBusy(true); setSyncMsg(''); setSendErr(''); setErr('')
+    try {
+      const r = await api.post(`/master-deals/${m.code}/edo/sync`, {}, auth())
+      await reload()
+      const out = r.data || {}
+      setSyncMsg(out.is_draft
+        ? 'В Диадоке ещё черновик — подпишите и отправьте его там'
+        : `Статусы обновлены${out.marked ? ` · документов: ${out.marked}` : ''}`)
+    } catch (e) { setSendErr(detailText(e, 'Статусы ЭДО не получены')) } finally { setSyncBusy(false) }
   }
   const annulEdo = async () => {
     const reason = await prompt('Аннулирование в ЭДО — с причиной: что не так с документами')
@@ -68,7 +77,7 @@ export default function StepBar({ m, canEdit, onDone, setErr }) {
   const b = stepBar(m, canEdit)
   const maySign = can(getPermissions(), 'master_deals_sign', 'edit')   // отправку отмечают финансы (04.12.2026)
   const sign = m.issue?.summary || null
-  const maySendEdo = maySign && edo && !draft?.message_id
+  const maySendEdo = maySign && edo && !draft?.message_id && !sent?.message_id
   const [bg, border, fg] = TONE[b.tone] || TONE.wait
   const mayRecall = RECALL_FROM.has(m.status) && can(getPermissions(), 'master_deals_revert', 'edit')
   const recall = async () => {
@@ -133,7 +142,7 @@ export default function StepBar({ m, canEdit, onDone, setErr }) {
             title={m.edo_configured ? 'Создать черновик в Диадоке и заявку на подпись' : 'Диадок не настроен — кнопка создаст локальный черновик'}
             style={{ ...BTN, border: 'none', background: 'var(--accent)', color: 'var(--on-accent)', cursor: sendBusy ? 'default' : 'pointer', opacity: sendBusy ? 0.75 : 1 }}>
             {sendBusy
-              ? <span aria-hidden style={{ width: 11, height: 11, boxSizing: 'border-box', border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', display: 'inline-block', animation: 'm-spin var(--dur-slow) linear infinite' }} />
+              ? <Cube variant="spinner" size={14} />
               : <Svg d="M4 4h10l4 4v12H4zM14 4v4h4" />}
             {sendBusy ? 'Создаём черновик…' : 'Отправить в ЭДО'}
           </button>
@@ -141,13 +150,17 @@ export default function StepBar({ m, canEdit, onDone, setErr }) {
         {!!sendErr && (
           <span data-noexp style={{ maxWidth: 360, fontSize: 11.5, lineHeight: 1.35, color: 'var(--danger-fg)' }}>{sendErr}</span>
         )}
-        {m.edo_configured && !!draft?.message_id && (
-          <span onClick={() => !syncBusy && syncEdo()} title="Забрать статусы подписи и доставки из Диадока"
-            style={{ ...BTN, padding: '0 12px', border: '1px solid var(--border-card)', background: 'var(--bg-card)', color: 'var(--text-secondary)', cursor: syncBusy ? 'default' : 'pointer', opacity: syncBusy ? 0.6 : 1 }}>
-            <Svg d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" />Проверить статусы
-          </span>
+        {m.edo_configured && (!!draft?.message_id || !!sent?.message_id) && (
+          <button type="button" data-noexp disabled={syncBusy} onClick={syncEdo} title="Забрать статусы подписи и доставки из Диадока"
+            style={{ ...BTN, padding: '0 12px', border: '1px solid var(--border-card)', background: 'var(--bg-card)', color: 'var(--text-secondary)', cursor: syncBusy ? 'default' : 'pointer', opacity: syncBusy ? 0.75 : 1 }}>
+            {syncBusy ? <Cube variant="spinner" size={14} /> : <Svg d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" />}
+            {syncBusy ? 'Проверяю статусы…' : 'Проверить статусы'}
+          </button>
         )}
-        {m.edo_configured && !!draft?.message_id && maySign && (
+        {!!syncMsg && (
+          <span data-noexp style={{ maxWidth: 320, fontSize: 11.5, lineHeight: 1.35, color: 'var(--text-secondary)' }}>{syncMsg}</span>
+        )}
+        {m.edo_configured && (!!draft?.message_id || !!sent?.message_id) && maySign && (
           <span onClick={() => !annulBusy && annulEdo()} title="Заявка на аннулирование: подписывает владелец в Диадоке"
             style={{ ...BTN, padding: '0 12px', border: '1px solid var(--danger-border)', background: 'var(--danger-tint)', color: 'var(--danger-fg)', cursor: annulBusy ? 'default' : 'pointer', opacity: annulBusy ? 0.6 : 1 }}>
             <Svg d="M6 6l12 12M18 6L6 18" />Аннулировать

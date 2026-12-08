@@ -26,6 +26,7 @@ import CopyCode from '@/components/CopyCode'
 import ExpandedRow, { navyZone } from '@/components/master/registry/ExpandedRow'
 import { useThemeKey } from '@/lib/theme'
 import StatusBar from '@/components/master/registry/StatusBar'
+import EdoBulkModal from '@/components/master/registry/EdoBulkModal'
 import { CAPS, KEEP } from '@/components/master/registry/kit'
 import { detailText } from '@/lib/loadError'
 import { ST } from '@/lib/statusModel'
@@ -63,6 +64,7 @@ export default function MasterDealsRegistry() {
   const [tab, setTab] = useState(KEEP)
   const [sort, setSort] = useState(null)          // {key, dir} — клик по заголовку
   const [asking, setAsking] = useState(null)
+  const [bulkOpen, setBulkOpen] = useState(false)
   const [expanded, setExpanded] = useState(null)       // один расхлоп одновременно
   const [moved, setMoved] = useState({})            // код → статус, в который строка только что ушла (держим 3 с)
   const [rights, setRights] = useState({ edit: false, fin: false, signList: false, signEdit: false })
@@ -70,7 +72,8 @@ export default function MasterDealsRegistry() {
     setMounted(true)
     const p = getPermissions()
     setRights({ edit: can(p, 'master_deals', 'edit'), fin: can(p, 'master_deals_finance', 'view'),
-      signList: can(p, 'edo_requests', 'view'), signEdit: can(p, 'edo_requests', 'edit') })
+      signList: can(p, 'edo_requests', 'view'), signEdit: can(p, 'edo_requests', 'edit'),
+      edoBulk: can(p, 'master_deals_sign', 'edit') })
   }, [])
   const signView = router.query.view === 'sign'
   const access = pageAccess(router.pathname, mounted)
@@ -148,7 +151,7 @@ export default function MasterDealsRegistry() {
   }, [shown, sort])
   const toggleSort = (key) => setSort(s => s?.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' })
   const sortHead = (k, children, align) => <SortHeader k={k} align={align} sort={sort} onToggle={toggleSort}>{children}</SortHeader>
-  const requestCount = useMemo(() => bySearch.filter(r => (r.requests || []).length).length, [bySearch])
+  const requestCount = useMemo(() => rows.filter(r => (r.requests || []).length).length, [rows])
   const tabs = useMemo(() => [KEEP, ...(data?.statuses || []).slice().sort((a, b) => ord(a) - ord(b))].map(key => ({
     key, count: bySearch.filter(r => (key === KEEP ? !hidden.has(r.status)
       : r.status === key || (key === ST.WAIT_SCANS && !!r.scans))).length })), [data, bySearch, hidden])
@@ -184,51 +187,63 @@ export default function MasterDealsRegistry() {
     <div className="navy-scr" style={{ minHeight: '100vh', background: 'var(--page-bg) fixed', fontFamily: UI, color: 'var(--text-primary)' }}>
       {head}
       <div style={{ maxWidth: 2500, margin: '0 auto', padding: '22px 28px 40px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div style={{ position: 'relative', zIndex: 20, display: 'flex', alignItems: 'center', gap: '12px 16px', flexWrap: 'wrap' }}>
-          <span style={{ display: 'flex', flexDirection: 'column', gap: 4, marginRight: 8 }}>
-            <span style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-0.025em' }}>Мастер-сделки</span>
-            <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>пакеты закрытия месяца: договор, сделки, ДС и УПД</span>
-          </span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 36, padding: '0 12px', background: 'var(--bg-card)', border: '1px solid var(--border-card)', borderRadius: 10, flex: '0 1 320px', minWidth: 220 }}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-faint)" strokeWidth="1.9" strokeLinecap="round" aria-hidden><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.2-3.2" /></svg>
-            <input value={q} onChange={e => setQ(e.target.value)} placeholder="код пакета или сделки, договор, контрагент, бренд…"
-              style={{ flex: '1 1 auto', minWidth: 0, border: 0, outline: 'none', background: 'transparent', fontSize: 13, fontFamily: UI, color: 'var(--text-primary)' }} />
-          </span>
-          <span data-pop-root style={{ position: 'relative', display: 'inline-flex' }}>
-            <span onClick={() => setMonthOpen(o => !o)}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 10, height: 36, padding: '0 12px', background: 'var(--bg-card)', border: `1px solid ${monthOpen ? 'var(--accent)' : 'var(--border-card)'}`, borderRadius: 10, fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', cursor: 'pointer' }}>
-              {month ? monthLabel(month) : 'все месяцы'}<span style={{ color: 'var(--text-faint)', fontSize: 10 }}>{monthOpen ? '▴' : '▾'}</span>
+        <div style={{ position: 'relative', zIndex: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
+            <span style={{ display: 'flex', flexDirection: 'column', gap: 4, marginRight: 8 }}>
+              <span style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-0.025em' }}>Мастер-сделки</span>
+              <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>пакеты закрытия месяца: договор, сделки, ДС и УПД</span>
             </span>
-            <PortalPopover open={monthOpen} minWidth={200} offset={6} style={{ boxShadow: 'var(--shadow-float)' }}>
-              {[['', 'все месяцы', rows.length], ...months.map(k => [k, monthLabel(k), rows.filter(r => r.period === k).length])].map(([k, label, n]) => {
-                const on = month === k
-                return (
-                  <span key={k || 'all'} onClick={() => { setMonth(k); setMonthOpen(false) }}
-                    style={{ display: 'flex', alignItems: 'center', gap: 8, height: 32, padding: '0 10px', borderRadius: 8, background: on ? 'var(--accent-tint)' : 'transparent', color: on ? 'var(--accent-fg)' : 'var(--text-primary)', fontSize: 12.5, fontWeight: on ? 700 : 600, whiteSpace: 'nowrap', cursor: 'pointer' }}>
-                    {label}<span style={{ marginLeft: 'auto', fontFamily: MONO, fontSize: 10.5, color: 'var(--text-faint)' }}>{n}</span>
-                  </span>
-                )
-              })}
-            </PortalPopover>
-          </span>
-          {!signView && <StatusBar tabs={tabs} value={tab} onPick={setTab} />}
-          {rights.signList && (
-            <span style={{ display: 'inline-flex', alignItems: 'center', height: 36, padding: 3, background: 'var(--bg-card)', border: '1px solid var(--border-card)', borderRadius: 10, gap: 2 }}>
-              <span onClick={() => router.push('/finance/master-deals', undefined, { shallow: true })}
-                style={{ display: 'inline-flex', alignItems: 'center', height: 28, padding: '0 10px', borderRadius: 7, fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                  background: signView ? 'transparent' : 'var(--accent-tint)', color: signView ? 'var(--text-muted)' : 'var(--accent-fg)' }}>Реестр</span>
-              <span onClick={() => router.push('/finance/master-deals?view=sign', undefined, { shallow: true })}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 28, padding: '0 10px', borderRadius: 7, fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                  background: signView ? 'var(--warning-tint)' : 'transparent', color: signView ? 'var(--warning-fg)' : 'var(--text-muted)' }}>
-                Требует подписи
-                {!!requestCount && <span style={{ fontFamily: MONO, fontSize: 10 }}>{requestCount}</span>}
+            <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, flex: '0 0 auto' }}>
+              {rights.edoBulk && (
+                <button type="button" onClick={() => setBulkOpen(true)}
+                  style={{ display: 'inline-flex', alignItems: 'center', height: 36, padding: '0 13px', background: 'var(--accent)', border: 'none', borderRadius: 10, fontSize: 12.5, fontWeight: 700, color: 'var(--on-accent)', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                  Выгрузить в ЭДО
+                </button>
+              )}
+              <Link href="/finance/edo-log"
+                style={{ display: 'inline-flex', alignItems: 'center', height: 36, padding: '0 13px', background: 'var(--bg-card)', border: '1px solid var(--border-card)', borderRadius: 10, fontSize: 12.5, fontWeight: 700, color: 'var(--text-secondary)', textDecoration: 'none', whiteSpace: 'nowrap' }}>
+                Лог Диадок
+              </Link>
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px 16px', flexWrap: 'wrap' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 36, padding: '0 12px', background: 'var(--bg-card)', border: '1px solid var(--border-card)', borderRadius: 10, flex: '0 0 320px', minWidth: 220, boxSizing: 'border-box' }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-faint)" strokeWidth="1.9" strokeLinecap="round" aria-hidden><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.2-3.2" /></svg>
+              <input value={q} onChange={e => setQ(e.target.value)} placeholder="код пакета или сделки, договор, контрагент, бренд…"
+                style={{ flex: '1 1 auto', minWidth: 0, border: 0, outline: 'none', background: 'transparent', fontSize: 13, fontFamily: UI, color: 'var(--text-primary)' }} />
+            </span>
+            <span data-pop-root style={{ position: 'relative', display: 'inline-flex' }}>
+              <span onClick={() => setMonthOpen(o => !o)}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 10, height: 36, padding: '0 12px', background: 'var(--bg-card)', border: `1px solid ${monthOpen ? 'var(--accent)' : 'var(--border-card)'}`, borderRadius: 10, fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', cursor: 'pointer' }}>
+                {month ? monthLabel(month) : 'все месяцы'}<span style={{ color: 'var(--text-faint)', fontSize: 10 }}>{monthOpen ? '▴' : '▾'}</span>
               </span>
+              <PortalPopover open={monthOpen} minWidth={200} offset={6} style={{ boxShadow: 'var(--shadow-float)' }}>
+                {[['', 'все месяцы', rows.length], ...months.map(k => [k, monthLabel(k), rows.filter(r => r.period === k).length])].map(([k, label, n]) => {
+                  const on = month === k
+                  return (
+                    <span key={k || 'all'} onClick={() => { setMonth(k); setMonthOpen(false) }}
+                      style={{ display: 'flex', alignItems: 'center', gap: 8, height: 32, padding: '0 10px', borderRadius: 8, background: on ? 'var(--accent-tint)' : 'transparent', color: on ? 'var(--accent-fg)' : 'var(--text-primary)', fontSize: 12.5, fontWeight: on ? 700 : 600, whiteSpace: 'nowrap', cursor: 'pointer' }}>
+                      {label}<span style={{ marginLeft: 'auto', fontFamily: MONO, fontSize: 10.5, color: 'var(--text-faint)' }}>{n}</span>
+                    </span>
+                  )
+                })}
+              </PortalPopover>
             </span>
-          )}
-          <Link href="/finance/edo-log"
-            style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', height: 36, padding: '0 13px', background: 'var(--bg-card)', border: '1px solid var(--border-card)', borderRadius: 10, fontSize: 12.5, fontWeight: 700, color: 'var(--text-secondary)', textDecoration: 'none', whiteSpace: 'nowrap' }}>
-            Лог Диадок
-          </Link>
+            {!signView && <span style={{ flex: '0 0 auto' }}><StatusBar tabs={tabs} value={tab} onPick={setTab} /></span>}
+            {rights.signList && (
+              <span style={{ display: 'inline-flex', alignItems: 'center', height: 36, padding: 3, background: 'var(--bg-card)', border: '1px solid var(--border-card)', borderRadius: 10, gap: 2 }}>
+                <span onClick={() => router.push('/finance/master-deals', undefined, { shallow: true })}
+                  style={{ display: 'inline-flex', alignItems: 'center', height: 28, padding: '0 10px', borderRadius: 7, fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                    background: signView ? 'transparent' : 'var(--accent-tint)', color: signView ? 'var(--text-muted)' : 'var(--accent-fg)' }}>Реестр</span>
+                <span onClick={() => router.push('/finance/master-deals?view=sign', undefined, { shallow: true })}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 28, padding: '0 10px', borderRadius: 7, fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                    background: signView ? 'var(--warning-tint)' : 'transparent', color: signView ? 'var(--warning-fg)' : 'var(--text-muted)' }}>
+                  Требует подписи
+                  {!!requestCount && <span style={{ fontFamily: MONO, fontSize: 10 }}>{requestCount}</span>}
+                </span>
+              </span>
+            )}
+          </div>
         </div>
         {!!err && <div style={{ fontSize: 13, color: 'var(--danger-fg)' }}>{err}</div>}
 
@@ -370,6 +385,7 @@ export default function MasterDealsRegistry() {
           ))}
         </span>
       </div>
+      {bulkOpen && <EdoBulkModal rows={rows} onClose={() => setBulkOpen(false)} onDone={load} />}
     </div>
   )
 }

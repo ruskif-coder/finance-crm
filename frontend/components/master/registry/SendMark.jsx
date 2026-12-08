@@ -32,8 +32,16 @@ function Pill({ text, bg, fg, border, dashed, icon, title }) {
   )
 }
 
-export function SendBadge({ sign, mode, draft }) {
+export function SendBadge({ sign, mode, draft, stage }) {
   const s = sign?.state
+  if (stage === 'sent' && s !== 'подписан' && s !== 'отклонён') {
+    return <Pill text="ждём подписи контрагента" bg="var(--accent-tint)" fg="var(--accent-fg)" border="var(--accent-border)" icon={CLOCK}
+      title="Пакет подписан и отправлен — ждём подпись клиента в Диадоке" />
+  }
+  if (stage === 'draft' && s !== 'подписан' && s !== 'отклонён') {
+    return <Pill text="ждёт нашей подписи" bg="var(--warning-bg)" fg="var(--warning-fg)" border="var(--warning-border)" dashed icon={CLOCK}
+      title="Черновик в ЭДО создан — подпишите и отправьте его в кабинете Диадока" />
+  }
   if (mode === 'send' && draft && s !== 'подписан' && s !== 'отклонён' && s !== 'выставлен') {
     return <Pill text="ждёт подписи" bg="var(--warning-bg)" fg="var(--warning-fg)" border="var(--warning-border)" dashed icon={CLOCK}
       title="Черновик в ЭДО создан — подпишите его в Диадоке" />

@@ -15,7 +15,7 @@ export default function StatusBar({ tabs, value, onPick }) {
     setPos(el ? { left: el.offsetLeft, width: el.offsetWidth } : null)
   }, [value, tabs])
   return (
-    <span ref={box} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', padding: 3, height: 36, boxSizing: 'border-box', background: 'var(--bg-card)', border: '1px solid var(--border-card)', borderRadius: 10 }}>
+    <span ref={box} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', padding: 3, height: 36, boxSizing: 'border-box', flex: '0 0 auto', background: 'var(--bg-card)', border: '1px solid var(--border-card)', borderRadius: 10 }}>
       {pos && <span aria-hidden style={{ position: 'absolute', top: 3, bottom: 3, left: pos.left, width: pos.width, background: 'var(--accent-tint)', borderRadius: 8,
         transition: 'left var(--dur-slow) var(--ease-out), width var(--dur-slow) var(--ease-out)' }} />}
       {tabs.map(t => {
@@ -27,7 +27,7 @@ export default function StatusBar({ tabs, value, onPick }) {
               whiteSpace: 'nowrap', cursor: 'pointer', transition: 'color var(--dur-base) ease' }}>
             {t.key !== KEEP && <span aria-hidden style={{ width: 6, height: 6, borderRadius: 2, background: statusDot(t.key) }} />}
             {t.key}
-            <span style={{ fontFamily: MONO, fontSize: 10.5, fontWeight: 700, color: on ? 'var(--accent)' : 'var(--text-faint)' }}>{t.count}</span>
+            <span style={{ fontFamily: MONO, fontSize: 10.5, fontWeight: 700, minWidth: 18, textAlign: 'right', color: on ? 'var(--accent)' : 'var(--text-faint)' }}>{t.count}</span>
           </span>
         )
       })}

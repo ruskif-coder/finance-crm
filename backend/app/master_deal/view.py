@@ -88,6 +88,18 @@ def _edo_draft(db: Session, m):
             "items": [{"kind": d.kind, "label": markup_label(d.kind, d.markup or {})} for d in docs]}
 
 
+def _edo_sent(db: Session, m):
+    """Последнее отправленное сообщение: после нашей подписи ждём подпись контрагента."""
+    from app.edo.models import EdoDocument, EdoMessage
+    msg = (db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id, EdoMessage.state == "отправлен")
+           .order_by(EdoMessage.id.desc()).first())
+    if msg is None:
+        return None
+    docs = db.query(EdoDocument).filter(EdoDocument.message_id == msg.id).all()
+    return {"id": msg.id, "message_id": msg.message_id, "sent_at": _at(msg.sent_at),
+            "documents": len(docs)}
+
+
 def _edo_configured() -> bool:
     try:
         from app.edo.client import config
@@ -152,7 +164,7 @@ def card(db: Session, m, user, deals: list) -> dict:
         "annexes": TA.annexes_of(db, m), "upds": TA.upds_of(db, m), "primary": None if start else PR.info(db, m, lay["total_gross"]),
         "to_annex_why": TA.ready(db, m) if m.status == MST.DRAFT else [],
         "issue": issue(db, m), "docs": MDOC.build(db, m), "events": MDOC.events(db, m),
-        "edo_draft": _edo_draft(db, m), "edo_configured": _edo_configured(),
+        "edo_draft": _edo_draft(db, m), "edo_sent": _edo_sent(db, m), "edo_configured": _edo_configured(),
         "sequence": list(MST.sequence(db, m)), "step": MST.row_step(db, m), "status_label": MST.label(db, m),
         "todo": MST.todo(db, m), "status_actions": MST.actions(db, m, user), "statuses": list(MST.STATUSES),
         "revert_targets": _revert_targets(db, m), "unconfirmed": _unconfirmed(db, m), "may_refresh": _may_refresh(m),

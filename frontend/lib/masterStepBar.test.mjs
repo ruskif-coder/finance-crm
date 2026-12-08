@@ -6,28 +6,35 @@ import assert from 'node:assert/strict'
 import { stepBar } from './masterStepBar.js'
 
 const sign = (state, channel = 'ЭДО') => ({ state, channel })
-const pack = (status, ds, { channel = 'ЭДО', paper = false, who = 'аккаунт' } = {}) => ({
-  code: 'M-0034', status, todo: { text: 'подтвердить ДС (1)', who }, issue: { channel, paper }, docs: { ds },
+const pack = (status, ds, { channel = 'ЭДО', paper = false, who = 'аккаунт', draft = null, sent = null } = {}) => ({
+  code: 'M-0034', status, todo: { text: 'подтвердить ДС (1)', who }, issue: { channel, paper },
+  docs: { ds }, edo_draft: draft, edo_sent: sent,
 })
 const edo = (dsState, k1, k2) => [{ annex_id: 4, number: 'ДС № 4', sign: sign(dsState),
   kits: [{ upd_no: 1, sign: sign(k1) }, { upd_no: 2, sign: sign(k2) }] }]
 
-test('ЭДО, ничего не отправлено — все три документа и «отправил все 3»', () => {
+test('ЭДО, нет черновика — «Ждёт выгрузки», кнопку отправки добавляет полоса', () => {
   const b = stepBar(pack('выставление', edo('согласован', null, null)), true)
   assert.equal(b.no, 4)
   assert.equal(b.tone, 'act')
-  assert.equal(b.title, 'Отправьте клиенту через Диадок: 3 документа — ДС № 4, комплект 1, комплект 2')
+  assert.equal(b.title, 'Ждёт выгрузки')
   assert.equal(b.zip, 'diadoc')
-  assert.equal(b.btn.label, 'Отметить: отправил все 3')
-  assert.deepEqual(b.btn.body, { items: [{ annex_id: 4 }, { upd_no: 1 }, { upd_no: 2 }], on: true, state: 'выставлен' })
+  assert.equal(b.btn, null)
 })
 
-test('ЭДО, ДС отправлен — главная кнопка только про оставшиеся два', () => {
-  const b = stepBar(pack('выставление', edo('выставлен', null, null)), true)
-  assert.equal(b.title, 'Осталось отправить клиенту через Диадок: 2 документа — комплект 1, комплект 2')
-  assert.equal(b.btn.label, 'Отметить: отправил остальные 2')
-  assert.deepEqual(b.btn.body.items, [{ upd_no: 1 }, { upd_no: 2 }])
-  assert.match(b.sub, /Отправлено 1 из 3/)
+test('ЭДО, черновик есть — «Ждёт нашей подписи»', () => {
+  const b = stepBar(pack('выставление', edo('согласован', null, null), { draft: { message_id: 'm-1' } }), true)
+  assert.equal(b.tone, 'act')
+  assert.equal(b.title, 'Ждёт нашей подписи')
+  assert.equal(b.btn, null)
+  assert.match(b.sub, /кабинете Диадока/)
+})
+
+test('ЭДО отправлен — «Ждём подписи контрагента»', () => {
+  const b = stepBar(pack('выставление', edo('выставлен', null, null), { sent: { message_id: 'm-1' } }), true)
+  assert.equal(b.tone, 'wait')
+  assert.equal(b.title, 'Ждём подписи контрагента')
+  assert.equal(b.btn, null)
 })
 
 test('без права на правку — объяснение без кнопки', () => {
@@ -65,13 +72,7 @@ test('архив — зелёная полоса «Пакет закрыт», ш
   assert.deepEqual([b.no, b.tone, b.title], [6, 'ok', 'Пакет закрыт'])
 })
 
-test('остался один документ — кнопка называет его, а не «остальные 1»', () => {
-  const b = stepBar(pack('выставление', edo('выставлен', 'выставлен', null)), true)
-  assert.equal(b.btn.label, 'Отметить: отправил комплект 2')
-})
-
-test('отклонённый клиентом не попадает в «отправил все»', () => {
+test('отклонённый клиентом не попадает в ручные отметки — ЭДО ведёт Диадок', () => {
   const b = stepBar(pack('выставление', edo('отклонён', null, 'выставлен')), true)
-  assert.equal(b.btn.label, 'Отметить: отправил комплект 1')
-  assert.deepEqual(b.btn.body.items, [{ upd_no: 1 }])
+  assert.equal(b.btn, null)
 })

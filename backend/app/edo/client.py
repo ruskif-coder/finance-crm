@@ -85,6 +85,7 @@ class DiadokClient:
         self._timeout = timeout
         self._token: Optional[str] = None
         self._expires_at = 0.0
+        self._box: Optional[str] = None
 
     def _http(self) -> httpx.Client:
         kwargs = {"timeout": self._timeout}
@@ -139,14 +140,17 @@ class DiadokClient:
         return data.get("Organizations") or []
 
     def resolve_box(self) -> str:
-        """Ящик отправителя: из env или первый ящик первой своей организации."""
+        """Ящик отправителя: из env или первый ящик первой своей организации (один раз на клиент)."""
+        if self._box:
+            return self._box
         if self.box_id:
-            return self.box_id
+            self._box = self.box_id
+            return self._box
         for org in self.my_organizations():
             boxes = org.get("Boxes") or []
             if boxes and boxes[0].get("BoxId"):
-                self.box_id = boxes[0]["BoxId"]
-                return self.box_id
+                self._box = boxes[0]["BoxId"]
+                return self._box
         raise EdoError(422, "Диадок: у пользователя нет ящика")
 
     def organizations_by_inn(self, inn: str, kpp: Optional[str] = None) -> list:

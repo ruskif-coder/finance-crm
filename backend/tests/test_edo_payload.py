@@ -5,6 +5,28 @@ from sqlalchemy import text
 
 from app.database import SessionLocal
 from app.edo import service as EDO
+from app.edo.payload import INVOICE_TYPE, _meta, _type_of
+
+
+def test_invoice_is_formalized_type():
+    """Счёт — XmlProformaInvoice, а не Nonformalized: иначе Диадок показывает XML вложением."""
+    assert _type_of({"kind": "счёт"}) == INVOICE_TYPE == "XmlProformaInvoice"
+    assert _type_of({"kind": "УПД"}) == "UniversalTransferDocument"
+    assert _type_of({"kind": "ДС", "markup": {"document_kind": "дс"}}) == "SupplementaryAgreement"
+
+
+def test_ds_is_umbrella_and_both_entities_need_date():
+    """«ДС» — общий термин; договор задаёт доп. соглашение или приложение. Дату требуют оба."""
+    appendix = {"kind": "ДС", "filename": "p.pdf", "markup": {"number": "105", "date": "2026-11-01",
+                "document_kind": "приложение", "contract_number": "РМ 30-11-2023", "contract_date": "2023-11-30"}}
+    assert _type_of(appendix) == "ContractAppendix"
+    meta = {x["Key"]: x["Value"] for x in _meta(appendix)}
+    assert meta["DocumentDate"] == "2026-11-01"
+    agreement = {"kind": "ДС", "filename": "s.pdf", "markup": {"number": "8", "date": "2026-11-01",
+                 "document_kind": "дс", "amount": 1000, "contract_number": "РМ 30-11-2023",
+                 "contract_date": "2023-11-30"}}
+    assert _type_of(agreement) == "SupplementaryAgreement"
+    assert {x["Key"] for x in _meta(agreement)} >= {"DocumentDate", "TotalSum", "CurrencyCode"}
 
 
 def test_refuses_when_envelope_has_errors(monkeypatch):
