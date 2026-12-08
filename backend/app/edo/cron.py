@@ -14,6 +14,7 @@
 import sys
 from datetime import datetime, timedelta
 
+import app.model_registry  # noqa: F401 — собрать все таблицы метаданных для ORM
 from sqlalchemy import func
 
 from app.database import SessionLocal
