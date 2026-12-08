@@ -65,7 +65,7 @@ function XmlTail({ file, onXml, title }) {
   )
 }
 
-function Doc({ label, num, ready, title, onClick, tail }) {
+function Doc({ label, num, ready, title, onClick, tail, state }) {
   return (
     <span style={{ display: 'inline-flex', height: 24, border: `1px solid ${ready ? 'var(--border-card)' : 'var(--border-inner)'}`, borderRadius: 7, overflow: 'hidden',
       background: ready ? 'var(--bg-card)' : 'var(--bg-subtle)' }}>
@@ -74,6 +74,10 @@ function Doc({ label, num, ready, title, onClick, tail }) {
           fontWeight: ready ? 700 : 600, whiteSpace: 'nowrap', cursor: ready && onClick ? 'pointer' : 'default' }}>
         <Svg d={ready ? ICON.dl : ICON.none} />{label}
         {!!num && <span style={{ fontFamily: MONO, fontSize: 10, fontWeight: 700, color: 'var(--text-primary)' }}>№ {num}</span>}
+        {!!state && <span title={state.title} aria-label={state.title}
+          style={{ display: 'inline-flex', alignItems: 'center', padding: '0 5px', color: state.tone || 'var(--accent-fg)' }}>
+          <Svg d={state.icon} size={10} w={2.4} />
+        </span>}
       </span>
       {tail}
     </span>
@@ -107,16 +111,12 @@ function KitRow({ k, i, code, onPick, setErr, canEdit, onDone, mode, reports, ed
         <span data-noexp style={{ display: 'flex', gap: 5, justifyContent: 'flex-end', flexWrap: 'nowrap', whiteSpace: 'nowrap' }}>
           {/* PDF из 1С — тот же файл, что в карточке пакета (до 12.11.2026 у этих кнопок не было клика) */}
           <Doc label="Счёт" num={k.invoice_no} ready={!!k.onec_files?.invoice} onClick={() => downloadScan(code, k.onec_files.invoice, setErr)}
+            state={edo && stage !== 'new' ? (stage === 'sent'
+              ? { icon: ICON.ok, title: 'Счёт отправлен — подпись контрагента не требуется' }
+              : { icon: ICON.clock, title: 'Счёт в черновике — уйдёт вместе с пакетом', tone: 'var(--warning-fg)' }) : null}
             title={k.onec_files?.invoice ? `Счёт${k.invoice_no ? ` № ${k.invoice_no}` : ''} · скачать PDF из 1С` : 'PDF счёта из 1С не загружен'}
-            tail={<>
-              {k.invoice_no ? <XmlTail file title="XML счёта для Диадока по формату ФНС"
-                onXml={() => downloadFile(`/master-deals/${code}/upd/${k.upd_no}/invoice-xml`, null, setErr)} /> : null}
-              {edo && stage !== 'new' && (
-                <span title="Счёт не требует подписи контрагента — только доставка" style={{ fontFamily: MONO, fontSize: 9, fontWeight: 700, color: 'var(--accent-fg)', whiteSpace: 'nowrap' }}>
-                  {stage === 'sent' ? 'отправлен' : 'в сообщении'}
-                </span>
-              )}
-            </>} />
+            tail={k.invoice_no ? <XmlTail file title="XML счёта для Диадока по формату ФНС"
+              onXml={() => downloadFile(`/master-deals/${code}/upd/${k.upd_no}/invoice-xml`, null, setErr)} /> : null} />
           <Doc label="УПД" num={k.upd_doc_no} ready={!!k.onec_files?.upd} onClick={() => downloadScan(code, k.onec_files.upd, setErr)}
             title={k.onec_files?.upd ? `УПД${k.upd_doc_no ? ` № ${k.upd_doc_no}` : ''} · скачать PDF из 1С` : 'PDF УПД из 1С не загружен'}
             tail={<>

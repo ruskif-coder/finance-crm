@@ -110,6 +110,13 @@ def _mark_doc(db: Session, row: EdoDocument, status_text: str, user=None, info: 
     if sign_state is None:
         return False
     why = rejection_reason(info or {}) if target == S.DOC_REJECTED else f"Диадок: {status_text}"
+    # ДС после подтверждения стоит «выпущен»; ЭДО-отправка — первый выход наружу, поэтому
+    # сначала фиксируем «согласован» (тот же шаг, что ручная отправка), затем «выставлен».
+    if row.annex_id and sign_state == DS.SENT and getattr(doc, "sign_state", None) == DS.ISSUED:
+        try:
+            DS.mark(db, doc, DS.AGREED, user, reason=why, source="ЭДО")
+        except DS.SignError:
+            return False
     if target == S.DOC_REJECTED:
         row.reject_reason = why
         row.reject_at = datetime.utcnow()
@@ -202,13 +209,54 @@ def recover_deleted_draft(db: Session, msg: EdoMessage, user=None) -> dict:
             "documents": len(rows), "requests_closed": closed}
 
 
+def _successor_message(db: Session, msg: EdoMessage, client: DiadokClient):
+    """Диадок после подписи черновика создаёт НОВОЕ сообщение, а старое помечает IsDeleted.
+    Ищем новое по тем же EntityId в свежих событиях ящика; иначе черновик действительно удалён."""
+    entities = {r.entity_id for r in db.query(EdoDocument).filter(EdoDocument.message_id == msg.id)
+                if r.entity_id}
+    if not entities:
+        return None
+    frm = datetime.now(timezone.utc) - timedelta(days=2)
+    ticks = int((frm - datetime(1, 1, 1, tzinfo=timezone.utc)).total_seconds() * 10_000_000)
+    raw = client._call("POST", "/V5/GetDocflowEvents",
+                       params={"boxId": client.resolve_box().split("@", 1)[0]},
+                       json={"PopulateDocuments": True, "InjectEntityContent": False, "Limit": 500,
+                             "Filter": {"FromTimestamp": {"Ticks": ticks}}})
+    seen = set()
+    for ev in raw.get("Events") or []:
+        did = ev.get("DocumentId") or {}
+        mid, eid = did.get("MessageId"), did.get("EntityId")
+        if not mid or mid == msg.message_id or mid in seen or eid not in entities:
+            continue
+        seen.add(mid)
+        try:
+            data = client.get_message(mid)
+        except EdoError:
+            continue
+        if not data.get("IsDraft") and not data.get("IsDeleted"):
+            return data
+    return None
+
+
 def sync_message(db: Session, msg: EdoMessage, user=None) -> dict:
+    client = DiadokClient()
     try:
-        got = DiadokClient().get_message(msg.message_id)
+        got = client.get_message(msg.message_id)
     except EdoError as e:
-        if e.status in (404, 410):
+        if e.status not in (404, 410):
+            raise
+        got = None
+    if got is None or got.get("IsDeleted"):
+        # Удаленный черновик мог быть подписан: Диадок делает новое сообщение с новым MessageId.
+        successor = _successor_message(db, msg, client)
+        if successor is not None:
+            msg.message_id = successor.get("MessageId") or msg.message_id
+            msg.state = S.MESSAGE_SENT
+            return apply_message(db, successor, user)
+        if got is None:
             return recover_deleted_draft(db, msg, user)
-        raise
+        if got.get("IsDeleted") and msg.state == S.MESSAGE_DRAFT:
+            return recover_deleted_draft(db, msg, user)
     stamp = None
     for e in got.get("Entities") or []:
         info = e.get("DocumentInfo") or {}
@@ -256,9 +304,13 @@ def sync_box(db: Session, user=None, *, page_size: int = 500, max_pages: int = 2
                 _mark_doc(db, row, status.get("StatusText") or "", user, doc.get("DocumentInfo") or {})
                 touched.add(row.id)
                 msg = db.get(EdoMessage, row.message_id) if row.message_id else None
-                if msg is not None and msg.message_id and (doc.get("DocumentId") or {}).get("MessageId"):
-                    msg.state = S.MESSAGE_SENT
-                    _close_send_requests(db, msg, user)
+                if msg is not None:
+                    if msg.message_id and (doc.get("DocumentId") or {}).get("MessageId"):
+                        msg.state = S.MESSAGE_SENT
+                        _close_send_requests(db, msg, user)
+                    # Отзыв/аннулирование старого документа тоже должен пересобрать статус пакета,
+                    # а не только строку edo_documents.
+                    IS.sync(db, db.get(MasterDeal, msg.master_deal_id), user)
             if not events:
                 break
             state.after_index_key = events[-1].get("IndexKey")

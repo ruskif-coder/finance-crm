@@ -169,17 +169,25 @@ class DiadokClient:
         return data.get("Counteragents") or []
 
     def recipient_box(self, inn: str, kpp: Optional[str] = None) -> Optional[str]:
-        """Ящик получателя: сначала из контрагентов (там бывает не тот ящик, что в справочнике организаций)."""
+        """Ящик получателя: сначала из контрагентов (там бывает не тот ящик, что в справочнике организаций).
+        КПП в Диадоке может быть головного юрлица, а в договоре — обособленного: тогда ищем по ИНН."""
+        fallback = []
         for c in self.counteragents(inn):
             org = c.get("Organization") or {}
-            if org.get("Inn") != inn or (kpp and org.get("Kpp") not in (None, kpp)):
+            if org.get("Inn") != inn:
                 continue
             if c.get("CurrentStatus") != "IsMyCounteragent":
                 continue
             boxes = org.get("Boxes") or []
-            if boxes and boxes[0].get("BoxId"):
-                return boxes[0]["BoxId"]
-        for org in self.organizations_by_inn(inn, kpp):
+            box = boxes[0].get("BoxId") if boxes else None
+            if not box:
+                continue
+            if not kpp or org.get("Kpp") in (None, kpp):
+                return box
+            fallback.append(box)
+        if fallback:                      # КПП не совпал (обособленное подразделение) — ИНН тот же
+            return fallback[0]
+        for org in self.organizations_by_inn(inn):
             boxes = org.get("Boxes") or []
             if boxes and boxes[0].get("BoxId"):
                 return boxes[0]["BoxId"]
