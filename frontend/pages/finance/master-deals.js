@@ -194,6 +194,19 @@ export default function MasterDealsRegistry() {
               <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>пакеты закрытия месяца: договор, сделки, ДС и УПД</span>
             </span>
             <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, flex: '0 0 auto' }}>
+              {rights.signList && (
+                <span style={{ display: 'inline-flex', alignItems: 'center', height: 36, padding: 3, background: 'var(--bg-card)', border: '1px solid var(--border-card)', borderRadius: 10, gap: 2 }}>
+                  <span onClick={() => router.push('/finance/master-deals', undefined, { shallow: true })}
+                    style={{ display: 'inline-flex', alignItems: 'center', height: 28, padding: '0 10px', borderRadius: 7, fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                      background: signView ? 'transparent' : 'var(--accent-tint)', color: signView ? 'var(--text-muted)' : 'var(--accent-fg)' }}>Реестр</span>
+                  <span onClick={() => router.push('/finance/master-deals?view=sign', undefined, { shallow: true })}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 28, padding: '0 10px', borderRadius: 7, fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                      background: signView ? 'var(--warning-tint)' : 'transparent', color: signView ? 'var(--warning-fg)' : 'var(--text-muted)' }}>
+                    Требует подписи
+                    {!!requestCount && <span style={{ fontFamily: MONO, fontSize: 10 }}>{requestCount}</span>}
+                  </span>
+                </span>
+              )}
               {rights.edoBulk && (
                 <button type="button" onClick={() => setBulkOpen(true)}
                   style={{ display: 'inline-flex', alignItems: 'center', height: 36, padding: '0 13px', background: 'var(--accent)', border: 'none', borderRadius: 10, fontSize: 12.5, fontWeight: 700, color: 'var(--on-accent)', cursor: 'pointer', whiteSpace: 'nowrap' }}>
@@ -230,19 +243,6 @@ export default function MasterDealsRegistry() {
               </PortalPopover>
             </span>
             {!signView && <span style={{ flex: '0 0 auto' }}><StatusBar tabs={tabs} value={tab} onPick={setTab} /></span>}
-            {rights.signList && (
-              <span style={{ display: 'inline-flex', alignItems: 'center', height: 36, padding: 3, background: 'var(--bg-card)', border: '1px solid var(--border-card)', borderRadius: 10, gap: 2 }}>
-                <span onClick={() => router.push('/finance/master-deals', undefined, { shallow: true })}
-                  style={{ display: 'inline-flex', alignItems: 'center', height: 28, padding: '0 10px', borderRadius: 7, fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                    background: signView ? 'transparent' : 'var(--accent-tint)', color: signView ? 'var(--text-muted)' : 'var(--accent-fg)' }}>Реестр</span>
-                <span onClick={() => router.push('/finance/master-deals?view=sign', undefined, { shallow: true })}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 28, padding: '0 10px', borderRadius: 7, fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                    background: signView ? 'var(--warning-tint)' : 'transparent', color: signView ? 'var(--warning-fg)' : 'var(--text-muted)' }}>
-                  Требует подписи
-                  {!!requestCount && <span style={{ fontFamily: MONO, fontSize: 10 }}>{requestCount}</span>}
-                </span>
-              </span>
-            )}
           </div>
         </div>
         {!!err && <div style={{ fontSize: 13, color: 'var(--danger-fg)' }}>{err}</div>}

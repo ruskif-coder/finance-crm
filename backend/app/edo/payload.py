@@ -30,9 +30,9 @@ def _meta(d: dict) -> list:
         out.append({"Key": "DocumentNumber", "Value": str(m.get("number") or "")})
         if m.get("date"):
             out.append({"Key": "DocumentDate", "Value": m["date"]})
-        if m.get("document_kind") == "дс":
-            out += [{"Key": "TotalSum", "Value": f"{float(m.get('amount') or 0):.2f}"},
-                    {"Key": "CurrencyCode", "Value": "643"}]
+        if m.get("amount") is not None:
+            out.append({"Key": "TotalSum", "Value": f"{float(m.get('amount') or 0):.2f}"})
+        out.append({"Key": "CurrencyCode", "Value": "643"})
         if m.get("contract_number"):
             out.append({"Key": "ContractDocumentNumber", "Value": str(m["contract_number"])})
         if m.get("contract_date"):

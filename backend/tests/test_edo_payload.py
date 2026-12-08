@@ -18,10 +18,11 @@ def test_invoice_is_formalized_type():
 def test_ds_is_umbrella_and_both_entities_need_date():
     """«ДС» — общий термин; договор задаёт доп. соглашение или приложение. Дату требуют оба."""
     appendix = {"kind": "ДС", "filename": "p.pdf", "markup": {"number": "105", "date": "2026-11-01",
-                "document_kind": "приложение", "contract_number": "РМ 30-11-2023", "contract_date": "2023-11-30"}}
+                "document_kind": "приложение", "amount": 1000, "contract_number": "РМ 30-11-2023", "contract_date": "2023-11-30"}}
     assert _type_of(appendix) == "ContractAppendix"
     meta = {x["Key"]: x["Value"] for x in _meta(appendix)}
     assert meta["DocumentDate"] == "2026-11-01"
+    assert meta["TotalSum"] == "1000.00" and meta["CurrencyCode"] == "643"
     agreement = {"kind": "ДС", "filename": "s.pdf", "markup": {"number": "8", "date": "2026-11-01",
                  "document_kind": "дс", "amount": 1000, "contract_number": "РМ 30-11-2023",
                  "contract_date": "2023-11-30"}}
