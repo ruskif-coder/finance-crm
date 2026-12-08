@@ -370,7 +370,9 @@ def _log_rows(db: Session, system: str, limit: int, only_errors: bool, deal: Opt
             raise HTTPException(503, f"Журнал DSP недоступен: {e.__class__.__name__}")
     if system == "weborama":
         return logs.wr_rows(db, lim, only_errors, deal, full=full)
-    raise HTTPException(400, "system: dsp | weborama")
+    if system == "edo":
+        return logs.edo_rows(db, lim, only_errors, deal, full=full)
+    raise HTTPException(400, "system: dsp | weborama | edo")
 
 
 @router.get("/logs")

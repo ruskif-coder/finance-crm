@@ -34,8 +34,8 @@ def _full(v) -> Optional[str]:
 def as_text(system: str, rows: list) -> str:
     """Скачиваемый лог (владелец 01.10.2026): по порядку, старые сверху — «1. вызвали
     такой запрос с таким телом, 2. …», как просит поддержка DSP."""
-    out = [f"Лог обмена с {'DSP' if system == 'dsp' else 'Weborama'}: {len(rows)} записей, "
-           f"старые сверху. Время UTC."]
+    title = {'dsp': 'DSP', 'weborama': 'Weborama', 'edo': 'Диадок'}.get(system, system)
+    out = [f"Лог обмена с {title}: {len(rows)} записей, старые сверху. Время UTC."]
     for n, r in enumerate(reversed(rows), 1):
         ts = r["ts"].strftime("%d.%m.%Y %H:%M:%S") if r.get("ts") else "—"
         head = [f"{n}. {ts}", r.get("method") or "—", "успех" if r.get("ok") else "ОШИБКА"]
@@ -44,7 +44,7 @@ def as_text(system: str, rows: list) -> str:
         if r.get("error"):
             out.append("Ошибка: " + str(r["error"]))
         out.append("Запрос:\n" + (r.get("request") or "—"))
-        if system == "dsp":
+        if system in ("dsp", "edo"):
             out.append("Ответ:\n" + (r.get("response") or "—"))
     return "\n".join(out) + "\n"
 
@@ -198,3 +198,70 @@ def wr_rows(db: Session, limit: Optional[int] = 200, only_errors: bool = False,
              "http_status": r["http_status"], "deal_id": r["deal_id"], "deal": r["deal"],
              "publisher": r["publisher"], "creative": None,
              "request": (_full if full else _short)(r["request"]), "response": None} for r in rows]
+
+
+def edo_rows(db: Session, limit: Optional[int] = 200, only_errors: bool = False,
+             deal: Optional[str] = None, full: bool = False) -> list:
+    """Лента Диадока: сообщения, события синхронизации и заявки. Новые сверху, как DSP/Weborama.
+
+    В `request` — то, что мы отправили/получили (payload события или meta сообщения); тела
+    ограничены `_short`, при скачивании — целиком. Сделка подтягивается по `master_deal_id`.
+    """
+    n = 100000 if limit is None else max(int(limit) * 3, 100)
+    who = (deal or "").strip().upper()
+    body = _full if full else _short
+    out = []
+
+    msgs = db.execute(text("""
+        SELECT em.id, coalesce(em.sent_at, em.created_at) AS ts, em.kind, em.message_id, em.state,
+               em.meta, m.code AS deal, m.id AS deal_id, em.master_deal_id
+          FROM edo_messages em JOIN master_deals m ON m.id = em.master_deal_id
+         WHERE (:deal = '' OR upper(m.code) = :deal)
+         ORDER BY em.id DESC LIMIT :n
+    """), {"deal": who, "n": n}).mappings().all()
+    for r in msgs:
+        ok = r["state"] != "удалён"
+        err = (r["meta"] or {}).get("error") if isinstance(r["meta"], dict) else None
+        out.append({"id": f"msg-{r['id']}", "ts": r["ts"], "method": "PostMessage" if r["message_id"] else "Draft",
+                    "entity": r["kind"], "ref": r["message_id"] or f"message/{r['id']}",
+                    "hash": None, "ok": ok, "error": err, "deal_id": r["deal_id"], "deal": r["deal"],
+                    "publisher": None, "creative": None,
+                    "request": body(r["meta"] or {"kind": r["kind"], "state": r["state"]}),
+                    "response": body({"message_id": r["message_id"], "state": r["state"]})})
+
+    events = db.execute(text("""
+        SELECT ee.id, ee.created_at AS ts, ee.event_id, ee.type, ee.message_id, ee.payload,
+               m.code AS deal, m.id AS deal_id
+          FROM edo_events ee
+          LEFT JOIN edo_messages em ON em.message_id = ee.message_id
+          LEFT JOIN master_deals m ON m.id = em.master_deal_id
+         WHERE (:deal = '' OR upper(m.code) = :deal)
+         ORDER BY ee.id DESC LIMIT :n
+    """), {"deal": who, "n": n}).mappings().all()
+    for r in events:
+        payload = r["payload"] or {}
+        err = payload.get("error") if isinstance(payload, dict) else None
+        out.append({"id": f"evt-{r['id']}", "ts": r["ts"], "method": r["type"], "entity": "событие",
+                    "ref": r["event_id"], "hash": None, "ok": err is None, "error": err,
+                    "deal_id": r["deal_id"], "deal": r["deal"], "publisher": None, "creative": None,
+                    "request": body(payload), "response": body({"message_id": r["message_id"]})})
+
+    reqs = db.execute(text("""
+        SELECT er.id, er.created_at AS ts, er.kind, er.state, er.reason, m.code AS deal, m.id AS deal_id
+          FROM edo_requests er JOIN master_deals m ON m.id = er.master_deal_id
+         WHERE (:deal = '' OR upper(m.code) = :deal)
+         ORDER BY er.id DESC LIMIT :n
+    """), {"deal": who, "n": n}).mappings().all()
+    for r in reqs:
+        ok = r["state"] in ("закрыта",)
+        out.append({"id": f"req-{r['id']}", "ts": r["ts"], "method": f"заявка:{r['kind']}",
+                    "entity": r["state"], "ref": r["id"], "hash": None,
+                    "ok": ok, "error": r["reason"] if r["state"] == "не удалась" else None,
+                    "deal_id": r["deal_id"], "deal": r["deal"], "publisher": None, "creative": None,
+                    "request": body({"kind": r["kind"], "reason": r["reason"]}),
+                    "response": body({"state": r["state"]})})
+
+    out.sort(key=lambda x: (x["ts"] is None, x["ts"]), reverse=True)
+    if only_errors:
+        out = [r for r in out if not r["ok"]]
+    return out if limit is None else out[:limit]

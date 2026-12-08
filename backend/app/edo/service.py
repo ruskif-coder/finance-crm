@@ -124,9 +124,9 @@ def markup_label(kind: str, markup: dict) -> str:
     return name
 
 
-def envelope(db: Session, m, require_reports: bool = True) -> dict:
+def envelope(db: Session, m, require_reports: bool = False) -> dict:
     """Что уйдёт в ЭДО: ДС, комплекты (УПД + счёт), отчёты сделок. `ready` — можно собирать конверт.
-    `require_reports=False` — только для тестового черновика: отчёт станет предупреждением, не блокирует."""
+    Отчёт пока не обязателен (решение 08.12.2026): при отсутствии — предупреждение и место в пакете; `require_reports=True` — будущая опция сборки."""
     from app.onec_desk import invoice_xml as IX
     from app.master_deal import doc_sign as DSG
     from app.sales.models import SalesAnnex
@@ -232,7 +232,7 @@ def _kit_file(db: Session, m, upd_no: int, kind: str):
             .order_by(MasterDealFile.id.desc()).first())
 
 
-def message_docs(db: Session, m, require_reports: bool = True) -> list:
+def message_docs(db: Session, m, require_reports: bool = False) -> list:
     """Документы конверта с содержимым: [{kind,label,filename,content,hash}]. Только чтение, без Диадока.
 
     Содержимое нужно, когда клиент Диадока подключён: ДС — PDF печатной формы (внешний — файл клиента), комплект —
@@ -289,7 +289,7 @@ def message_docs(db: Session, m, require_reports: bool = True) -> list:
     return docs
 
 
-def create_draft(db: Session, m, user=None, require_reports: bool = True) -> dict:
+def create_draft(db: Session, m, user=None, require_reports: bool = False) -> dict:
     """Черновик конверта в нашей базе: документы и хэши, без Диадока и без отправки.
 
     Идемпотентно: у пакета один черновик. Выгрузка в Диадок — следующий шаг, когда настроены ключи; черновик переживает
@@ -329,7 +329,7 @@ def create_draft(db: Session, m, user=None, require_reports: bool = True) -> dic
             "message_id": msg.message_id, "rebuilt": rebuilt}
 
 
-def send_draft(db: Session, m, user=None, require_reports: bool = True) -> dict:
+def send_draft(db: Session, m, user=None, require_reports: bool = False) -> dict:
     """«Отправить в ЭДО»: с ключами — удалённый черновик + заявка; без ключей — локальный черновик + заявка
     (локальный стенд не должен требовать Диадока, но и молча «отправлять» не должен)."""
     from app.edo.client import config
@@ -343,7 +343,7 @@ def send_draft(db: Session, m, user=None, require_reports: bool = True) -> dict:
     return {**draft, "remote": False, "local_only": True}
 
 
-def upload_draft(db: Session, m, user=None, require_reports: bool = True) -> dict:
+def upload_draft(db: Session, m, user=None, require_reports: bool = False) -> dict:
     """Локальный черновик → черновик в Диадоке (`PostMessage` с `IsDraft=true`). Возвращает message_id."""
     from app.edo.client import DiadokClient
     from app.edo.payload import message_payload

@@ -38,6 +38,7 @@ export default function StepBar({ m, canEdit, onDone, setErr }) {
   const { prompt } = useDialogs()
   const [busy, setBusy] = useState(false)
   const [sendBusy, setSendBusy] = useState(false)
+  const [sendErr, setSendErr] = useState('')
   const [syncBusy, setSyncBusy] = useState(false)
   const [annulBusy, setAnnulBusy] = useState(false)
   const draft = m.edo_draft
@@ -57,9 +58,12 @@ export default function StepBar({ m, canEdit, onDone, setErr }) {
     catch (e) { setErr(detailText(e, 'Заявка на аннулирование не создана')) } finally { setAnnulBusy(false) }
   }
   const makeDraft = async () => {
-    setSendBusy(true); setErr('')
+    setSendBusy(true); setSendErr(''); setErr('')
     try { await api.post(`/master-deals/${m.code}/edo/send`, {}, auth()); await reload() }
-    catch (e) { setErr(detailText(e, 'Не удалось отправить в ЭДО')) } finally { setSendBusy(false) }
+    catch (e) {
+      const msg = detailText(e, 'Не удалось отправить в ЭДО')
+      setSendErr(msg); setErr(msg)
+    } finally { setSendBusy(false) }
   }
   const b = stepBar(m, canEdit)
   const maySign = can(getPermissions(), 'master_deals_sign', 'edit')   // отправку отмечают финансы (04.12.2026)
@@ -125,11 +129,17 @@ export default function StepBar({ m, canEdit, onDone, setErr }) {
             <Svg d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14" />{ZIP[b.zip].label}</span>
         )}
         {maySendEdo && (
-          <button type="button" disabled={sendBusy} onClick={makeDraft}
+          <button type="button" disabled={sendBusy} aria-busy={sendBusy} onClick={makeDraft}
             title={m.edo_configured ? 'Создать черновик в Диадоке и заявку на подпись' : 'Диадок не настроен — кнопка создаст локальный черновик'}
-            style={{ ...BTN, border: 'none', background: 'var(--accent)', color: 'var(--on-accent)', cursor: sendBusy ? 'default' : 'pointer', opacity: sendBusy ? 0.6 : 1 }}>
-            <Svg d="M4 4h10l4 4v12H4zM14 4v4h4" />Отправить в ЭДО
+            style={{ ...BTN, border: 'none', background: 'var(--accent)', color: 'var(--on-accent)', cursor: sendBusy ? 'default' : 'pointer', opacity: sendBusy ? 0.75 : 1 }}>
+            {sendBusy
+              ? <span aria-hidden style={{ width: 11, height: 11, boxSizing: 'border-box', border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', display: 'inline-block', animation: 'm-spin var(--dur-slow) linear infinite' }} />
+              : <Svg d="M4 4h10l4 4v12H4zM14 4v4h4" />}
+            {sendBusy ? 'Создаём черновик…' : 'Отправить в ЭДО'}
           </button>
+        )}
+        {!!sendErr && (
+          <span data-noexp style={{ maxWidth: 360, fontSize: 11.5, lineHeight: 1.35, color: 'var(--danger-fg)' }}>{sendErr}</span>
         )}
         {m.edo_configured && !!draft?.message_id && (
           <span onClick={() => !syncBusy && syncEdo()} title="Забрать статусы подписи и доставки из Диадока"

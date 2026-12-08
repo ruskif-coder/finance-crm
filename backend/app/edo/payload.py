@@ -50,7 +50,7 @@ def _type_of(d: dict) -> str:
 
 
 def message_payload(db: Session, m, client, recipient: Optional[dict] = None,
-                    require_reports: bool = True) -> dict:
+                    require_reports: bool = False) -> dict:
     """Собрать тело PostMessage. `client` — DiadokClient (нужен для ящиков); без ящика получателя — отказ."""
     env = envelope(db, m, require_reports=require_reports)
     if env["errors"]:

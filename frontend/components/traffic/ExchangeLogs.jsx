@@ -12,8 +12,8 @@ import { detailText } from '@/lib/loadError'
 const LIMITS = [[500, '500'], [1000, '1000'], [0, 'все']]
 const GRID = '138px 82px 150px minmax(0,1fr) minmax(0,1.1fr) 70px'
 
-export default function ExchangeLogs() {
-  const [sys, setSys] = useState('dsp')
+export default function ExchangeLogs({ initial = 'dsp', only = null, apiBase = '/traffic-catalog/logs', canDownload = true }) {
+  const [sys, setSys] = useState(initial)
   const [rows, setRows] = useState(null)
   const [err, setErr] = useState('')
   const [deal, setDeal] = useState('')
@@ -31,20 +31,21 @@ export default function ExchangeLogs() {
   }, [sys, limit, onlyErr, prodOnly, deal])
 
   const save = async () => {
+    if (!canDownload) return
     setSaving(true)
-    await downloadFile(`/traffic-catalog/logs/download?${query()}`, null, setErr)
+    await downloadFile(`${apiBase}/download?${query()}`, null, setErr)
     setSaving(false)
   }
 
   const load = useCallback(async () => {
     setErr(''); setRows(null)
     try {
-      const r = await api.get(`/traffic-catalog/logs?${query()}`, auth())
+      const r = await api.get(`${apiBase}?${query()}`, auth())
       setRows(r.data.rows)
     } catch (e) {
       setErr(detailText(e, 'Не удалось загрузить лог')); setRows([])
     }
-  }, [query])
+  }, [query, apiBase])
 
   useEffect(() => { load() }, [sys, onlyErr, prodOnly, limit]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -53,8 +54,8 @@ export default function ExchangeLogs() {
   return (
     <div style={{ ...card, padding: 16 }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
-        {[['dsp', 'DSP'], ['weborama', 'Weborama']].map(([k, l]) => (
-          <button key={k} style={btnSm(sys === k)} onClick={() => { setSys(k); setOpen(null) }}>{l}</button>
+        {only === null && [['dsp', 'DSP'], ['weborama', 'Weborama'], ['edo', 'Диадок']].map(([k, l]) => (
+          <button key={k} style={btnSm(sys === k)} onClick={() => { setSys(k); setOpen(null); setOnlyErr(false); setProdOnly(true) }}>{l}</button>
         ))}
         <input style={{ ...inp, width: 150, fontFamily: MONO, fontSize: 12, padding: '6px 9px' }}
           placeholder="код сделки" value={deal} onChange={e => setDeal(e.target.value)}
@@ -69,16 +70,21 @@ export default function ExchangeLogs() {
             <input type="checkbox" checked={prodOnly} onChange={e => setProdOnly(e.target.checked)} /> только боевые
           </label>
         )}
+        {sys === 'edo' && (
+          <span style={{ fontSize: 11.5, color: 'var(--text-faint)' }}>
+            сообщения, события синхронизации и заявки
+          </span>
+        )}
         <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center', fontSize: 12, color: 'var(--text-secondary)' }}>
           строк:
           {LIMITS.map(([v, l]) => (
             <button key={v} style={btnSm(limit === v)} onClick={() => setLimit(v)}>{l}</button>
           ))}
         </span>
-        <button style={btnSm(false)} disabled={saving} onClick={save}
+        {canDownload && <button style={btnSm(false)} disabled={saving} onClick={save}
           title="Тот же отбор, что на экране: тела целиком, старые сверху">
           {saving ? 'скачиваю…' : '↓ скачать'}
-        </button>
+        </button>}
         <span style={{ marginLeft: 'auto', fontSize: 11.5, color: 'var(--text-faint)' }}>
           {rows ? `${rows.length} записей, новые сверху` : 'загрузка…'}
         </span>

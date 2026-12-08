@@ -38,6 +38,18 @@ const COLS = '84px 76px 150px minmax(200px,1.6fr) 150px 96px minmax(140px,1.2fr)
 // константа, и внутри компонента она давала предупреждение хуков (`ord` в зависимостях useMemo) — а гейт сборки считает их штукой.
 const TAB_ORDER = [ST.WAIT_CLOSE, ST.DRAFT, ST.AGREE, ST.WAIT_1C, ST.ISSUE, ST.WAIT_CONTRACTOR, ST.WAIT_PAY, ST.WAIT_SCANS, ST.ARCHIVE]
 const ord = (k) => { const i = TAB_ORDER.indexOf(k); return i === -1 ? TAB_ORDER.length : i }
+
+function SortHeader({ k, children, align, sort, onToggle }) {
+  const active = sort?.key === k
+  return (
+    <button type="button" onClick={() => onToggle(k)} title={active ? (sort.dir === 'asc' ? 'Сортировка по возрастанию' : 'Сортировка по убыванию') : 'Сортировать'}
+      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: align === 'right' ? 'flex-end' : 'flex-start', gap: 4,
+        padding: 0, border: 0, background: 'none', color: active ? 'var(--accent-fg)' : 'inherit', font: 'inherit', letterSpacing: 'inherit',
+        textTransform: 'inherit', cursor: 'pointer', textAlign: align || 'left', whiteSpace: 'nowrap' }}>
+      {children}<span aria-hidden style={{ fontSize: 9, opacity: active ? 1 : 0.45 }}>{active ? (sort.dir === 'asc' ? '▲' : '▼') : '↕'}</span>
+    </button>
+  )
+}
 export default function MasterDealsRegistry() {
   const router = useRouter()
   // NAVY: оформление как у «Моих сделок» (navy.css, .navy-scr) — фон, мягкие кнопки, расхлоп пакета продолжением строки (18.11.2026)
@@ -49,6 +61,7 @@ export default function MasterDealsRegistry() {
   const [month, setMonth] = useState('')
   const [monthOpen, setMonthOpen] = useState(false)
   const [tab, setTab] = useState(KEEP)
+  const [sort, setSort] = useState(null)          // {key, dir} — клик по заголовку
   const [asking, setAsking] = useState(null)
   const [expanded, setExpanded] = useState(null)       // один расхлоп одновременно
   const [moved, setMoved] = useState({})            // код → статус, в который строка только что ушла (держим 3 с)
@@ -105,6 +118,36 @@ export default function MasterDealsRegistry() {
   const shown = useMemo(() => (signView
     ? bySearch.filter(r => (r.requests || []).length)
     : bySearch.filter(r => inTab(r) || moved[r.code])), [bySearch, inTab, moved, signView])
+  const sortValue = (r, key) => ({
+    code: r.code,
+    channel: r.channel || '',
+    status: ord(r.status),
+    todo: r.todo?.text || '',
+    month: r.period || '',
+    contract: `${r.contract?.number || ''} ${r.counterparty || ''}`.trim(),
+    ds: (r.ds || []).join(' '),
+    advertisers: (r.advertisers || []).join(' '),
+    brands: (r.brands || []).join(' '),
+    built_by: r.built_by || '',
+    deals: r.deals ?? (r.deal_codes || []).length,
+    net: r.net,
+    gross: r.gross,
+    profit: r.efficiency?.profit,
+  }[key])
+  const sorted = useMemo(() => {
+    if (!sort) return shown
+    const dir = sort.dir === 'asc' ? 1 : -1
+    return [...shown].sort((a, b) => {
+      const av = sortValue(a, sort.key)
+      const bv = sortValue(b, sort.key)
+      if (av === null || av === undefined || av === '') return 1
+      if (bv === null || bv === undefined || bv === '') return -1
+      if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir
+      return String(av).localeCompare(String(bv), 'ru') * dir
+    })
+  }, [shown, sort])
+  const toggleSort = (key) => setSort(s => s?.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' })
+  const sortHead = (k, children, align) => <SortHeader k={k} align={align} sort={sort} onToggle={toggleSort}>{children}</SortHeader>
   const requestCount = useMemo(() => bySearch.filter(r => (r.requests || []).length).length, [bySearch])
   const tabs = useMemo(() => [KEEP, ...(data?.statuses || []).slice().sort((a, b) => ord(a) - ord(b))].map(key => ({
     key, count: bySearch.filter(r => (key === KEEP ? !hidden.has(r.status)
@@ -182,6 +225,10 @@ export default function MasterDealsRegistry() {
               </span>
             </span>
           )}
+          <Link href="/finance/edo-log"
+            style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', height: 36, padding: '0 13px', background: 'var(--bg-card)', border: '1px solid var(--border-card)', borderRadius: 10, fontSize: 12.5, fontWeight: 700, color: 'var(--text-secondary)', textDecoration: 'none', whiteSpace: 'nowrap' }}>
+            Лог Диадок
+          </Link>
         </div>
         {!!err && <div style={{ fontSize: 13, color: 'var(--danger-fg)' }}>{err}</div>}
 
@@ -189,21 +236,21 @@ export default function MasterDealsRegistry() {
           <div style={{ overflowX: 'auto' }}>
             <div style={{ minWidth: 1800, display: 'flex', flexDirection: 'column' }}>
               <div style={{ display: 'grid', gridTemplateColumns: cols, gap: 14, alignItems: 'end', padding: '10px 20px', borderBottom: '1px solid var(--border-card)', ...CAPS }}>
-                <span>Код</span><span>Канал</span><span>Статус</span><span>Что нужно сейчас</span><span>Действие</span><span>Месяц</span><span>Договор · контрагент</span><span>ДС</span>
-                <span>Рекламодатели</span><span>Бренды</span><span>Кто собирает</span><span style={{ textAlign: 'right' }}>Сделок</span>
-                <span style={{ textAlign: 'right' }}>До НДС</span><span style={{ textAlign: 'right' }}>С НДС</span>
-                {rights.fin && <span title="Право «Эффективность мастер-сделок»" style={{ textAlign: 'right', color: 'var(--accent-fg)' }}>Прибыль · маржа</span>}
+                {sortHead('code', 'Код')}{sortHead('channel', 'Канал')}{sortHead('status', 'Статус')}{sortHead('todo', 'Что нужно сейчас')}<span>Действие</span>{sortHead('month', 'Месяц')}{sortHead('contract', 'Договор · контрагент')}{sortHead('ds', 'ДС')}
+                {sortHead('advertisers', 'Рекламодатели')}{sortHead('brands', 'Бренды')}{sortHead('built_by', 'Кто собирает')}{sortHead('deals', 'Сделок', 'right')}
+                {sortHead('net', 'До НДС', 'right')}{sortHead('gross', 'С НДС', 'right')}
+                {rights.fin && sortHead('profit', 'Прибыль · маржа', 'right')}
               </div>
 
               {data === null && <div style={{ padding: '40px 20px', textAlign: 'center', fontSize: 13, color: 'var(--text-faint)' }}>Загрузка…</div>}
-              {data && !shown.length && (
+              {data && !sorted.length && (
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: '56px 20px' }}>
                   <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-secondary)' }}>{signView ? 'Заявок на подпись нет' : rows.length ? 'Под фильтр ничего не попало' : 'Мастер-сделок пока нет'}</span>
                   <span style={{ fontSize: 12, color: 'var(--text-faint)' }}>{signView ? 'заявки появятся, когда пакет выгрузят в ЭДО' : filtered ? 'сбросьте поиск, месяц или статус' : 'пакет создаётся из карточки сделки — «В мастер-сделку»'}</span>
                 </div>
               )}
 
-              {shown.map(r => {
+              {sorted.map(r => {
                 const t = r.todo
                 const arch = r.status === ST.ARCHIVE
                 const e = r.efficiency
@@ -215,13 +262,16 @@ export default function MasterDealsRegistry() {
                   <Fragment key={r.code}>
                   <div onClick={toggle} style={{ display: 'grid', gridTemplateColumns: cols, gap: 14, alignItems: 'center', padding: '12px 20px', borderBottom: '1px solid var(--border-row)', minWidth: 0, cursor: 'pointer',
                     background: moved[r.code] ? 'var(--income-tint)' : isOpen ? 'var(--bg-subtle)' : 'transparent', opacity: leaving ? 0.7 : 1, transition: 'background-color var(--dur-slow) ease, opacity var(--dur-slow) ease' }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, overflow: 'hidden' }}>
                       <span aria-hidden style={{ fontSize: 9, color: 'var(--text-faint)', transform: isOpen ? 'rotate(90deg)' : 'none', transition: 'transform var(--dur-base) ease' }}>▸</span>
                       <Link href={`/accounts/master/${r.code}?from=registry`} style={{ fontFamily: MONO, fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap', color: 'var(--accent)' }}>{r.code}</Link>
+                    </span>
+                    <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4, minWidth: 0 }}>
+                      <ChannelChip way={r.channel} />
                       {!!(r.requests || []).length && (
                         <span title={(r.requests || []).map(x => `${x.kind}: ${x.state}`).join('\n')}
                           style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontFamily: MONO, fontSize: 9, fontWeight: 700, color: 'var(--warning-fg)', whiteSpace: 'nowrap' }}>
-                          · {r.requests.length} заявк{r.requests.length === 1 ? 'а' : 'и'}
+                          {r.requests.length} заявк{r.requests.length === 1 ? 'а' : 'и'}
                           {signView && rights.signEdit && r.requests.map(x => (
                             <button key={x.id} type="button" data-noexp title={`Отменить заявку: ${x.kind}`}
                               onClick={(ev) => { ev.stopPropagation(); cancelRequest(x.id) }}
@@ -230,7 +280,6 @@ export default function MasterDealsRegistry() {
                         </span>
                       )}
                     </span>
-                    <span style={{ display: 'inline-flex', minWidth: 0 }}><ChannelChip way={r.channel} /></span>
                     <span style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
                       <MasterStatusPill status={r.status} label={r.status} />
                       {r.docs_total != null && (

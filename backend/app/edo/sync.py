@@ -173,9 +173,10 @@ def recover_deleted_draft(db: Session, msg: EdoMessage, user=None) -> dict:
     if msg.state != S.MESSAGE_DRAFT:
         raise EdoError(409, "Сообщение уже не черновик — удаление не откатываем")
     msg.state = S.MESSAGE_DELETED
-    for row in db.query(EdoDocument).filter(EdoDocument.message_id == msg.id):
+    rows = db.query(EdoDocument).filter(EdoDocument.message_id == msg.id).all()
+    for row in rows:
         row.state = S.DOC_IN_MESSAGE
-        row.annul_state = "черновик удалён в Диадоке"
+        row.annul_state = "черновик удалён"
     closed = 0
     for req in db.query(EdoRequest).filter(EdoRequest.message_id == msg.id,
                                            EdoRequest.state.in_((S.REQUEST_WAIT, S.REQUEST_SIGNED))):
@@ -193,7 +194,7 @@ def recover_deleted_draft(db: Session, msg: EdoMessage, user=None) -> dict:
         IS.sync(db, m, user)
     db.flush()
     return {"message_id": msg.message_id, "recovered": True, "state": msg.state,
-            "documents": 0, "requests_closed": closed}
+            "documents": len(rows), "requests_closed": closed}
 
 
 def sync_message(db: Session, msg: EdoMessage, user=None) -> dict:

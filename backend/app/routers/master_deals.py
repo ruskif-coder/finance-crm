@@ -164,6 +164,15 @@ def master_count(db: Session = Depends(get_db), user: User = Depends(MD_VIEW)):
     return {"waiting": RG.count_status(db, user, MST.ISSUE)}
 
 
+@router.get("/edo-log")
+def master_edo_log(limit: int = 500, only_errors: bool = False, deal: Optional[str] = None,
+                   db: Session = Depends(get_db), user: User = Depends(MD_VIEW)):
+    """Лог Диадока для шапки мастер-сделок: сообщения, события синхронизации и заявки."""
+    from app.traffic import logs
+    lim = None if int(limit) <= 0 else int(limit)
+    return {"system": "edo", "rows": logs.edo_rows(db, lim, only_errors, (deal or "").strip() or None)}
+
+
 @router.get("/{code}")
 def master_view(code: str, db: Session = Depends(get_db), user: User = Depends(MD_VIEW)):
     """Карточка пакета: шапка и сделки, раскладка, номера ДС договора, документы, выставление, «что нужно сейчас».
