@@ -121,18 +121,30 @@ class DiadokClient:
         return {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
 
     def _call(self, method: str, path: str, *, params: Optional[dict] = None, json: Optional[dict] = None) -> dict:
+        from app.edo import api_log as AL
         for attempt in range(2):
-            with self._http() as c:
-                r = c.request(method, f"{self.url}{path}", params=params or {}, json=json, headers=self._headers())
+            timer = AL.Timer()
+            try:
+                with self._http() as c:
+                    r = c.request(method, f"{self.url}{path}", params=params or {}, json=json, headers=self._headers())
+            except Exception as e:  # noqa: BLE001 — сеть/таймаут тоже должен быть в журнале
+                AL.write(method, path, duration_ms=timer.ms(), request={"params": params, "body": json}, error=str(e))
+                raise
+            body = None
+            try:
+                body = r.json()
+            except ValueError:
+                body = r.text[:2000] if r.text else None
+            AL.write(method, path, status=r.status_code, duration_ms=timer.ms(),
+                     request={"params": params, "body": json}, response=body,
+                     error=None if r.status_code < 400 else (r.text or f"HTTP {r.status_code}")[:2000],
+                     message_id=(body.get("MessageId") if isinstance(body, dict) else None))
             if r.status_code == 401 and attempt == 0:
                 self._token = None
                 continue
             if r.status_code >= 400:
                 raise EdoError(r.status_code, f"Диадок {path}: {r.status_code}")
-            try:
-                return r.json()
-            except ValueError:
-                return {}
+            return body or {}
         raise EdoError(401, "Диадок: авторизация не прошла")
 
     def my_organizations(self) -> list:
@@ -219,3 +231,18 @@ class DiadokClient:
 
     def post_patch(self, payload: Dict[str, Any]) -> dict:
         return self._call("POST", "/V3/PostMessagePatch", params={"boxId": self.resolve_box()}, json=payload)
+
+    def generate_revocation_request_xml(self, message_id: str, attachment_id: str, comment: str = "") -> str:
+        """V2/GenerateRevocationRequestXml: XML предложения об аннулировании (подписывает человек)."""
+        return self._call("POST", "/V2/GenerateRevocationRequestXml",
+                          params={"boxId": self.resolve_box(), "messageId": message_id,
+                                  "attachmentId": attachment_id, "contentTypeId": "revocation_request_02"},
+                          json={"Comment": (comment or "")[:500]})
+
+    def post_revocation(self, message_id: str, parent_entity_id: str, content_b64: str,
+                        signature_b64: str) -> dict:
+        """PostMessagePatch с уже подписанным XML предложения об аннулировании."""
+        return self.post_patch({"BoxId": self.resolve_box(), "MessageId": message_id,
+                                "RevocationRequests": [{"ParentEntityId": parent_entity_id,
+                                                        "SignedContent": {"Content": content_b64,
+                                                                          "Signature": signature_b64}}]})

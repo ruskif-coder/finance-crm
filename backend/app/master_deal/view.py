@@ -34,6 +34,7 @@ def _rejected_details(db: Session, m) -> list:
         rows = DS.history(db, d)
         last = next((r for r in reversed(rows) if r.get("state") == DS.REJECTED), None)
         out.append({"label": DS.label(d), "kind": "ДС" if DS.is_annex(d) else "УПД",
+                    "annex_id": d.id if DS.is_annex(d) else None,
                     "reason": (last or {}).get("reason") or "причина не указана",
                     "at": (last or {}).get("at"), "signer": (last or {}).get("who")})
     return out
@@ -100,6 +101,20 @@ def _edo_sent(db: Session, m):
             "documents": len(docs)}
 
 
+def _edo_docs(db: Session, m):
+    from app.edo.models import EdoDocument, EdoMessage
+    from app.edo.service import markup_label
+    msg = (db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id,
+                                       EdoMessage.message_id.isnot(None),
+                                       EdoMessage.state.in_(("черновик", "отправлен")))
+           .order_by(EdoMessage.id.desc()).first())
+    if msg is None:
+        return []
+    return [{"id": d.id, "kind": d.kind, "label": markup_label(d.kind, d.markup or {}) or d.kind,
+             "state": d.state, "entity_id": d.entity_id}
+            for d in db.query(EdoDocument).filter(EdoDocument.message_id == msg.id).order_by(EdoDocument.id).all()]
+
+
 def _edo_configured() -> bool:
     try:
         from app.edo.client import config
@@ -164,7 +179,7 @@ def card(db: Session, m, user, deals: list) -> dict:
         "annexes": TA.annexes_of(db, m), "upds": TA.upds_of(db, m), "primary": None if start else PR.info(db, m, lay["total_gross"]),
         "to_annex_why": TA.ready(db, m) if m.status == MST.DRAFT else [],
         "issue": issue(db, m), "docs": MDOC.build(db, m), "events": MDOC.events(db, m),
-        "edo_draft": _edo_draft(db, m), "edo_sent": _edo_sent(db, m), "edo_configured": _edo_configured(),
+        "edo_draft": _edo_draft(db, m), "edo_sent": _edo_sent(db, m), "edo_docs": _edo_docs(db, m), "edo_configured": _edo_configured(),
         "sequence": list(MST.sequence(db, m)), "step": MST.row_step(db, m), "status_label": MST.label(db, m),
         "todo": MST.todo(db, m), "status_actions": MST.actions(db, m, user), "statuses": list(MST.STATUSES),
         "revert_targets": _revert_targets(db, m), "unconfirmed": _unconfirmed(db, m), "may_refresh": _may_refresh(m),

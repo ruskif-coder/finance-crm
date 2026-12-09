@@ -4,7 +4,7 @@
 Шесть таблиц: конверт, документы конверта, сырые события, курсор, заявки, доп. документы. Здесь только колонки —
 правила сборки и переходов живут в `service.py` / `state.py`, чтобы модель не решала за бизнес.
 """
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 
 from app.database import Base
@@ -97,3 +97,24 @@ class EdoAttachment(Base):
     state = Column(String(16), nullable=False, default="ждёт")   # ждёт | в пакете | отправлен
     created_by = Column(Integer, ForeignKey("users.id"))
     created_at = Column(DateTime, nullable=False, server_default=func.now())
+
+
+
+class EdoApiLog(Base):
+    """Сырой журнал HTTP-обмена с Диадоком: каждый запрос, включая 4xx/5xx.
+
+    Пишется из `client._call`; секреты и base64-содержимое вырезаются до записи.
+    """
+    __tablename__ = "edo_api_log"
+    id = Column(Integer, primary_key=True)
+    at = Column(DateTime, nullable=False, server_default=func.now())
+    method = Column(String(8), nullable=False)
+    path = Column(String(200), nullable=False)
+    status = Column(Integer)
+    ok = Column(Boolean, nullable=False, default=True)
+    duration_ms = Column(Integer)
+    message_id = Column(String(80))
+    deal_code = Column(String(40))
+    request = Column(Text)
+    response = Column(Text)
+    error = Column(Text)

@@ -625,9 +625,57 @@ def master_edo_draft(code: str, db: Session = Depends(get_db), user: User = Depe
 def master_edo_draft_discard(code: str, db: Session = Depends(get_db), user: User = Depends(MD_SIGN)):
     from app.edo import service as EDO
     m = _master_rw(db, code, user)
-    done = EDO.discard_draft(db, m)
-    db.commit()
+    try:
+        done = EDO.discard_draft(db, m)
+        db.commit()
+    except EDO.EdoBuildError as e:
+        db.rollback()
+        raise HTTPException(409, "; ".join(e.errors))
     return {"ok": done}
+
+
+@router.post("/{code}/edo/redo-ds")
+def master_edo_redo_ds(code: str, payload: dict, db: Session = Depends(get_db), user: User = Depends(MD_REVERT)):
+    """Переделать только отклонённый ДС, не трогая уже отправленные УПД."""
+    from app.master_deal import revert as RV
+    m = _master_rw(db, code, user)
+    try:
+        out = RV.reissue_ds_only(db, m, user, (payload or {}).get("reason"))
+    except RV.RevertError as e:
+        db.rollback()
+        raise HTTPException(e.status, e.message)
+    return _done(db, user, m, "master_deal_edo_redo_ds", f"ДС на пересборку: {out['ds']}; пакет — {m.status}")
+
+
+@router.get("/{code}/edo/parts")
+def master_edo_parts(code: str, db: Session = Depends(get_db), user: User = Depends(MD_VIEW)):
+    """План разбивки конверта по лимиту: сколько частей и что в каждой. Ничего не отправляет."""
+    from app.edo import service as EDO
+    m = _master(db, code, user)
+    try:
+        parts = EDO.parts_plan(db, m)
+    except EDO.EdoBuildError as e:
+        raise HTTPException(409, "; ".join(e.errors))
+    return {"parts": parts, "limit_bytes": EDO.MAX_MESSAGE_BYTES}
+
+
+@router.post("/{code}/edo/annul/{document_id}/patch")
+def master_edo_annul_patch(code: str, document_id: int, payload: dict, db: Session = Depends(get_db),
+                           user: User = Depends(MD_REVERT)):
+    """Отправить подписанный XML аннулирования (подпись получена вне системы)."""
+    from app.edo import service as EDO
+    m = _master_rw(db, code, user)
+    try:
+        EDO.send_revocation(db, m, document_id, (payload or {}).get("content"),
+                            (payload or {}).get("signature"), user)
+        db.commit()
+    except EDO.EdoBuildError as e:
+        db.rollback()
+        raise HTTPException(409, "; ".join(e.errors))
+    except Exception as e:  # noqa: BLE001
+        db.rollback()
+        raise HTTPException(502, f"Диадок не принял аннулирование: {e}")
+    return _done(db, user, m, "master_deal_edo_annul_patch", "предложение об аннулировании отправлено")
 
 
 @router.post("/{code}/edo/annul")
@@ -636,11 +684,25 @@ def master_edo_annul(code: str, payload: dict, db: Session = Depends(get_db), us
     from app.edo import service as EDO
     m = _master_rw(db, code, user)
     try:
-        out = EDO.request_annul(db, m, user, (payload or {}).get("reason"))
+        out = EDO.request_annul(db, m, user, (payload or {}).get("reason"), bool((payload or {}).get("agreement")))
     except EDO.EdoBuildError as e:
         db.rollback()
         raise HTTPException(409, "; ".join(e.errors))
     return _done(db, user, m, "master_deal_edo_annul", f"заявка на аннулирование №{out['id']}", annul=out)
+
+
+@router.get("/{code}/edo/annul/{document_id}/xml")
+def master_edo_annul_xml(code: str, document_id: int, db: Session = Depends(get_db), user: User = Depends(MD_REVERT)):
+    """XML предложения об аннулировании: подписывает и отправляет человек в Диадоке."""
+    from fastapi.responses import Response
+    from app.edo import service as EDO
+    m = _master_rw(db, code, user)
+    try:
+        name, data = EDO.revocation_xml(db, m, document_id, user)
+    except EDO.EdoBuildError as e:
+        raise HTTPException(409, "; ".join(e.errors))
+    return Response(data, media_type="application/xml",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.post("/{code}/edo/send")

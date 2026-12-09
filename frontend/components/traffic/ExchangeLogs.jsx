@@ -93,7 +93,9 @@ export default function ExchangeLogs({ initial = 'dsp', only = null, apiBase = '
 
       <div style={{ display: 'grid', gridTemplateColumns: GRID, gap: 10, padding: '6px 4px',
         borderBottom: '1px solid var(--border-inner)' }}>
-        {['Время', 'Сделка', 'Площадка', 'Креатив', 'Вызов', 'Итог'].map(h => <span key={h} style={head}>{h}</span>)}
+        {(sys === 'edo'
+          ? ['Время', 'Пакет', 'Операция', 'Документ', 'HTTP', 'Итог']
+          : ['Время', 'Сделка', 'Площадка', 'Креатив', 'Вызов', 'Итог']).map(h => <span key={h} style={head}>{h}</span>)}
       </div>
       {rows && !rows.length && !err && (
         <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-faint)', fontSize: 12.5 }}>Записей нет</div>
@@ -108,11 +110,21 @@ export default function ExchangeLogs({ initial = 'dsp', only = null, apiBase = '
                 fontSize: 12, alignItems: 'baseline' }}>
               <span style={{ fontFamily: MONO, fontSize: 11, color: 'var(--text-secondary)' }}>{fmtDateTime(r.ts)}</span>
               <span style={{ fontFamily: MONO, fontWeight: 700, color: r.deal ? 'var(--accent)' : 'var(--text-faint)' }}>{r.deal || '—'}</span>
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.publisher || '—'}</span>
-              <span style={{ fontFamily: MONO, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                color: r.creative ? 'var(--text-primary)' : 'var(--text-faint)' }}>{r.creative || '—'}</span>
-              <span style={{ fontFamily: MONO, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                title={r.method}>{r.method}</span>
+              {sys === 'edo' ? (
+                <>
+                  <span style={{ fontFamily: MONO, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.publisher}>{r.publisher || '—'}</span>
+                  <span style={{ fontFamily: MONO, fontSize: 10.5, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.creative}>{r.creative || '—'}</span>
+                  <span style={{ fontFamily: MONO, fontSize: 11, color: r.http_status >= 400 ? 'var(--danger-fg)' : 'var(--text-muted)' }}>{r.http_status || '—'}</span>
+                </>
+              ) : (
+                <>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.publisher || '—'}</span>
+                  <span style={{ fontFamily: MONO, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    color: r.creative ? 'var(--text-primary)' : 'var(--text-faint)' }}>{r.creative || '—'}</span>
+                  <span style={{ fontFamily: MONO, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                    title={r.method}>{r.method}</span>
+                </>
+              )}
               <span style={{ fontSize: 11, fontWeight: 700, color: r.ok ? 'var(--income-fg)' : 'var(--danger-fg)' }}
                 title={r.error || undefined}>{r.ok ? 'ок' : 'ошибка'}</span>
             </div>

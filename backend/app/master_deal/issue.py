@@ -96,6 +96,14 @@ def sync(db: Session, m, user=None) -> bool:
     в «ждём оплату», а если и оплачено — в архив. Порядок проверок не фиксирован: оплата могла прийти раньше подписи."""
     from app.master_deal import status as ST
     st = state(db, m)
+    # «Ждём оплату» — только когда подписаны ВСЕ ДС и УПД. Если в пакете что-то ещё не подписано,
+    # он остаётся у контрагента (ЭДО) или в «ждём сканы» (бумага), даже если статус уже стоял «ждём оплату».
+    if m.status in (ST.WAIT_CONTRACTOR, ST.WAIT_SCANS, ST.WAIT_PAY) and not st["all_signed"]:
+        if m.status == ST.WAIT_PAY:
+            m.status = ST.WAIT_SCANS if ST.is_paper(db, m) else ST.WAIT_CONTRACTOR
+            m.updated_at = datetime.utcnow()
+            return True
+        return False
     if m.status == ST.ISSUE and st["all_sent"]:
         m.status = ST.WAIT_SCANS if ST.is_paper(db, m) else ST.WAIT_CONTRACTOR
         m.updated_at = datetime.utcnow()

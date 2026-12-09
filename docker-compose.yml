@@ -161,6 +161,7 @@ services:
       DIADOC_REFRESH_TOKEN: ${DIADOC_REFRESH_TOKEN:-}
       DIADOC_REFRESH_FILE: ${DIADOC_REFRESH_FILE:-}
       DIADOC_BOX_ID: ${DIADOC_BOX_ID:-}
+      EDO_MESSAGE_MAX_BYTES: ${EDO_MESSAGE_MAX_BYTES:-20971520}
       #
       # ORD_ALLOW_PROD_WRITE, DEBUG и LOG_DIR код читает, а здесь их НЕТ — намеренно, и
       # у каждой своя причина. Они записаны рядом с именем в

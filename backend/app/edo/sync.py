@@ -216,7 +216,7 @@ def _successor_message(db: Session, msg: EdoMessage, client: DiadokClient):
                 if r.entity_id}
     if not entities:
         return None
-    frm = datetime.now(timezone.utc) - timedelta(days=2)
+    frm = datetime.now(timezone.utc) - timedelta(hours=2)
     ticks = int((frm - datetime(1, 1, 1, tzinfo=timezone.utc)).total_seconds() * 10_000_000)
     raw = client._call("POST", "/V5/GetDocflowEvents",
                        params={"boxId": client.resolve_box().split("@", 1)[0]},

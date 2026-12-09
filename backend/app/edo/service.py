@@ -6,6 +6,7 @@
 """
 import hashlib
 import json
+import os
 from typing import Optional
 
 from sqlalchemy import text
@@ -16,6 +17,7 @@ from app.master_deal import status as ST
 from app.master_deal import to_annex as TA
 
 MAX_LABEL = 200
+MAX_MESSAGE_BYTES = int(os.getenv("EDO_MESSAGE_MAX_BYTES", str(20 * 1024 * 1024)))
 
 
 def _hash(data: bytes) -> str:
@@ -289,6 +291,39 @@ def message_docs(db: Session, m, require_reports: bool = False) -> list:
     return docs
 
 
+def split_docs(docs: list, max_bytes: int = MAX_MESSAGE_BYTES) -> list:
+    """Разложить конверт по лимиту сообщения: ДС — отдельными единицами, комплект
+    (УПД + счёт) — неразрывной парой, отчёт — своей единицей. Возвращает части по порядку."""
+    units, ds_units, kit_units, report_units = [], [], {}, []
+    for d in docs:
+        size = len(d.get("content") or b"")
+        if d["kind"] == DOC_DS:
+            ds_units.append([d])
+        elif d["kind"] in (DOC_UPD, DOC_INVOICE):
+            kit_units.setdefault(d.get("upd_id") or d.get("label"), []).append(d)
+        else:
+            report_units.append([d])
+    units = ds_units + list(kit_units.values()) + report_units
+    parts, cur, used = [], [], 0
+    for unit in units:
+        size = sum(len(d.get("content") or b"") for d in unit)
+        if cur and used + size > max_bytes:
+            parts.append(cur); cur, used = [], 0
+        cur += unit
+        used += size
+    if cur:
+        parts.append(cur)
+    return parts
+
+
+def parts_plan(db: Session, m, require_reports: bool = False) -> list:
+    """План разбивки для экрана/ручки: части и их размеры. Ничего не отправляет."""
+    docs = message_docs(db, m, require_reports=require_reports)
+    return [{"documents": len(p), "bytes": sum(len(d.get("content") or b"") for d in p),
+             "labels": [d.get("label") or d["kind"] for d in p]}
+            for p in split_docs(docs)]
+
+
 def create_draft(db: Session, m, user=None, require_reports: bool = False) -> dict:
     """Черновик конверта в нашей базе: документы и хэши, без Диадока и без отправки.
 
@@ -343,10 +378,49 @@ def send_draft(db: Session, m, user=None, require_reports: bool = False) -> dict
     return {**draft, "remote": False, "local_only": True}
 
 
+def send_split(db: Session, m, user=None, require_reports: bool = False) -> dict:
+    """Отправить пакет несколькими конвертами, если он больше лимита сообщения."""
+    from app.edo.client import DiadokClient
+    from app.edo.models import EdoDocument, EdoMessage
+    from app.edo.payload import message_payload
+    if db.query(EdoMessage.id).filter(EdoMessage.master_deal_id == m.id).first():
+        raise EdoBuildError(["у пакета уже есть сообщения ЭДО — сначала удалите/аннулируйте их"])
+    docs = message_docs(db, m, require_reports=require_reports)
+    parts = split_docs(docs)
+    if len(parts) <= 1:
+        return send_draft(db, m, user, require_reports=require_reports)
+    client = DiadokClient()
+    out = []
+    for n, part in enumerate(parts, start=1):
+        msg = EdoMessage(master_deal_id=m.id, kind=kind_of(db, m), state="черновик",
+                         meta={"part": n, "parts": len(parts)}, created_by=getattr(user, "id", None))
+        db.add(msg); db.flush()
+        for i, d in enumerate(part, start=1):
+            db.add(EdoDocument(message_id=msg.id, kind=d["kind"], annex_id=d.get("annex_id"),
+                               upd_id=d.get("upd_id"), custom_id=f"{m.code}/{d['kind']}-{n}-{i}",
+                               content_hash=d["hash"], markup=d.get("markup") or {}, source="вручную"))
+        db.flush()
+        payload = message_payload(db, m, client, require_reports=require_reports, docs=part)
+        res = client.post_message(payload, operation_id=f"edo-{m.id}-{msg.id}")
+        mid = (res or {}).get("MessageId")
+        if not mid:
+            raise EdoBuildError([f"Диадок не вернул MessageId для части {n}"])
+        msg.message_id = mid
+        msg.meta = {"remote": True, "part": n, "parts": len(parts), "to_box": payload.get("ToBoxId")}
+        _ensure_request(db, m, msg, user)
+        out.append({"id": msg.id, "message_id": mid, "documents": len(part)})
+    db.flush()
+    return {"split": len(parts), "parts": out, "remote": True}
+
+
 def upload_draft(db: Session, m, user=None, require_reports: bool = False) -> dict:
     """Локальный черновик → черновик в Диадоке (`PostMessage` с `IsDraft=true`). Возвращает message_id."""
     from app.edo.client import DiadokClient
     from app.edo.payload import message_payload
+    docs = message_docs(db, m, require_reports=require_reports)
+    parts = split_docs(docs)
+    if len(parts) > 1:
+        return send_split(db, m, user, require_reports=require_reports)
     draft = create_draft(db, m, user, require_reports=require_reports)
     if draft.get("message_id"):
         from app.edo.models import EdoMessage
@@ -380,18 +454,28 @@ def upload_draft(db: Session, m, user=None, require_reports: bool = False) -> di
 
 
 def sync_package(db: Session, m, user=None) -> dict:
-    """Сверить сообщение в Диадоке с нашими документами. Пока по кнопке; крон — после пилота."""
+    """Сверить сообщения пакета (в том числе несколько конвертов при разбивке)."""
     from app.edo import sync as SY
     from app.edo.models import EdoMessage
-    msg = (db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id, EdoMessage.message_id.isnot(None))
-           .order_by(EdoMessage.id.desc()).first())
-    if msg is None:
+    msgs = (db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id, EdoMessage.message_id.isnot(None))
+            .order_by(EdoMessage.id).all())
+    if not msgs:
         raise EdoBuildError(["у пакета нет выгруженного черновика"])
-    return SY.sync_message(db, msg, user)
+    out = []
+    for msg in msgs:
+        out.append(SY.sync_message(db, msg, user))
+    last = out[-1]
+    return {**last, "parts": len(out)}
 
 
-def request_annul(db: Session, m, user, reason: str) -> dict:
-    """Заявка на аннулирование: подпись и отправку делает человек в Диадоке, мы только готовим заявку."""
+def has_counterparty_signature(docs) -> bool:
+    """R3: среди ДС/УПД есть подписанный контрагентом — односторонне аннулировать нельзя."""
+    return any(getattr(d, "state", None) == "подписан" for d in (docs or []))
+
+
+def request_annul(db: Session, m, user, reason: str, agreement: bool = False) -> dict:
+    """Заявка на аннулирование. R1 — черновик сначала удаляют; R2 — отправлено без подписи,
+    можно односторонне; R3 — контрагент подписал, только по соглашению (agreement=True)."""
     from app.edo.models import EdoDocument, EdoMessage, EdoRequest
     reason = (reason or "").strip()
     if not reason:
@@ -401,18 +485,62 @@ def request_annul(db: Session, m, user, reason: str) -> dict:
            .order_by(EdoMessage.id.desc()).first())
     if msg is None:
         raise EdoBuildError(["у пакета нет выгруженного сообщения"])
+    if msg.state == "черновик":
+        raise EdoBuildError(["R1: черновик ещё не отправлен — удалите его, аннулирование не нужно"])
+    docs = db.query(EdoDocument).filter(EdoDocument.message_id == msg.id,
+                                        EdoDocument.kind.in_((DOC_DS, DOC_UPD))).all()
+    signed = [d for d in docs if d.state == "подписан"]
+    if has_counterparty_signature(signed) and not agreement:
+        raise EdoBuildError(["R3: контрагент уже подписал документ — аннулирование только по соглашению"])
     live = (db.query(EdoRequest).filter(EdoRequest.message_id == msg.id, EdoRequest.kind == "аннулировать",
                                         EdoRequest.state.in_(("ждёт подписи", "подписано, ждём подтверждения")))
             .first())
     if live:
-        return {"id": live.id, "state": live.state, "existing": True}
+        return {"id": live.id, "state": live.state, "existing": True, "agreement": agreement}
     req = EdoRequest(kind="аннулировать", master_deal_id=m.id, message_id=msg.id, reason=reason,
                      state="ждёт подписи", created_by=getattr(user, "id", None))
     db.add(req)
     for row in db.query(EdoDocument).filter(EdoDocument.message_id == msg.id):
         row.annul_state = "аннулирование ждёт"
     db.flush()
-    return {"id": req.id, "state": req.state, "existing": False}
+    return {"id": req.id, "state": req.state, "existing": False, "agreement": agreement, "agreement_required": bool(signed)}
+
+
+def send_revocation(db: Session, m, document_id: int, content_b64: str, signature_b64: str, user):
+    """Отправить уже подписанный XML аннулирования (PostMessagePatch). Подпись приходит извне —
+    сертификат в системе не хранится."""
+    from app.edo.client import DiadokClient
+    from app.edo.models import EdoDocument, EdoMessage
+    if not (content_b64 or "").strip() or not (signature_b64 or "").strip():
+        raise EdoBuildError(["нужны XML аннулирования и подпись"])
+    row = db.get(EdoDocument, document_id)
+    if row is None:
+        raise EdoBuildError(["документ не найден"])
+    msg = db.get(EdoMessage, row.message_id)
+    if msg is None or msg.master_deal_id != m.id or not msg.message_id or not row.entity_id:
+        raise EdoBuildError(["документ не из отправленного сообщения пакета"])
+    res = DiadokClient().post_revocation(msg.message_id, row.entity_id, content_b64.strip(), signature_b64.strip())
+    return {"message_id": msg.message_id, "document_id": row.entity_id, "patch": bool(res)}
+
+
+def revocation_xml(db: Session, m, document_id: int, user) -> tuple:
+    """Сгенерировать XML предложения об аннулировании для одного документа (V2)."""
+    from app.edo.client import DiadokClient
+    from app.edo.models import EdoDocument, EdoMessage, EdoRequest
+    row = db.get(EdoDocument, document_id)
+    if row is None:
+        raise EdoBuildError(["документ не найден"])
+    msg = db.get(EdoMessage, row.message_id)
+    if msg is None or msg.master_deal_id != m.id or not msg.message_id:
+        raise EdoBuildError(["документ не из сообщения пакета"])
+    if not row.entity_id:
+        raise EdoBuildError(["у документа нет EntityId — сначала проверьте статусы"])
+    req = (db.query(EdoRequest).filter_by(message_id=msg.id, kind="аннулировать").first())
+    xml = DiadokClient().generate_revocation_request_xml(msg.message_id, row.entity_id,
+                                                         (req.reason if req else "") or "Аннулирование")
+    if isinstance(xml, dict):
+        xml = xml.get("Content") or ""
+    return (f"revocation_{m.code}_{row.kind}.xml", xml.encode("utf-8") if isinstance(xml, str) else xml)
 
 
 def _ensure_request(db: Session, m, msg, user=None) -> None:
@@ -435,8 +563,16 @@ def discard_draft(db: Session, m) -> bool:
     if live is None:
         return False
     if live.message_id:
-        from app.edo.client import DiadokClient
-        DiadokClient().recycle_draft(live.message_id)
+        from app.edo.client import DiadokClient, EdoError
+        try:
+            DiadokClient().recycle_draft(live.message_id)
+        except EdoError as e:
+            if e.status in (403, 404):
+                raise EdoBuildError([
+                    "R1: Диадок не дал удалить черновик (403) — нужны права сервисной учётки. "
+                    "Удалите его вручную в кабинете, затем нажмите «Проверить статусы»"
+                ])
+            raise
     db.delete(live)
     db.flush()
     return True

@@ -56,8 +56,8 @@ def _type_of(d: dict) -> str:
 
 
 def message_payload(db: Session, m, client, recipient: Optional[dict] = None,
-                    require_reports: bool = False) -> dict:
-    """Собрать тело PostMessage. `client` — DiadokClient (нужен для ящиков); без ящика получателя — отказ."""
+                    require_reports: bool = False, docs: Optional[list] = None) -> dict:
+    """Собрать тело PostMessage. `docs` — часть конверта при разбивке по лимиту."""
     env = envelope(db, m, require_reports=require_reports)
     if env["errors"]:
         raise EdoBuildError(env["errors"])
@@ -69,7 +69,7 @@ def message_payload(db: Session, m, client, recipient: Optional[dict] = None,
         raise EdoBuildError([f"контрагент ИНН {rec['inn']} не найден в Диадоке — пригласите его"])
     from_box = client.resolve_box()
     attachments = []
-    for i, d in enumerate(message_docs(db, m, require_reports=require_reports), start=1):
+    for i, d in enumerate(docs if docs is not None else message_docs(db, m, require_reports=require_reports), start=1):
         kind = d["kind"]
         item = {
             "SignedContent": {"Content": base64.b64encode(d["content"]).decode("ascii")},

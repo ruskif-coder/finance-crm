@@ -171,7 +171,7 @@ def request(db: Session, m, k, kit: dict, n_kits: int, evs: list, cal: tuple, no
         "ds_signed": _ds_signed(db, a), "ds_file_url": "ds" if a is not None else None,
         "ds_scan_url": "scan" if a is not None and Q._ds_scan(db, a) else None,
         "draft": None, "files": _files(files), "seen": True, "resent": None, "returned": None, "done": None,
-        "thread": _thread(evs, k.onec_seen_at), "edo": None,
+        "thread": _thread(evs, k.onec_seen_at), "edo": _edo(db, k),
         # Как выставляем (владелец 06.11.2026: «забыли буху показать»): признак договора, а ушедшее клиенту — по своему каналу
         "channel": _channel(db, m),
         "accounts": _accounts(db, k.annex_id),
@@ -208,6 +208,26 @@ def _channel(db: Session, m) -> Optional[str]:
     if ST.is_paper(db, m):
         return ST.PAPER
     return ST.channel_of(db, m) or None
+
+
+def _edo(db: Session, k) -> Optional[dict]:
+    """Последний факт ЭДО по комплекту — для группы «Отказ контрагента» у бухгалтера."""
+    from app.edo import state as ES
+    from app.edo.models import EdoDocument, EdoMessage
+    row = (db.query(EdoDocument).join(EdoMessage, EdoMessage.id == EdoDocument.message_id)
+           .filter(EdoDocument.upd_id == k.id, EdoDocument.kind == ES.DOC_UPD)
+           .order_by(EdoDocument.id.desc()).first())
+    if row is None:
+        return None
+    state = {"подписан": "signed", "доставлен": "delivered", "отклонён": "rejected",
+             "аннулирован": "revoked", "аннулирование ждёт": "annul_wait"}.get(row.state, "in_message")
+    reason = row.reject_reason or row.annul_state
+    paid = bool(db.execute(text("""SELECT 1 FROM operations o WHERE o.status = 'ОПЛАЧЕНО'
+                                    AND (o.master_deal_upd_id = :k OR o.parent_operation_id IN
+                                         (SELECT id FROM operations WHERE master_deal_upd_id = :k)) LIMIT 1"""),
+                            {"k": k.id}).first())
+    return {"status": state, "reason": reason, "at": _iso(row.reject_at or row.sent_at),
+            "paid": paid, "entity_id": row.entity_id}
 
 
 def _iso_day(v, end: bool = False) -> Optional[str]:

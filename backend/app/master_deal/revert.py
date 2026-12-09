@@ -251,6 +251,25 @@ def unconfirmed(db: Session, m) -> int:
     return db.execute(text("SELECT count(*) FROM sales_annexes WHERE master_deal_id = :m AND no IS NULL"), {"m": m.id}).scalar() or 0
 
 
+def reissue_ds_only(db: Session, m, user, reason: str) -> dict:
+    """«Переделать только ДС» после отказа: ДС снова «выпущен», УПД остаются у клиента.
+    Пакет возвращается к ожиданию подписи; живые УПД не аннулируются."""
+    reason = (reason or "").strip()
+    if not reason:
+        raise RevertError(400, "Переделать ДС — с причиной: что не так в документе")
+    from app.sales.models import SalesAnnex
+    rejected = [a for a in db.query(SalesAnnex).filter(SalesAnnex.master_deal_id == m.id,
+                                                       SalesAnnex.sign_state == DSG.REJECTED).all()]
+    if not rejected:
+        raise RevertError(409, "В пакете нет отклонённого ДС")
+    n = _reissue_ds(db, m, user, reason)
+    if not n:
+        raise RevertError(409, "ДС внешний или без снимка строк — пересборка только вручную")
+    m.status, m.updated_at = ST.WAIT_CONTRACTOR, datetime.utcnow()
+    db.flush()
+    return {"ds": n, "status": m.status}
+
+
 def redo_kit(db: Session, m, k, user, reason: str) -> dict:
     """«Вернуть на переделку» из «Закрывающих документов» (владелец 12.11.2026): ОДИН внесённый комплект снова у бухгалтера —
     ответ 1С и отметки отправки сняты, соседние внесённые не трогаем. Пакет дальше «ждём 1С» возвращается туда (очередь

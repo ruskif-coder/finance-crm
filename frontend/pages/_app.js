@@ -39,8 +39,12 @@ export default function App({ Component, pageProps }) {
   // делается при логине, и без этого изменения роли в настройках не подхватывались
   // до повторного входа (кнопки/инлайн-редактирование оставались по старым правам).
   const [ready, setReady] = useState(false)
+  // PDF/скриншот-сайдкар открывает нашу печатную страницу без токена, но с данными,
+  // инжектированными в window.__PRINT__. Это не пользовательская сессия: не уводим её на логин.
+  const printMode = typeof window !== 'undefined' && !!window.__PRINT__
   useEffect(() => { applyTheme(readTheme()) }, [])
   useEffect(() => {
+    if (printMode) { setReady(true); return }
     const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null
     // Без токена закрытые экраны не рисуем вовсе: уводим на вход, не показывая пустой каркас (04.12.2026).
     if (!token) {
@@ -66,6 +70,7 @@ export default function App({ Component, pageProps }) {
 
   // Страховка на клиентские переходы: токен могли стереть в другой вкладке.
   useEffect(() => {
+    if (printMode) { setReady(true); return }
     if (router.pathname === '/login') { setReady(true); return }
     if (!localStorage.getItem('token')) router.replace('/login')
     // router.replace стабилен; зависимость от объекта router гоняла бы эффект на каждый переход

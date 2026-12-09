@@ -6,6 +6,26 @@ from sqlalchemy import text
 from app.database import SessionLocal
 from app.edo import service as EDO
 from app.edo.payload import INVOICE_TYPE, _meta, _type_of
+from app.edo.service import has_counterparty_signature, split_docs
+
+
+def test_r3_signature_detection_is_explicit():
+    class D:
+        def __init__(self, state):
+            self.state = state
+    assert has_counterparty_signature([D("подписан")]) is True
+    assert has_counterparty_signature([D("доставлен")]) is False
+    assert has_counterparty_signature([]) is False
+
+
+def test_split_keeps_upd_and_invoice_paired():
+    def d(kind, content, upd=None):
+        return {"kind": kind, "label": f"{kind}{upd or ''}", "content": content, "upd_id": upd}
+    docs = [d("ДС", b"x" * 10), d("УПД", b"x" * 60, 1), d("счёт", b"x" * 60, 1), d("УПД", b"x" * 60, 2)]
+    parts = split_docs(docs, max_bytes=150)
+    assert len(parts) == 2
+    assert {"УПД1", "счёт1"} <= {x["label"] for x in parts[0]}
+    assert any(x["label"] == "УПД2" for x in parts[1])
 
 
 def test_invoice_is_formalized_type():

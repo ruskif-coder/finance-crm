@@ -7,6 +7,10 @@
 import { fmtDateTime } from '@/lib/dates'
 import { CAP, CARD, Note } from '@/components/master/kit'
 import { ST } from '@/lib/statusModel'
+import api, { auth } from '@/lib/api'
+import { can, getPermissions } from '@/lib/auth'
+import { detailText } from '@/lib/loadError'
+import { useState } from 'react'
 
 export const SHOWN = new Set([ST.ISSUE, ST.WAIT_PAY, ST.WAIT_SCANS, ST.ARCHIVE])
 
@@ -19,8 +23,20 @@ const Count = ({ n, of, title, done }) => (
 
 export default function IssuePanel({ m, footer }) {
   const i = m.issue
+  const [redoBusy, setRedoBusy] = useState(false)
+  const [redoErr, setRedoErr] = useState('')
+  const mayRedoDs = can(getPermissions(), 'master_deals_revert', 'edit')
   if (!i || !SHOWN.has(m.status)) return null
   const s = i.summary || { total: 0, sent: 0, signed: 0 }
+  const redoDs = async (r) => {
+    const reason = window.prompt('Переделать только ДС — с причиной: что не так в документе')
+    if (!reason || !reason.trim()) return
+    setRedoBusy(true); setRedoErr('')
+    try {
+      await api.post(`/master-deals/${m.code}/edo/redo-ds`, { reason: reason.trim() }, auth())
+      window.location.reload()
+    } catch (e) { setRedoErr(detailText(e, 'ДС не отправлен на пересборку')) } finally { setRedoBusy(false) }
+  }
   return (
     <div style={{ ...CARD, padding: '16px 20px', marginBottom: 14 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 10 }}>
@@ -36,8 +52,16 @@ export default function IssuePanel({ m, footer }) {
             <div key={`${r.label}-${n}`} style={{ fontSize: 11.5, color: 'var(--text-primary)', lineHeight: 1.5 }}>
               <b>{r.kind} {r.label}</b> — {r.reason}
               {r.signer ? ` · ${r.signer}` : ''}{r.at ? ` · ${fmtDateTime(r.at)}` : ''}
+              {r.kind === 'ДС' && mayRedoDs && (
+                <button type="button" disabled={redoBusy} onClick={() => redoDs(r)}
+                  style={{ marginLeft: 8, height: 22, padding: '0 8px', border: '1px solid var(--danger-border)', borderRadius: 6,
+                    background: 'var(--bg-card)', color: 'var(--danger-fg)', fontSize: 10.5, fontWeight: 700, cursor: redoBusy ? 'default' : 'pointer' }}>
+                  Переделать только ДС
+                </button>
+              )}
             </div>
           ))}
+          {!!redoErr && <div style={{ marginTop: 5, fontSize: 11, color: 'var(--danger-fg)' }}>{redoErr}</div>}
         </div>
       )}
       {!i.rejected_details?.length && !!i.rejected?.length && (

@@ -24,7 +24,7 @@ const TITLE_CELL = { display: 'flex', flexDirection: 'column', alignItems: 'flex
 // и в колонке он центрировался по всем 260 px — статусы «уезжали» от названия.
 const BADGE_LEFT = { alignSelf: 'flex-start' }
 const ICON = { dl: 'M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14', none: 'M5 12h14', ok: 'M5 12.5l4.5 4.5L19 7.5', plus: 'M12 5v14M5 12h14',
-  clock: 'M12 8v4l2.5 1.5' }
+  clock: 'M12 8v4l2.5 1.5M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0' }
 const EDIT_STATUSES = new Set([ST.DRAFT, ST.AGREE])
 
 const Svg = ({ d, size = 11, w = 2, children }) => (
@@ -75,9 +75,8 @@ function Doc({ label, num, ready, title, onClick, tail, state }) {
         <Svg d={ready ? ICON.dl : ICON.none} />{label}
         {!!num && <span style={{ fontFamily: MONO, fontSize: 10, fontWeight: 700, color: 'var(--text-primary)' }}>№ {num}</span>}
         {!!state && <span title={state.title} aria-label={state.title}
-          style={{ display: 'inline-flex', alignItems: 'center', padding: '0 5px', color: state.tone || 'var(--accent-fg)' }}>
-          <Svg d={state.icon} size={10} w={2.4} />
-        </span>}
+          style={{ padding: '1px 5px', borderRadius: 4, background: state.bg || 'var(--accent-tint)', color: state.fg || 'var(--accent-fg)',
+            fontFamily: MONO, fontSize: 9, fontWeight: 700, letterSpacing: '.02em', whiteSpace: 'nowrap' }}>{state.text}</span>}
       </span>
       {tail}
     </span>
@@ -112,8 +111,9 @@ function KitRow({ k, i, code, onPick, setErr, canEdit, onDone, mode, reports, ed
           {/* PDF из 1С — тот же файл, что в карточке пакета (до 12.11.2026 у этих кнопок не было клика) */}
           <Doc label="Счёт" num={k.invoice_no} ready={!!k.onec_files?.invoice} onClick={() => downloadScan(code, k.onec_files.invoice, setErr)}
             state={edo && stage !== 'new' ? (stage === 'sent'
-              ? { icon: ICON.ok, title: 'Счёт отправлен — подпись контрагента не требуется' }
-              : { icon: ICON.clock, title: 'Счёт в черновике — уйдёт вместе с пакетом', tone: 'var(--warning-fg)' }) : null}
+              ? { text: 'отправлен', title: 'Счёт отправлен — подпись контрагента не требуется' }
+              : { text: 'в сообщении', title: 'Счёт в черновике — уйдёт вместе с пакетом',
+                  bg: 'var(--warning-tint)', fg: 'var(--warning-fg)' }) : null}
             title={k.onec_files?.invoice ? `Счёт${k.invoice_no ? ` № ${k.invoice_no}` : ''} · скачать PDF из 1С` : 'PDF счёта из 1С не загружен'}
             tail={k.invoice_no ? <XmlTail file title="XML счёта для Диадока по формату ФНС"
               onXml={() => downloadFile(`/master-deals/${code}/upd/${k.upd_no}/invoice-xml`, null, setErr)} /> : null} />

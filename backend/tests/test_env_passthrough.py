@@ -106,6 +106,7 @@ PASSED_THROUGH = {
     "DIADOC_REFRESH_TOKEN": "compose",
     "DIADOC_REFRESH_FILE": "compose",
     "DIADOC_BOX_ID": "compose",
+    "EDO_MESSAGE_MAX_BYTES": "compose",
     "PRIO_API_URL": "compose",
     # Выключатель записи во внешние системы для стенда (аудит 21.10.2026, app/external_writes.py)
     "EXTERNAL_WRITES": "compose",

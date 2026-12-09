@@ -46,9 +46,10 @@ app.post('/render', async (req, res) => {
     ctx = await b.newContext();
     const page = await ctx.newPage();
     // инжектим данные ДО скриптов страницы — она читает их вместо API и токена
-    await page.addInitScript(([k, d]) => { window[k] = d; }, [key, data]);
+    await page.addInitScript(([k, d]) => { window.__PRINT__ = true; window[k] = d; }, [key, data]);
     await page.goto(`${FRONTEND}${path}`, { waitUntil: 'networkidle', timeout: 30000 });
-    await page.waitForFunction((f) => window[f] === true, flag, { timeout: 15000 }).catch(() => {});
+    // Если флага нет — страница ушла на логин/не дождалась данных. Печатать её как документ нельзя.
+    await page.waitForFunction((f) => window[f] === true, flag, { timeout: 15000 });
     await page.evaluate(() => (document.fonts ? document.fonts.ready : true));
     await page.waitForTimeout(400); // добить авто-подгонку zoom'ом
     // Колонтитул (21.10.2026: код мастер-сделки на каждом листе ДС) — колонтитулом принтера в нижнем поле страницы:
@@ -90,9 +91,9 @@ app.post('/shot', async (req, res) => {
     const b = await getBrowser();
     ctx = await b.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 2 });
     const page = await ctx.newPage();
-    await page.addInitScript(([k, d]) => { window[k] = d; }, [key, data]);
+    await page.addInitScript(([k, d]) => { window.__PRINT__ = true; window[k] = d; }, [key, data]);
     await page.goto(`${FRONTEND}${path}`, { waitUntil: 'networkidle', timeout: 30000 });
-    await page.waitForFunction((f) => window[f] === true, flag, { timeout: 15000 }).catch(() => {});
+    await page.waitForFunction((f) => window[f] === true, flag, { timeout: 15000 });
     await page.evaluate(() => (document.fonts ? document.fonts.ready : true));
     await page.waitForTimeout(400);
     // Снимок по содержимому: у страницы может остаться пустая полоса от min-height.

@@ -212,6 +212,29 @@ def edo_rows(db: Session, limit: Optional[int] = 200, only_errors: bool = False,
     body = _full if full else _short
     out = []
 
+    # Сырой HTTP-обмен с Диадоком (09.12.2026): каждый запрос, включая 4xx/5xx и сетевые сбои.
+    # Если таблицы ещё нет (до миграции) или записей нет — падаем в старую бизнес-ленту ниже.
+    try:
+        api = db.execute(text("""
+            SELECT l.id, l.at AS ts, l.method, l.path, l.status, l.ok, l.duration_ms, l.message_id,
+                   coalesce(l.deal_code, m.code) AS deal, l.request, l.response, l.error
+              FROM edo_api_log l
+              LEFT JOIN edo_messages em ON em.message_id = l.message_id
+              LEFT JOIN master_deals m ON m.id = em.master_deal_id
+             WHERE (:deal = '' OR upper(coalesce(l.deal_code, m.code)) = :deal)
+               AND (:only_errors = false OR l.ok = false)
+             ORDER BY l.id DESC LIMIT :n
+        """), {"deal": who, "only_errors": only_errors, "n": n}).mappings().all()
+        if api:
+            return [{"id": f"api-{r['id']}", "ts": r["ts"], "method": r["method"], "entity": r["path"],
+                     "ref": r["message_id"], "hash": None, "ok": bool(r["ok"]),
+                     "error": r["error"], "http_status": r["status"],
+                     "deal_id": None, "deal": r["deal"], "publisher": r["path"],
+                     "creative": r["message_id"], "duration_ms": r["duration_ms"],
+                     "request": body(r["request"]), "response": body(r["response"])} for r in api]
+    except Exception:  # noqa: BLE001 — до миграции таблицы нет; журнал не должен ронять экран
+        pass
+
     msgs = db.execute(text("""
         SELECT em.id, coalesce(em.sent_at, em.created_at) AS ts, em.kind, em.message_id, em.state,
                em.meta, m.code AS deal, m.id AS deal_id, em.master_deal_id

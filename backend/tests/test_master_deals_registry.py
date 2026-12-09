@@ -30,8 +30,10 @@ def test_every_route_is_gated_by_master_deals_permission():
         calls = {d.call for d in route.dependant.dependencies}
         writes = bool(route.methods & {"PUT", "POST", "DELETE"}) and not route.path.endswith("/preview")
         key = (sorted(route.methods)[0], route.path) if route.methods else (None, route.path)
+        annul_xml = route.path.endswith("/edo/annul/{document_id}/xml")
         want = R.MD_SIGN_VIEW if route.path.endswith("/edo/preview") else (
-            R.MD_REVERT if key == ("POST", "/{code}/edo/annul") else
+            R.MD_REVERT if key in (("POST", "/{code}/edo/annul"), ("POST", "/{code}/edo/redo-ds"),
+                                   ("POST", "/{code}/edo/annul/{document_id}/patch")) or annul_xml else
             R.MD_SIGN if key in sign else (R.MD_EDIT if writes else R.MD_VIEW))
         if route.path.endswith("/efficiency"):        # своё право — «Эффективность мастер-сделок»
             continue

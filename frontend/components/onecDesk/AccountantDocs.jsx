@@ -351,7 +351,7 @@ function RequestPanel({ r, f, ev, readOnly, nowMs, cal, setF, copy, cstate, copy
         {/* как выставляем (владелец 06.11.2026): признак договора; бумага — печать и сканы, не задан — пакет сам не уйдёт в «выставление» */}
         {r.channel ? <Chip tone={r.channel === 'бумага' ? 'warn' : 'need'} title="Канал выдачи из договора">выставляем: {r.channel}</Chip>
           : <Chip tone="bad" title="У договора не задан канал выдачи — заполните в окне «Добавить данные» или в карточке договора">канал выдачи не задан</Chip>}
-        {r.status === 'done' && <EdoChip edo={r.edo} />}
+        {r.edo && <EdoChip edo={r.edo} />}
         {/* для сведения (владелец 11.11.2026): суммы заявки уже со скидкой — она в цене единицы, отдельной строки нет */}
         {r.sk_in_invoice?.length > 0 && <Chip tone="info" title="Скидка СК в счёт уже учтена в цене единицы и в суммах этой заявки — отдельной строкой её не вносить">
           со скидкой в счёт {r.sk_in_invoice.map(x => pctComma(x.pct)).join(', ')}</Chip>}
@@ -365,7 +365,15 @@ function RequestPanel({ r, f, ev, readOnly, nowMs, cal, setF, copy, cstate, copy
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>{/* по праву «Мастер-сделки · возврат стадии» (12.11.2026): внесённое — снова в работу */}{r.status === 'done' && onRedo && <Btn onClick={() => onRedo(r.code)}>Вернуть на переделку</Btn>}{r.status === 'done' && onInvoiceXml && <Btn onClick={() => onInvoiceXml(r.code)}>XML счёта для Диадока</Btn>}<Btn onClick={() => onExcel && onExcel(r.code)}>Excel пакета</Btn><Btn onClick={() => onOpenDeal && onOpenDeal(r.code)}>мастер-сделка {r.code} ↗</Btn></span>
       </Card>
 
-      {/* п.7: пришла повторно */}
+      {r.edo?.status === 'rejected' && (
+        <Card style={{ padding: '10px 18px', marginTop: -8, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
+          background: 'var(--danger-tint)', borderColor: 'var(--danger-border)' }}>
+          <span style={{ fontSize: 12.5, fontWeight: 800, color: 'var(--danger-fg)' }}>Отказ контрагента в подписи</span>
+          {r.edo.paid && <Chip tone="bad">оплачено по отклонённому</Chip>}
+          <span style={{ flex: '1 1 320px', fontSize: 12, color: 'var(--text-primary)' }}>{r.edo.reason || 'причина в журнале документа'}</span>
+          {onRedo && <Btn onClick={() => onRedo(r.code)}>Вернуть на переделку</Btn>}
+        </Card>
+      )}
       {r.resent && r.status === 'wait' && (
         <Card style={{ padding: '12px 22px', display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', background: 'var(--accent-tint)', borderColor: 'var(--accent-border)' }}>
           <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--accent-fg)' }}>Пришла повторно · {msk(r.resent.at).dm}</span>
@@ -557,7 +565,9 @@ function systemLog(r) {
 }
 function EdoChip({ edo }) { /* п.9: до подключения — «не подключено» */
   if (!edo) return null;   // стенд: «ЭДО: не подключено» не показываем (владелец 09.11.2026: «убери, я это и так знаю»)
-  const map = { queued: ['в очереди', 'info'], sent: ['отправлен', 'info'], delivered: ['доставлен', 'info'], signed: ['подписан покупателем', 'ok'], rejected: ['отклонён', 'bad'], error: ['ошибка', 'bad'] }[edo.status];
+  const map = { queued: ['в очереди', 'info'], in_message: ['в сообщении', 'info'], sent: ['отправлен', 'info'],
+    delivered: ['доставлен', 'info'], signed: ['подписан покупателем', 'ok'], rejected: ['отклонён', 'bad'],
+    annul_wait: ['ждёт аннулирования', 'warn'], revoked: ['аннулирован', 'warn'], error: ['ошибка', 'bad'] }[edo.status];
   return <Chip tone={map[1]} title={edo.reason || ''}>ЭДО: {map[0]}</Chip>;
 }
 function archiveForm(r) {

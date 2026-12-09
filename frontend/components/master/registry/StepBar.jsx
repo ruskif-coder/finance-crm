@@ -12,6 +12,7 @@ import { MONO } from '@/components/salesTableKit'
 import { detailText } from '@/lib/loadError'
 import { useDialogs } from '@/components/dialogs'
 import { Cube } from '@/components/LogoLoader'
+import AnnulModal from '@/components/master/registry/AnnulModal'
 import { ST } from '@/lib/statusModel'
 
 const TONE = {
@@ -43,6 +44,7 @@ export default function StepBar({ m, canEdit, onDone, setErr }) {
   const [syncBusy, setSyncBusy] = useState(false)
   const [syncMsg, setSyncMsg] = useState('')
   const [annulBusy, setAnnulBusy] = useState(false)
+  const [annulOpen, setAnnulOpen] = useState(false)
   const draft = m.edo_draft
   const sent = m.edo_sent
   const edo = m.issue?.channel === 'ЭДО' && !m.issue?.paper
@@ -63,7 +65,18 @@ export default function StepBar({ m, canEdit, onDone, setErr }) {
     if (reason === null) return
     if (!reason.trim()) { setErr('Без причины не аннулируем'); return }
     setAnnulBusy(true); setErr('')
-    try { await api.post(`/master-deals/${m.code}/edo/annul`, { reason: reason.trim() }, auth()); await reload() }
+    try {
+      try { await api.post(`/master-deals/${m.code}/edo/annul`, { reason: reason.trim() }, auth()) }
+      catch (e) {
+        const text = detailText(e, '')
+        if (/R3|по соглашению/i.test(text)) {
+          if (!window.confirm('Контрагент уже подписал документы. Аннулирование только по соглашению. Отправить заявку?')) return
+          await api.post(`/master-deals/${m.code}/edo/annul`, { reason: reason.trim(), agreement: true }, auth())
+        } else throw e
+      }
+      await reload()
+      setAnnulOpen(true)
+    }
     catch (e) { setErr(detailText(e, 'Заявка на аннулирование не создана')) } finally { setAnnulBusy(false) }
   }
   const makeDraft = async () => {
@@ -187,6 +200,7 @@ export default function StepBar({ m, canEdit, onDone, setErr }) {
           </button>
         )}
       </span>
+      {annulOpen && <AnnulModal m={m} onClose={() => setAnnulOpen(false)} onDone={reload} />}
     </div>
   )
 }
