@@ -34,6 +34,7 @@ import { diffWords, explainDiff } from '@/lib/textDiff.mjs';   // где не с
 import { pctComma } from '@/lib/salesFormat';
 
 const AD_RISE = 'm-rise var(--dur-slow) var(--ease-out) both';   // анимация появления строкой: гейт check-tokens пускает в стили только переменные globals.css
+const EDO_LOCKED = new Set(['ждёт подписи клиента', 'подписан клиентом', 'клиент отклонил', 'ждёт аннулирования', 'аннулирован · ждёт перевыпуска']);
 const TABS = [['wait', 'Заявки на документы', 'var(--accent)'], ['returned', 'Возвращены аккаунту', 'var(--warning)'], ['done', 'Внесены', 'var(--income)'], ['scan', 'Ждут сканов', 'var(--warning)'], ['all', 'Все', null], ['archive', 'Архив', null]];   // архив — по кнопке (владелец 12.11.2026)   // стенд: «Ждут сканов» — после «Внесены» (владелец 09.11.2026)
 const RETURN_REASONS = ['реквизиты покупателя', 'сумма не та', 'нет подписанного ДС', 'основание / период'];
 const ACCEPT = { invPdf: '.pdf', updPdf: '.pdf', updXml: '.xml,.zip' };
@@ -64,6 +65,7 @@ export default function AccountantDocs({ data, onUpload, onParseXml, onCheckNumb
   const fail = e => showToast((e && e.message) || 'Не получилось — попробуйте ещё раз', 5000);
 
   const reqs = useMemo(() => data.requests.map(r => { const r1 = status[r.code] ? { ...r, status: status[r.code] } : r; return scans[r.code] ? { ...r1, ds_signed: true, ds_scan_url: scans[r.code].url, _scanAt: scans[r.code].at } : r1; }), [data.requests, status, scans]);
+  const attention = data.attention || [];
   const formOf = code => forms[code] || EMPTY_FORM;
   const searching = q.trim().length > 0;
   const list = useMemo(() => sortQueue(searching ? reqs.filter(r => matches(r, q)) : reqs.filter(r => inTab(r, tab))), [reqs, q, tab, searching]);
@@ -77,8 +79,14 @@ export default function AccountantDocs({ data, onUpload, onParseXml, onCheckNumb
   const nav = useMemo(() => groups.flatMap(g => g.items.map(r => r.code)), [groups]);
 
   const [sel, setSel] = useState(() => (sortQueue(data.requests.filter(r => r.status === 'wait'))[0] || {}).code);
-  const r = reqs.find(x => x.code === sel) || list[0];
+  const r = (sel && list.some(x => x.code === sel) ? reqs.find(x => x.code === sel) : list[0]);
   const select = useCallback(code => { setSel(code); setRet({ open: false, reason: '', text: '' }); if (!seen[code]) { setSeen(s => ({ ...s, [code]: true })); onSeen && onSeen(code); } }, [seen, onSeen]);
+  const selectAttention = useCallback(code => {
+    const x = reqs.find(r => r.code === code);
+    setQ('');
+    setTab(!x ? 'all' : x.status === 'done' ? 'done' : x.status === 'returned' ? 'returned' : 'wait');
+    select(code);
+  }, [reqs, select]);
 
   /* «Вернуть на переделку» прошло (19.11.2026): заявка уходит в «Заявки на документы» у всех на глазах — вкладка, поиск и
      группировка не трогаются; строка вспыхивает, счётчик вкладки тоже, плашка с переходом. Локальная отметка 'wait' перебивает
@@ -89,8 +97,9 @@ export default function AccountantDocs({ data, onUpload, onParseXml, onCheckNumb
     const t = setTimeout(() => setFlash(null), 2200); return () => clearTimeout(t); }, [redone]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ── форма выбранной заявки ── */
-  const readOnly = r && r.status === 'done';
-  const lateAttach = !!readOnly;   // во внесённую заявку файл можно догрузить или заменить, но не убрать (владелец 09.11.2026)
+  const edoSent = !!(r && EDO_LOCKED.has(r.edo?.stage));
+  const readOnly = !!(r && (r.status === 'done' || edoSent));
+  const lateAttach = !!(readOnly && r && r.status === 'done');   // во внесённую заявку файл можно догрузить или заменить, но не убрать (владелец 09.11.2026)
   const f = !r ? EMPTY_FORM : readOnly && r.done ? archiveForm(r) : formOf(r.code);
   const setF = patch => { if (!r || readOnly) return; setForms(s => ({ ...s, [r.code]: { ...formOf(r.code), ...patch } })); };
   const ev = r ? evaluate(r, f, { dupInv: dup[r.code] && dup[r.code].inv, dupUpd: dup[r.code] && dup[r.code].upd, closedUntil: data.settings.closed_until, readOnly }) : null;
@@ -183,8 +192,9 @@ export default function AccountantDocs({ data, onUpload, onParseXml, onCheckNumb
 
         <div style={{ display: 'grid', gridTemplateColumns: '640px minmax(0,1fr)', gap: 14, alignItems: 'stretch', flex: '1 1 auto', animation: AD_RISE, animationDelay: '0.07s' }}>
 
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0, position: 'sticky', top: 14, alignSelf: 'start', maxHeight: 'calc(100vh - 110px)' }}>
           {/* ═════ очередь ═════ */}
-          <Card style={{ padding: '14px 14px 10px', display: 'flex', flexDirection: 'column', gap: 8, position: 'sticky', top: 14, alignSelf: 'start', maxHeight: 'calc(100vh - 110px)', boxSizing: 'border-box' }}>
+          <Card style={{ padding: '14px 14px 10px', display: 'flex', flexDirection: 'column', gap: 8, flex: '1 1 auto', minHeight: 0, boxSizing: 'border-box' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 4px' }}>
               <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
                 <span style={{ fontSize: 15, fontWeight: 700, whiteSpace: 'nowrap' }}>{searching ? 'Поиск по всем' : TABS.find(t => t[0] === tab)[1]}</span>
@@ -250,6 +260,25 @@ export default function AccountantDocs({ data, onUpload, onParseXml, onCheckNumb
             <span style={{ fontSize: 11.5, color: 'var(--text-faint)', padding: '4px 6px 0', lineHeight: 1.4 }}>Ожидание в рабочих часах (пн–пт, 9–18 МСК). Жёлтое — больше рабочего дня, красное — больше трёх. ДС: зелёный — подписан, жёлтый — создан, но не подписан. СЧЁТ и УПД появляются, когда заявку начали заполнять. Зелёная строка — всё заполнено, осталось нажать «Внести»; залитая жёлтая метка ДС на зелёной строке — всё заполнено, но ДС не подписан. Синяя рамка — открытая заявка.</span>
           </Card>
 
+            {!!attention.length && (
+              <Card style={{ flex: '0 0 auto', padding: '10px 12px', borderColor: 'var(--danger-border)', background: 'var(--danger-tint)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 7 }}>
+                  <span style={{ fontSize: 13, fontWeight: 800, color: 'var(--danger-fg)' }}>Требует внимания</span>
+                  <span style={{ fontFamily: MONO, fontSize: 11.5, fontWeight: 700, color: 'var(--danger-fg)' }}>{attention.length}</span>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>контрагент отклонил документы</span>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  {attention.map(x => (
+                    <QueueRow key={x.code} req={x} flash={false} grouped={false} sel={r && x.code === r.code}
+                      form={forms[x.code]} seen={seen[x.code]} nowMs={nowMs} cal={cal}
+                      note={x.edo?.reason || 'причина в журнале документа'}
+                      onPick={() => selectAttention(x.code)} />
+                  ))}
+                </div>
+              </Card>
+            )}
+          </div>
+
           {/* ═════ рабочая панель ═════ */}
           {!r ? <Card style={{ padding: '60px 20px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, alignSelf: 'start' }}>
               <span style={{ fontSize: 17, fontWeight: 800, color: 'var(--income-fg)' }}>Очередь пуста</span>
@@ -266,7 +295,7 @@ export default function AccountantDocs({ data, onUpload, onParseXml, onCheckNumb
 }
 
 /* ───────── строка очереди ───────── */
-function QueueRow({ req, flash, grouped, sel, form, seen, nowMs, cal, onPick }) {
+function QueueRow({ req, flash, grouped, sel, form, seen, nowMs, cal, onPick, note }) {
   const { pips, readiness } = rowPips(req, form, seen);
   const look = rowLook(req, readiness, sel), ready = look.ready;
   const h = workHours(Date.parse(req.since), nowMs, cal), tone = ageTone(h);
@@ -290,6 +319,7 @@ function QueueRow({ req, flash, grouped, sel, form, seen, nowMs, cal, onPick }) 
           {req.channel === 'бумага' && <span title="Выставляем на бумаге — печать и скан подписанного" style={{ marginLeft: 'auto', flex: '0 0 auto', fontSize: 12, fontWeight: 700, color: 'var(--warning-fg)' }}>бумага</span>}
           {!req.channel && <span title="У договора не задан канал выдачи" style={{ marginLeft: 'auto', flex: '0 0 auto', fontSize: 12, fontWeight: 700, color: 'var(--danger-fg)' }}>канал не задан</span>}
         </span>
+        {!!note && <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--danger-fg)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{note}</span>}
       </span>
       <span style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-end' }}>
         <Sum v={exp.gross} />
@@ -334,18 +364,23 @@ function RequestPanel({ r, f, ev, readOnly, nowMs, cal, setF, copy, cstate, copy
     diff: `Расходится с ДС на ${money(S.maxDiff)} ₽ — объясните ниже`, match: S.maxDiff ? `Расхождение ${money(S.maxDiff)} ₽ — в пределах 1 ₽` : 'Суммы совпадают с ДС ✓' })[S.state];
   const dateNote = (bad, w, hint) => bad ? ['формат дд.мм.гггг', 'bad'] : w ? [w, 'warn'] : [readOnly ? '' : hint, ''];
   const [invDN, invDT] = dateNote(ev.invDateBad, ev.invDW, dateHint(false, ev.periodEnd)), [updDN, updDT] = dateNote(ev.updDateBad, ev.updDW, dateHint(true, ev.periodEnd));
-  const lateMissing = readOnly ? ev.missing.filter(m => /^(PDF|XML)/.test(m.label)) : [];   // внесено без файла — догрузить
-  const lateAttach = !!readOnly;
+  const lateMissing = readOnly && r.status === 'done' ? ev.missing.filter(m => /^(PDF|XML)/.test(m.label)) : [];   // внесено без файла — догрузить
+  const edoSent = EDO_LOCKED.has(r.edo?.stage);
+  const lateAttach = !!readOnly && r.status === 'done';
   const bar = readOnly ? lateMissing : ev.missing.map(m => ({ ...m })).concat(ev.warns.map(label => ({ label, tone: 'warn' })));
-  const head = readOnly ? (lateMissing.length ? `Внесено ${msk(r.done.at).dm} — догрузите:` : waitsScan(r) ? `Внесено ${msk(r.done.at).dm} — ждём скан подписанного ДС` : `Внесено ${msk(r.done.at).dm} — заявка в архиве`) : ev.ready ? (ev.warns.length ? 'Можно вносить — проверьте:' : 'Всё на месте — можно вносить') : 'Не хватает:';
+  const head = edoSent ? 'Документы ушли в ЭДО — редактирование закрыто'
+    : readOnly ? (lateMissing.length ? `Внесено ${msk(r.done.at).dm} — догрузите:` : waitsScan(r) ? `Внесено ${msk(r.done.at).dm} — ждём скан подписанного ДС` : `Внесено ${msk(r.done.at).dm} — заявка в архиве`)
+    : ev.ready ? (ev.warns.length ? 'Можно вносить — проверьте:' : 'Всё на месте — можно вносить') : 'Не хватает:';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0, minHeight: 'calc(100vh - 110px)' }}>
       {/* шапка заявки */}
       <Card style={{ padding: '16px 22px', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <a href="#" onClick={e => { e.preventDefault(); onOpenDeal && onOpenDeal(r.code); }} style={{ fontFamily: MONO, fontSize: 16, fontWeight: 700 }}>{r.code}</a>
-        <span style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.01em' }}>{r.buyer.name}</span>
-        <span style={{ fontFamily: MONO, fontSize: 12, color: 'var(--text-muted)' }}>ИНН {r.buyer.inn} · КПП {r.buyer.kpp}</span>
+        <span style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+          <span style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.01em', lineHeight: 1.2 }}>{r.buyer.name}</span>
+          <span style={{ fontFamily: MONO, fontSize: 12, color: 'var(--text-muted)' }}>ИНН {r.buyer.inn} · КПП {r.buyer.kpp}</span>
+        </span>
         <Chip tone={st[1]}>{st[0]}</Chip>
         <Chip tone={r.ds_signed ? 'ok' : 'warn'}>{r.ds_signed ? 'ДС подписан' : waitsScan(r) ? 'ждём скан подписанного ДС' : 'ДС создан, не подписан'}</Chip>
         {/* как выставляем (владелец 06.11.2026): признак договора; бумага — печать и сканы, не задан — пакет сам не уйдёт в «выставление» */}
@@ -365,7 +400,7 @@ function RequestPanel({ r, f, ev, readOnly, nowMs, cal, setF, copy, cstate, copy
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>{/* по праву «Мастер-сделки · возврат стадии» (12.11.2026): внесённое — снова в работу */}{r.status === 'done' && onRedo && <Btn onClick={() => onRedo(r.code)}>Вернуть на переделку</Btn>}{r.status === 'done' && onInvoiceXml && <Btn onClick={() => onInvoiceXml(r.code)}>XML счёта для Диадока</Btn>}<Btn onClick={() => onExcel && onExcel(r.code)}>Excel пакета</Btn><Btn onClick={() => onOpenDeal && onOpenDeal(r.code)}>мастер-сделка {r.code} ↗</Btn></span>
       </Card>
 
-      {r.edo?.status === 'rejected' && (
+      {r.edo?.stage === 'клиент отклонил' && (
         <Card style={{ padding: '10px 18px', marginTop: -8, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
           background: 'var(--danger-tint)', borderColor: 'var(--danger-border)' }}>
           <span style={{ fontSize: 12.5, fontWeight: 800, color: 'var(--danger-fg)' }}>Отказ контрагента в подписи</span>
@@ -529,6 +564,7 @@ function RequestPanel({ r, f, ev, readOnly, nowMs, cal, setF, copy, cstate, copy
             {!readOnly && saved && <span style={{ color: saved === 'error' ? 'var(--danger-fg)' : undefined }}>{saved === 'error' ? 'не сохранено · повторить' : 'черновик сохранён · ' + saved}</span>}
             <span title="Ctrl+Enter — внести и к следующему · ↑ ↓ — соседняя заявка · Esc — закрыть возврат" style={{ display: 'inline-flex', alignItems: 'center', height: 24, padding: '0 8px', border: '1px solid var(--border-card)', borderRadius: 7, color: 'var(--text-muted)', cursor: 'help' }}>Ctrl+Enter · ↑↓</span>
           </span>
+          {edoSent && onRedo && <Btn primary onClick={() => onRedo(r.code)} style={{ height: 38, padding: '0 18px' }}>Вернуть на переделку</Btn>}
           {!readOnly && <span style={{ display: 'flex', gap: 8, flex: '0 0 auto' }}>
             <Btn onClick={() => setRet({ open: true, reason: r.ds_signed ? '' : 'нет подписанного ДС', text: '' })} style={{ height: 38 }}>Вернуть аккаунту</Btn>
             <Btn primary disabled={!ev.ready} onClick={submit} style={{ height: 38, padding: '0 18px' }}>Внести и к следующему →</Btn></span>}
@@ -563,12 +599,10 @@ function systemLog(r) {
   out.push({ at: r.since, who: 'Аккаунт', text: `${r.resent ? 'Отправил повторно' : 'Отправил пакет на закрывающие'}: ${r.annex.title}, ${money(expectedOf(r).gross)} ₽` });
   return out;
 }
-function EdoChip({ edo }) { /* п.9: до подключения — «не подключено» */
-  if (!edo) return null;   // стенд: «ЭДО: не подключено» не показываем (владелец 09.11.2026: «убери, я это и так знаю»)
-  const map = { queued: ['в очереди', 'info'], in_message: ['в сообщении', 'info'], sent: ['отправлен', 'info'],
-    delivered: ['доставлен', 'info'], signed: ['подписан покупателем', 'ok'], rejected: ['отклонён', 'bad'],
-    annul_wait: ['ждёт аннулирования', 'warn'], revoked: ['аннулирован', 'warn'], error: ['ошибка', 'bad'] }[edo.status];
-  return <Chip tone={map[1]} title={edo.reason || ''}>ЭДО: {map[0]}</Chip>;
+function EdoChip({ edo }) {
+  if (!edo) return null;
+  const tone = { ok: 'ok', warn: 'warn', bad: 'bad', info: 'info' }[edo.tone] || 'info';
+  return <Chip tone={tone} title={edo.reason || ''}>ЭДО: {edo.label}</Chip>;
 }
 function archiveForm(r) {
   const e = expectedOf(r), d = r.done;

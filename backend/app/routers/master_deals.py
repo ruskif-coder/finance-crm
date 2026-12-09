@@ -659,6 +659,14 @@ def master_edo_parts(code: str, db: Session = Depends(get_db), user: User = Depe
     return {"parts": parts, "limit_bytes": EDO.MAX_MESSAGE_BYTES}
 
 
+@router.get("/{code}/edo/annul/options")
+def master_edo_annul_options(code: str, db: Session = Depends(get_db), user: User = Depends(MD_REVERT)):
+    """Что можно отозвать в пакете: ДС и УПД со своим состоянием."""
+    from app.edo import annulment as AN
+    m = _master(db, code, user)
+    return AN.options(db, m)
+
+
 @router.post("/{code}/edo/annul/{document_id}/patch")
 def master_edo_annul_patch(code: str, document_id: int, payload: dict, db: Session = Depends(get_db),
                            user: User = Depends(MD_REVERT)):
@@ -678,13 +686,28 @@ def master_edo_annul_patch(code: str, document_id: int, payload: dict, db: Sessi
     return _done(db, user, m, "master_deal_edo_annul_patch", "предложение об аннулировании отправлено")
 
 
+@router.post("/{code}/edo/reissue-ds")
+def master_edo_reissue_ds(code: str, payload: dict, db: Session = Depends(get_db), user: User = Depends(MD_REVERT)):
+    """Пересобрать аннулированный ДС и отдать его аккаунту на согласование."""
+    from app.master_deal import revert as RV
+    m = _master_rw(db, code, user)
+    try:
+        out = RV.reissue_annulled_ds(db, m, user, (payload or {}).get("reason"))
+    except RV.RevertError as e:
+        db.rollback()
+        raise HTTPException(e.status, e.message)
+    return _done(db, user, m, "master_deal_edo_reissue_ds", f"ДС на пересборку: {out['ds']}; статус — {m.status}")
+
+
 @router.post("/{code}/edo/annul")
 def master_edo_annul(code: str, payload: dict, db: Session = Depends(get_db), user: User = Depends(MD_REVERT)):
     """Заявка на аннулирование; подписывает и отправляет человек в Диадоке."""
     from app.edo import service as EDO
     m = _master_rw(db, code, user)
     try:
-        out = EDO.request_annul(db, m, user, (payload or {}).get("reason"), bool((payload or {}).get("agreement")))
+        out = EDO.request_annul(db, m, user, (payload or {}).get("reason"), bool((payload or {}).get("agreement")),
+                                document_ids=(payload or {}).get("documents"),
+                                mode=(payload or {}).get("mode") or "only")
     except EDO.EdoBuildError as e:
         db.rollback()
         raise HTTPException(409, "; ".join(e.errors))

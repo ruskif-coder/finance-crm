@@ -220,8 +220,13 @@ export const EDO = {
   queued: { label: 'ЭДО · в очереди', tone: 'info' }, sent: { label: 'ЭДО · отправлен', tone: 'info' }, delivered: { label: 'ЭДО · доставлен', tone: 'info' },
   signed: { label: 'ЭДО · подписан', tone: 'ok' }, rejected: { label: 'ЭДО · отклонён', tone: 'bad' }, error: { label: 'ЭДО · ошибка', tone: 'bad' },
 };
-export const edoPip = edo => !edo ? { kind: 'edo-off', label: 'ЭДО', title: 'ЭДО не подключено — статус появится после подключения Диадок / СБИС' }
-  : { kind: 'edo-' + EDO[edo.status].tone, label: 'ЭДО', title: EDO[edo.status].label + (edo.reason ? ' — ' + edo.reason : '') };
+export const edoPip = edo => {
+  if (!edo) return { kind: 'edo-off', label: 'ЭДО', title: 'ЭДО не подключено — статус появится после подключения Диадок / СБИС' };
+  const old = EDO[edo.status] || {};
+  const tone = edo.tone || old.tone || 'info';
+  const text = edo.label || old.label || 'ЭДО';
+  return { kind: 'edo-' + tone, label: 'ЭДО', title: text + (edo.reason ? ' — ' + edo.reason : '') };
+};
 
 /** Поиск по всем заявкам */
 export const matches = (req, q) => [req.buyer.name, req.buyer.inn, req.code, req.annex.short, req.contract.no, req.brand].join(' ').toLowerCase().includes(q.trim().toLowerCase());

@@ -1,7 +1,9 @@
 // Общие куски экрана «Агентские условия» по хендоффу 27.10.2026 (docs/_handoff_agency_terms): KPI-полоса, карточка с
 // заголовком, чип-фильтр, плашка способа, сегмент. Значения — из макета; цвета — переменные globals.css.
-import { MONO, sel } from '@/components/salesTableKit'
-import { MODES } from '@/lib/agencyTerms.mjs'
+import { useState } from 'react'
+import { MONO, inp, sel } from '@/components/salesTableKit'
+import { fmtDate } from '@/lib/dates'
+import { MODES, parseDmy } from '@/lib/agencyTerms.mjs'
 
 export const CAPS = { fontFamily: MONO, fontSize: 9, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-cap)' }
 export const NOTE = { fontFamily: MONO, fontSize: 9.5, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-faint)' }
@@ -119,5 +121,26 @@ export function Pick({ value, onChange, list, empty, disabled }) {
       <option value="">{empty}</option>
       {list.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
     </select>
+  )
+}
+
+/** Дата в русском порядке: видно и вводится «дд.мм.гггг», в состояние уходит ISO. */
+export function DateInput({ value, onChange, disabled, style }) {
+  const [text, setText] = useState(() => fmtDate(value, ''))
+  return (
+    <input value={text} disabled={disabled} inputMode="numeric" placeholder="дд.мм.гггг"
+      onChange={(e) => {
+        const raw = e.target.value
+        const iso = parseDmy(raw)
+        setText(raw)
+        onChange(iso)
+        if (iso && /^\d{8}$/.test(raw.trim())) setText(fmtDate(iso))
+      }}
+      onBlur={() => {
+        const iso = parseDmy(text)
+        if (iso) setText(fmtDate(iso))
+        else if (text.trim()) setText(fmtDate(value, ''))
+      }}
+      style={{ ...inp, width: '100%', ...style }} />
   )
 }

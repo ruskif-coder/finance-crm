@@ -41,19 +41,24 @@ function RedoModal({ req, onSave, onClose }) {
     catch (e) { setErr(errText(e, 'Не удалось вернуть на переделку')) } finally { setBusy(false) }
   }
   const later = ['выставление', 'ждём контрагента', 'ждём оплату', 'ждём сканы', 'архив'].includes(req.master_status)
+  const edoSent = ['ждёт подписи клиента', 'подписан клиентом', 'клиент отклонил', 'ждёт аннулирования'].includes(req.edo?.stage)
   return (
     <Modal title={`Вернуть на переделку · ${req.code}`} width={520} onClose={onClose}
       footer={<>
         {!!err && <span style={{ fontSize: 12, color: 'var(--danger-fg)' }}>{err}</span>}
         <span style={{ flex: 1 }} />
         <button type="button" style={btn(false)} onClick={onClose}>Отмена</button>
-        <button type="button" style={{ ...primaryBtn, opacity: reason.trim() ? 1 : 0.5 }} disabled={busy || !reason.trim()} onClick={save}>Вернуть на переделку</button>
+        <button type="button" style={{ ...primaryBtn, opacity: reason.trim() ? 1 : 0.5 }} disabled={busy || !reason.trim()} onClick={save}>
+          {edoSent ? 'Аннулировать и вернуть' : 'Вернуть на переделку'}
+        </button>
       </>}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontFamily: UI, fontSize: 13 }}>
         <span style={{ color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-          Ответ 1С по этому комплекту снимется, заявка вернётся в «Заявки на документы» — внесёте заново.
-          {later ? ' Пакет вернётся на «ждём 1С» и пойдёт дальше сам, когда комплект внесут.' : ''} Остальные внесённые комплекты пакета не трогаем.
-          Аккаунту и бухгалтерии уйдёт уведомление с причиной.
+          {edoSent
+            ? 'Документы будут помечены на аннулирование в ЭДО и вернутся на стадию подготовки документов. Подтвердить? Повторная выгрузка будет заблокирована до подтверждения аннулирования.'
+            : <>Ответ 1С по этому комплекту снимется, заявка вернётся в «Заявки на документы» — внесёте заново.
+                {later ? ' Пакет вернётся на «ждём 1С» и пойдёт дальше сам, когда комплект внесут.' : ''} Остальные внесённые комплекты пакета не трогаем.
+                Аккаунту и бухгалтерии уйдёт уведомление с причиной.</>}
         </span>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
           <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>Причина — что не так в документах</span>
@@ -190,7 +195,14 @@ export default function OnecDeskPage() {
       {redo && <RedoModal req={redo} onClose={() => setRedo(null)}
         onSave={why => { const code = redo.code
           // архив не сбрасываем (иначе вкладка «Архив» схлопывается): живая выдача уже перебивает архивную копию по коду
-          return deskApi.redo(redo.kit_id, why).then(() => Promise.all([load(), archive ? loadArchive() : null])).then(() => setRedone(x => ({ code, n: (x?.n || 0) + 1 })))
+          return deskApi.redo(redo.kit_id, why).then(out => {
+            if (out?.pending_annulment) {
+              setRedo(null)
+              setErr('Документы помечены на аннулирование в ЭДО. Повторная выгрузка заблокирована до подтверждения.')
+              return load()
+            }
+            return Promise.all([load(), archive ? loadArchive() : null]).then(() => setRedone(x => ({ code, n: (x?.n || 0) + 1 })))
+          })
         }} />}
       {closeEdit && data && <CloseEditor settings={data.settings} onClose={() => setCloseEdit(false)}
         onSave={body => deskApi.saveClose(body).then(st => setData(d => ({ ...d, settings: st })))} />}

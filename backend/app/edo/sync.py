@@ -95,6 +95,11 @@ def _mark_doc(db: Session, row: EdoDocument, status_text: str, user=None, info: 
         return False
     if target == S.DOC_ANNULLED:
         row.annul_state = status_text
+        row.annulled_at = datetime.utcnow()
+        if not row.annul_initiator:
+            row.annul_initiator = "контрагент"   # мы ставим «мы» при создании заявки
+        from app.edo import annulment as AN
+        AN.confirm_for_doc(db, row, user)
         return False
     doc = None
     if row.annex_id:
@@ -120,6 +125,7 @@ def _mark_doc(db: Session, row: EdoDocument, status_text: str, user=None, info: 
     if target == S.DOC_REJECTED:
         row.reject_reason = why
         row.reject_at = datetime.utcnow()
+        row.annul_initiator = "контрагент"
     try:
         DS.mark(db, doc, sign_state, user, reason=why, source="ЭДО")
         return True

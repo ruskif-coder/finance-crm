@@ -8,7 +8,7 @@ import { rub0 } from '@/lib/salesFormat'
 import { fmtDate, todayMsk } from '@/lib/dates'
 import { moneyNum } from '@/lib/money'
 import { defaultValidFrom, workBonuses } from '@/lib/agencyTerms.mjs'
-import { CAPS, Card, Field, Pick, Scroll, Title } from './kit'
+import { CAPS, Card, DateInput, Field, Pick, Scroll, Title } from './kit'
 import { detailText } from '@/lib/loadError'
 import { useDialogs } from '@/components/dialogs'
 
@@ -78,8 +78,8 @@ function Editor({ item, opts, canEdit, onClose, onSaved }) {
           'где договорились — чтобы найти переписку')}
         {field('Коммит, ₽ без НДС', <input value={w.commit_net} disabled={!canEdit} inputMode="decimal" onChange={(e) => set('commit_net')(e.target.value)}
           style={{ ...inp, fontFamily: MONO, textAlign: 'right' }} />)}
-        {field('Действует с *', <input type="date" value={w.valid_from || ''} disabled={!canEdit} onChange={(e) => set('valid_from')(e.target.value)} style={inp} />)}
-        {field('Действует по', <input type="date" value={w.valid_to || ''} disabled={!canEdit} onChange={(e) => set('valid_to')(e.target.value || null)} style={inp} />, 'пусто — бессрочно')}
+        {field('Действует с *', <DateInput value={w.valid_from} onChange={set('valid_from')} disabled={!canEdit} />)}
+        {field('Действует по', <DateInput value={w.valid_to} onChange={set('valid_to')} disabled={!canEdit} />, 'пусто — бессрочно')}
         <div style={{ gridColumn: '1 / -1' }}>{field('Комментарий', <input value={w.comment || ''} disabled={!canEdit} onChange={(e) => set('comment')(e.target.value)}
           style={{ ...inp, width: '100%' }} />)}</div>
         <BonusField label="Креативы бонусом" on={w.creatives_bonus} note={w.creatives_bonus_note} disabled={!canEdit}

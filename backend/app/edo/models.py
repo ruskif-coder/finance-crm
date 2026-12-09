@@ -43,8 +43,27 @@ class EdoDocument(Base):
     reject_at = Column(DateTime)
     reject_signer = Column(String(200))
     annul_state = Column(String(24))
+    annul_initiator = Column(String(16))                   # мы | контрагент
+    annulled_at = Column(DateTime)
     source = Column(String(16), nullable=False, default="поллер")   # поллер | вручную | история
     created_at = Column(DateTime, nullable=False, server_default=func.now())
+
+
+class EdoAnnulment(Base):
+    """Заявка на аннулирование выбранных ДС/УПД; mode=return_1c сразу готовит возврат в работу."""
+    __tablename__ = "edo_annulments"
+    id = Column(Integer, primary_key=True)
+    master_deal_id = Column(Integer, ForeignKey("master_deals.id", ondelete="CASCADE"), nullable=False)
+    message_id = Column(Integer, ForeignKey("edo_messages.id", ondelete="SET NULL"))
+    document_ids = Column(JSONB, nullable=False, default=list)
+    mode = Column(String(16), nullable=False, default="only")
+    state = Column(String(24), nullable=False, default="ждёт подписи")
+    reason = Column(Text)
+    agreement = Column(Boolean, nullable=False, default=False)
+    created_by = Column(Integer, ForeignKey("users.id"))
+    created_at = Column(DateTime, nullable=False, server_default=func.now())
+    confirmed_at = Column(DateTime)
+    error = Column(Text)
 
 
 class EdoEvent(Base):

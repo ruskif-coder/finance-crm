@@ -33,7 +33,9 @@ def test_every_route_is_gated_by_master_deals_permission():
         annul_xml = route.path.endswith("/edo/annul/{document_id}/xml")
         want = R.MD_SIGN_VIEW if route.path.endswith("/edo/preview") else (
             R.MD_REVERT if key in (("POST", "/{code}/edo/annul"), ("POST", "/{code}/edo/redo-ds"),
-                                   ("POST", "/{code}/edo/annul/{document_id}/patch")) or annul_xml else
+                                   ("POST", "/{code}/edo/reissue-ds"),
+                                   ("POST", "/{code}/edo/annul/{document_id}/patch"),
+                                   ("GET", "/{code}/edo/annul/options")) or annul_xml else
             R.MD_SIGN if key in sign else (R.MD_EDIT if writes else R.MD_VIEW))
         if route.path.endswith("/efficiency"):        # своё право — «Эффективность мастер-сделок»
             continue

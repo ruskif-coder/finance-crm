@@ -27,8 +27,11 @@ def in_scope(db: Session, m, own) -> bool:
 def _owners_ok(owners, own) -> bool:
     """Одно правило «свои ВСЕ сделки пакета» для обоих путей: по одному пакету и пачкой.
 
-    Две копии условия разошлись бы молча — вкладка реестра и счётчик в меню считали бы разное."""
+    Две копии условия разошлись бы молча — вкладка реестра и счётчик в меню считали бы разное.
+    Пакет без сделок не принадлежит никому: роли «свои» его не видят (админ видит всё)."""
     from app.routers.sales_dashboard import _deal_owned
+    if own is not None and not owners:
+        return False
     return own is None or all(_deal_owned(rep, acc, own) for rep, acc in owners)
 
 

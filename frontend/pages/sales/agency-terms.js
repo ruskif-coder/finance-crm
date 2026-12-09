@@ -7,7 +7,7 @@ import Head from 'next/head'
 import api, { auth } from '@/lib/http'
 import Navbar, { can, getPermissions } from '@/components/Navbar'
 import { isAdmin } from '@/lib/auth'
-import { MONO, LoadErrorScreen } from '@/components/salesTableKit'
+import { MONO, LoadErrorScreen, btn } from '@/components/salesTableKit'
 import SideTab from '@/components/agencyTerms/SideTab'
 import RuleModal from '@/components/agencyTerms/RuleModal'
 import CalcView from '@/components/agencyTerms/CalcView'
@@ -79,6 +79,10 @@ export default function AgencyTermsPage() {
           </span>
           <span style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.45, flex: '1 1 320px' }}>
             СК по договорам: чем больше признаков у правила, тем оно главнее. Расчёт — по сделкам, прошедшим согласования в ДО.</span>
+          {perm.edit && (
+            <button type="button" onClick={() => setRule({ kind: 'основная', mode: 'постоплата' })}
+              style={{ ...btn(true), marginLeft: 'auto', flex: '0 0 auto', whiteSpace: 'nowrap' }}>+ новые условия</button>
+          )}
         </div>
         {err && <div style={{ fontSize: 13, color: 'var(--danger-fg)' }}>{err}</div>}
         {(tab === 'agency' || tab === 'advertiser') && opts && tree[side] && (

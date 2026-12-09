@@ -43,6 +43,12 @@ def _err(e: SV.DeskError):
     raise HTTPException(e.status, e.message)
 
 
+def _guard_editable(db: Session, m) -> None:
+    from app.edo import locks as EL
+    if EL.sent_locked(db, m) is not None:
+        raise HTTPException(409, "Пакет ушёл в ЭДО — редактирование закрыто. Сначала «Вернуть на переделку»")
+
+
 def _done(db: Session, user, m, k, action: str, details: str) -> dict:
     db.commit()
     log_action(db, user, action, "master_deal", m.id, f"{m.code}: УПД № {k.upd_no} — {details}")
@@ -60,7 +66,8 @@ def desk_queue(tab: str = "wait", db: Session = Depends(get_db), user: User = De
 def desk_count(db: Session = Depends(get_db), user: User = Depends(VIEW)):
     """Сколько заявок ждут бухгалтера — только число, для счётчика в меню (19.11.2026). Тот же отбор, что вкладка
     «Заявки на документы»: один COUNT, а не вся выдача экрана — счётчик опрашивается с каждой страницы раз в минуту."""
-    return {"waiting": Q.counts(db)["wait"]}
+    from app.onec_desk import board as BD
+    return {"waiting": Q.counts(db)["wait"] + BD.attention_count(db)}
 
 
 @router.get("/kit/{kit_id}")
@@ -84,6 +91,7 @@ class EnterIn(BaseModel):
 def desk_enter(kit_id: int, payload: EnterIn, db: Session = Depends(get_db), user: User = Depends(EDIT)):
     """Внести ответ 1С. Внесены все комплекты пакета — он уходит в «выставление», по счёту рождается операция."""
     m, k = _kit(db, kit_id, lock=True)
+    _guard_editable(db, m)
     try:
         out = SV.enter(db, m, k, payload.model_dump(), user)
     except SV.DeskError as e:
@@ -105,6 +113,7 @@ def desk_return(kit_id: int, payload: TextIn, db: Session = Depends(get_db), use
     """Вернуть аккаунту: причина-подсказка и/или текст; заявка запоминается — при повторной отправке «было → стало»."""
     from app.onec_desk import board as BD
     m, k = _kit(db, kit_id, lock=True)
+    _guard_editable(db, m)
     req = BD.request_for(db, m, k)
     try:
         SV.give_back(db, m, k, payload.text, user, reason=payload.reason, snap=BD.snapshot(req) if req else None)
@@ -126,7 +135,25 @@ def desk_redo(kit_id: int, payload: RedoIn, db: Session = Depends(get_db),
     снят, заявка снова в «Заявках на документы»; пакет дальше «ждём 1С» возвращается туда. Бухгалтеру и аккаунту — уведомление."""
     from app.master_deal import revert as RV
     from app.notify import closing as CN
+    from app.edo import annulment as AN
+    from app.edo import locks as EL
+    from app.edo import service as EDO
     m, k = _kit(db, kit_id, lock=True)
+    if AN.pending(db, m) is not None:
+        db.rollback()
+        raise HTTPException(409, "Сначала дождитесь подтверждения аннулирования предыдущих документов")
+    if EL.package_locked(db, m):
+        if EL.kit_annulled(db, k):
+            pass
+        else:
+            try:
+                EDO.request_annul(db, m, user, payload.reason.strip(), mode="return_1c")
+            except EDO.EdoBuildError as e:
+                db.rollback()
+                raise HTTPException(409, "; ".join(e.errors))
+            card = _done(db, user, m, k, "onec_desk_redo", "помечено на аннулирование в ЭДО; выгрузка заблокирована")
+            card["pending_annulment"] = True
+            return card
     try:
         out = RV.redo_kit(db, m, k, user, payload.reason)
     except RV.RevertError as e:
@@ -154,6 +181,7 @@ async def desk_file_upload(kit_id: int, slot: str, file: UploadFile = File(...),
     from app.files_safe import remove_upload
     content = await file.read()
     m, k = _kit(db, kit_id, lock=True)
+    _guard_editable(db, m)
     try:
         if slot == "xml" and k.onec_state == SV.DONE:   # догрузка во внесённую заявку — та самая УПД (09.11.2026)
             from app.onec_desk import board as BD
@@ -178,6 +206,7 @@ async def desk_ds_scan(kit_id: int, file: UploadFile = File(...), db: Session = 
     from app.files_safe import remove_upload
     content = await file.read()
     m, k = _kit(db, kit_id, lock=True)
+    _guard_editable(db, m)
     try:
         out = OF.save_ds_scan(db, m, k, user, filename=file.filename, content=content)
         db.commit()
@@ -207,6 +236,7 @@ def desk_file_download(kit_id: int, file_id: int, db: Session = Depends(get_db),
 def desk_file_delete(kit_id: int, file_id: int, db: Session = Depends(get_db), user: User = Depends(EDIT)):
     from app.files_safe import remove_upload
     m, k = _kit(db, kit_id, lock=True)
+    _guard_editable(db, m)
     try:
         name, path = OF.delete(db, m, k, file_id)
         db.commit()
@@ -319,6 +349,7 @@ def desk_board(archive: bool = False, db: Session = Depends(get_db), user: User 
 def desk_draft(kit_id: int, payload: dict = Body(...), db: Session = Depends(get_db), user: User = Depends(EDIT)):
     """Автосохранение формы (дебаунс на экране). В журнал не пишется — это набор текста, не действие."""
     m, k = _kit(db, kit_id, lock=True)
+    _guard_editable(db, m)
     try:
         at = SV.save_draft(db, m, k, payload, user)
     except SV.DeskError as e:
@@ -333,6 +364,7 @@ def desk_upd_xml(kit_id: int, db: Session = Depends(get_db), user: User = Depend
     """Разобрать приложенный XML УПД: номер, дата, суммы, покупатель и договор — для формы и сверки со сделкой."""
     from app.onec_desk import xmlparse as XP
     m, k = _kit(db, kit_id)
+    _guard_editable(db, m)
     xml = OF.files_of(db, m, k).get("xml")
     if not xml:
         raise HTTPException(404, "XML УПД не приложен")
@@ -362,6 +394,7 @@ def desk_submit(kit_id: int, payload: dict = Body(...), db: Session = Depends(ge
     from app.onec_desk import board as BD
     from app.onec_desk import close as CL
     m, k = _kit(db, kit_id, lock=True)
+    _guard_editable(db, m)
     req = BD.request_for(db, m, k)
     if req is None or req["status"] != "wait":
         raise HTTPException(409, "Заявка не ждёт бухгалтера — обновите страницу")

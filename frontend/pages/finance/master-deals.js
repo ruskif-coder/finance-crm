@@ -27,6 +27,7 @@ import ExpandedRow, { navyZone } from '@/components/master/registry/ExpandedRow'
 import { useThemeKey } from '@/lib/theme'
 import StatusBar from '@/components/master/registry/StatusBar'
 import EdoBulkModal from '@/components/master/registry/EdoBulkModal'
+import AnnulChoiceModal from '@/components/master/registry/AnnulChoiceModal'
 import { CAPS, KEEP } from '@/components/master/registry/kit'
 import { detailText } from '@/lib/loadError'
 import { ST } from '@/lib/statusModel'
@@ -37,7 +38,7 @@ import { ST } from '@/lib/statusModel'
 const COLS = '84px 76px 150px minmax(200px,1.6fr) 150px 96px minmax(140px,1.2fr) minmax(60px,0.6fr) minmax(80px,1fr) minmax(80px,1fr) 136px 52px 104px 104px 142px'
 // Порядок вкладок — как в конвейере, но «ждём закрытия» перед «черновиком» (владелец 23.11.2026). На уровне модуля: это
 // константа, и внутри компонента она давала предупреждение хуков (`ord` в зависимостях useMemo) — а гейт сборки считает их штукой.
-const TAB_ORDER = [ST.WAIT_CLOSE, ST.DRAFT, ST.AGREE, ST.WAIT_1C, ST.ISSUE, ST.WAIT_CONTRACTOR, ST.WAIT_PAY, ST.WAIT_SCANS, ST.ARCHIVE]
+const TAB_ORDER = [ST.WAIT_CLOSE, ST.DRAFT, ST.AGREE, ST.WAIT_1C, ST.ISSUE, ST.WAIT_CONTRACTOR, ST.WAIT_REDO, ST.WAIT_PAY, ST.WAIT_SCANS, ST.ARCHIVE]
 const ord = (k) => { const i = TAB_ORDER.indexOf(k); return i === -1 ? TAB_ORDER.length : i }
 
 function SortHeader({ k, children, align, sort, onToggle }) {
@@ -65,6 +66,7 @@ export default function MasterDealsRegistry() {
   const [sort, setSort] = useState(null)          // {key, dir} — клик по заголовку
   const [asking, setAsking] = useState(null)
   const [bulkOpen, setBulkOpen] = useState(false)
+  const [annulCode, setAnnulCode] = useState(null)
   const [expanded, setExpanded] = useState(null)       // один расхлоп одновременно
   const [moved, setMoved] = useState({})            // код → статус, в который строка только что ушла (держим 3 с)
   const [rights, setRights] = useState({ edit: false, fin: false, signList: false, signEdit: false })
@@ -73,6 +75,7 @@ export default function MasterDealsRegistry() {
     const p = getPermissions()
     setRights({ edit: can(p, 'master_deals', 'edit'), fin: can(p, 'master_deals_finance', 'view'),
       signList: can(p, 'edo_requests', 'view'), signEdit: can(p, 'edo_requests', 'edit'),
+      revert: can(p, 'master_deals_revert', 'edit'),
       edoBulk: can(p, 'master_deals_sign', 'edit') })
   }, [])
   const signView = router.query.view === 'sign'
@@ -313,7 +316,17 @@ export default function MasterDealsRegistry() {
                     </span>
                     <ActionCell r={{ ...r, moved: moved[r.code] }} canEdit={rights.edit} open={asking === r.code}
                       onAsk={() => setAsking(a => (a === r.code ? null : r.code))} onClose={() => setAsking(null)} onDone={() => done(r)}
-                      onExpand={() => setExpanded(r.code)} />
+                      onExpand={() => setExpanded(r.code)} onAnnul={rights.revert ? () => setAnnulCode(r.code) : undefined}
+                      onReturn={rights.revert ? () => { const reason = window.prompt('Вернуть в 1С — с причиной: что переделываем'); if (!reason?.trim()) return
+                        api.post(`/master-deals/${r.code}/back`, { to: ST.WAIT_1C, reason: reason.trim() }, auth()).then(load).catch(e => setErr(detailText(e, 'Не удалось вернуть в 1С')))
+                      } : undefined}
+                      onRedraft={rights.revert ? () => api.post(`/master-deals/${r.code}/edo/send`, {}, auth()).then(load).catch(e => setErr(detailText(e, 'Повторная выгрузка не создана'))) : undefined}
+                      onDsReissue={rights.revert ? () => { const reason = window.prompt('Пересобрать ДС — с причиной: что не так в документе'); if (!reason?.trim()) return
+                        api.post(`/master-deals/${r.code}/edo/reissue-ds`, { reason: reason.trim() }, auth()).then(load).catch(e => setErr(detailText(e, 'ДС не отправлен на пересборку')))
+                      } : undefined}
+                      onRecall={rights.revert ? () => { const reason = window.prompt('Вернуть бухгалтеру в 1С — с причиной: что не так с документами'); if (!reason?.trim()) return
+                        api.post(`/master-deals/${r.code}/back`, { to: ST.WAIT_1C, reason: reason.trim() }, auth()).then(load).catch(e => setErr(detailText(e, 'Не удалось вернуть бухгалтеру')))
+                      } : undefined} />
                     <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>{monthLabel(r.period)}</span>
                     <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
                       {/* Три строки — номер, дата, контрагент (владелец 07.11.2026: дата договора обрезалась многоточием) */}
@@ -386,6 +399,7 @@ export default function MasterDealsRegistry() {
         </span>
       </div>
       {bulkOpen && <EdoBulkModal rows={rows} onClose={() => setBulkOpen(false)} onDone={load} />}
+      {annulCode && <AnnulChoiceModal code={annulCode} onClose={() => setAnnulCode(null)} onDone={load} />}
     </div>
   )
 }

@@ -20,6 +20,7 @@ export const MASTER_TONE = {
   [ST.ISSUE]: st('our', ...WARN),
   [ST.WAIT_CONTRACTOR]: st('wait', ...WARN),
   [ST.WAIT_PAY]: st('wait', ...WARN),
+  [ST.WAIT_REDO]: st('our', ...WARN),
   [ST.WAIT_SCANS]: st('our', ...WARN),
   [ST.ARCHIVE]: st('done', 'var(--income-tint)', 'var(--income-border)', 'var(--income-fg)', 'var(--income)'),
 }

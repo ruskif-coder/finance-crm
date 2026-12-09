@@ -331,6 +331,9 @@ def create_draft(db: Session, m, user=None, require_reports: bool = False) -> di
     перезапуск и не даёт собрать второй конверт поверх первого.
     """
     from app.edo.models import EdoDocument, EdoMessage
+    blocked = redraft_blocked(db, m)
+    if blocked:
+        raise EdoBuildError([blocked])
     kind = kind_of(db, m)
     allowed = m.status == ST.ISSUE or (kind == KIND_START and m.status in (ST.AGREE, ST.WAIT_CLOSE))
     if not allowed:
@@ -378,6 +381,15 @@ def send_draft(db: Session, m, user=None, require_reports: bool = False) -> dict
     return {**draft, "remote": False, "local_only": True}
 
 
+def redraft_blocked(db: Session, m) -> str:
+    """Нельзя выгружать новый конверт, пока старые документы не аннулированы."""
+    from app.edo import annulment as AN
+    pending = AN.pending(db, m)
+    if pending is not None:
+        return "Сначала дождитесь подтверждения аннулирования предыдущих документов"
+    return ""
+
+
 def send_split(db: Session, m, user=None, require_reports: bool = False) -> dict:
     """Отправить пакет несколькими конвертами, если он больше лимита сообщения."""
     from app.edo.client import DiadokClient
@@ -417,6 +429,9 @@ def upload_draft(db: Session, m, user=None, require_reports: bool = False) -> di
     """Локальный черновик → черновик в Диадоке (`PostMessage` с `IsDraft=true`). Возвращает message_id."""
     from app.edo.client import DiadokClient
     from app.edo.payload import message_payload
+    blocked = redraft_blocked(db, m)
+    if blocked:
+        raise EdoBuildError([blocked])
     docs = message_docs(db, m, require_reports=require_reports)
     parts = split_docs(docs)
     if len(parts) > 1:
@@ -473,37 +488,48 @@ def has_counterparty_signature(docs) -> bool:
     return any(getattr(d, "state", None) == "подписан" for d in (docs or []))
 
 
-def request_annul(db: Session, m, user, reason: str, agreement: bool = False) -> dict:
+def request_annul(db: Session, m, user, reason: str, agreement: bool = False,
+                  document_ids: Optional[list] = None, mode: str = "only") -> dict:
     """Заявка на аннулирование. R1 — черновик сначала удаляют; R2 — отправлено без подписи,
-    можно односторонне; R3 — контрагент подписал, только по соглашению (agreement=True)."""
+    можно односторонне; R3 — контрагент подписал, только по соглашению (agreement=True).
+    `document_ids` — выбранные ДС/УПД; пусто — весь пакет."""
+    from app.edo import annulment as AN
     from app.edo.models import EdoDocument, EdoMessage, EdoRequest
     reason = (reason or "").strip()
     if not reason:
         raise EdoBuildError(["Аннулирование — с причиной"])
     msg = (db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id, EdoMessage.message_id.isnot(None),
-                                       EdoMessage.state.in_(("черновик", "отправлен")))
+                                       EdoMessage.state == "отправлен")
            .order_by(EdoMessage.id.desc()).first())
+    if msg is None:
+        msg = (db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id, EdoMessage.state == "черновик")
+               .order_by(EdoMessage.id.desc()).first())
     if msg is None:
         raise EdoBuildError(["у пакета нет выгруженного сообщения"])
     if msg.state == "черновик":
         raise EdoBuildError(["R1: черновик ещё не отправлен — удалите его, аннулирование не нужно"])
     docs = db.query(EdoDocument).filter(EdoDocument.message_id == msg.id,
                                         EdoDocument.kind.in_((DOC_DS, DOC_UPD))).all()
-    signed = [d for d in docs if d.state == "подписан"]
-    if has_counterparty_signature(signed) and not agreement:
-        raise EdoBuildError(["R3: контрагент уже подписал документ — аннулирование только по соглашению"])
+    ids = [int(x) for x in (document_ids or [])] or [d.id for d in docs]
+    if not ids:
+        raise EdoBuildError(["в пакете нет ДС/УПД для аннулирования"])
+    try:
+        ann = AN.create(db, m, user, ids, mode, reason, agreement)
+    except ValueError as e:
+        raise EdoBuildError([str(e)])
+    if ann.get("existing"):
+        return {"id": ann["id"], "state": ann["state"], "existing": True, "agreement": agreement,
+                "mode": mode, "documents": len(ids)}
     live = (db.query(EdoRequest).filter(EdoRequest.message_id == msg.id, EdoRequest.kind == "аннулировать",
                                         EdoRequest.state.in_(("ждёт подписи", "подписано, ждём подтверждения")))
             .first())
-    if live:
-        return {"id": live.id, "state": live.state, "existing": True, "agreement": agreement}
-    req = EdoRequest(kind="аннулировать", master_deal_id=m.id, message_id=msg.id, reason=reason,
-                     state="ждёт подписи", created_by=getattr(user, "id", None))
-    db.add(req)
-    for row in db.query(EdoDocument).filter(EdoDocument.message_id == msg.id):
-        row.annul_state = "аннулирование ждёт"
+    if live is None:
+        db.add(EdoRequest(kind="аннулировать", master_deal_id=m.id, message_id=msg.id, reason=reason,
+                          state="ждёт подписи", created_by=getattr(user, "id", None)))
     db.flush()
-    return {"id": req.id, "state": req.state, "existing": False, "agreement": agreement, "agreement_required": bool(signed)}
+    return {"id": ann["id"], "state": ann["state"], "existing": False, "agreement": agreement,
+            "agreement_required": any(d.state == "подписан" for d in docs), "mode": mode,
+            "documents": len(ids)}
 
 
 def send_revocation(db: Session, m, document_id: int, content_b64: str, signature_b64: str, user):

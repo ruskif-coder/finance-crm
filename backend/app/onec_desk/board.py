@@ -171,7 +171,7 @@ def request(db: Session, m, k, kit: dict, n_kits: int, evs: list, cal: tuple, no
         "ds_signed": _ds_signed(db, a), "ds_file_url": "ds" if a is not None else None,
         "ds_scan_url": "scan" if a is not None and Q._ds_scan(db, a) else None,
         "draft": None, "files": _files(files), "seen": True, "resent": None, "returned": None, "done": None,
-        "thread": _thread(evs, k.onec_seen_at), "edo": _edo(db, k),
+        "thread": _thread(evs, k.onec_seen_at), "edo": _edo(db, m, k),
         # Как выставляем (владелец 06.11.2026: «забыли буху показать»): признак договора, а ушедшее клиенту — по своему каналу
         "channel": _channel(db, m),
         "accounts": _accounts(db, k.annex_id),
@@ -202,6 +202,17 @@ def request(db: Session, m, k, kit: dict, n_kits: int, evs: list, cal: tuple, no
     return req
 
 
+def attention_count(db: Session) -> int:
+    """Сколько пакетов требуют внимания — для счётчика уведомлений в меню."""
+    return int(db.execute(text("""
+        SELECT count(DISTINCT em.master_deal_id)
+          FROM edo_documents ed
+          JOIN edo_messages em ON em.id = ed.message_id
+         WHERE ed.state = 'отклонён'
+            OR (ed.state = 'аннулирован' AND ed.annul_initiator = 'контрагент')
+    """)).scalar() or 0)
+
+
 def _channel(db: Session, m) -> Optional[str]:
     """«ЭДО» / «бумага» / None (у договора не задан — пакет сам в «выставление» не уйдёт)."""
     from app.master_deal import status as ST
@@ -210,24 +221,33 @@ def _channel(db: Session, m) -> Optional[str]:
     return ST.channel_of(db, m) or None
 
 
-def _edo(db: Session, k) -> Optional[dict]:
-    """Последний факт ЭДО по комплекту — для группы «Отказ контрагента» у бухгалтера."""
-    from app.edo import state as ES
+def _edo(db: Session, m, k) -> dict:
+    """Этап ЭДО по нашей логике, а не сырой статус Диадока; причина отказа — для «Требует внимания»."""
+    from app.edo import stage as ES
+    from app.edo import annulment as AN
     from app.edo.models import EdoDocument, EdoMessage
-    row = (db.query(EdoDocument).join(EdoMessage, EdoMessage.id == EdoDocument.message_id)
-           .filter(EdoDocument.upd_id == k.id, EdoDocument.kind == ES.DOC_UPD)
-           .order_by(EdoDocument.id.desc()).first())
-    if row is None:
+    from app.sales import stage_slots as SS
+    if _channel(db, m) != SS.EDO:
         return None
-    state = {"подписан": "signed", "доставлен": "delivered", "отклонён": "rejected",
-             "аннулирован": "revoked", "аннулирование ждёт": "annul_wait"}.get(row.state, "in_message")
-    reason = row.reject_reason or row.annul_state
-    paid = bool(db.execute(text("""SELECT 1 FROM operations o WHERE o.status = 'ОПЛАЧЕНО'
+    st = ES.payload(db, m, k)
+    pending = AN.pending(db, m)
+    if pending is not None and st["stage"] not in (ES.REJECTED, ES.ANNULLED):
+        st = {"stage": ES.ANNUL_WAIT, "label": ES.LABELS[ES.ANNUL_WAIT], "tone": ES.TONES[ES.ANNUL_WAIT]}
+    st["pending_annulment"] = pending.id if pending is not None else None
+    row = (db.query(EdoDocument).join(EdoMessage, EdoMessage.id == EdoDocument.message_id)
+           .filter(EdoDocument.upd_id == k.id, EdoDocument.kind == "УПД")
+           .order_by(EdoDocument.id.desc()).first())
+    st["reason"] = (row.reject_reason if row is not None else None)
+    st["at"] = _iso(row.reject_at) if row is not None else None
+    st["paid"] = bool(db.execute(text("""SELECT 1 FROM operations o WHERE o.status = 'ОПЛАЧЕНО'
                                     AND (o.master_deal_upd_id = :k OR o.parent_operation_id IN
                                          (SELECT id FROM operations WHERE master_deal_upd_id = :k)) LIMIT 1"""),
                             {"k": k.id}).first())
-    return {"status": state, "reason": reason, "at": _iso(row.reject_at or row.sent_at),
-            "paid": paid, "entity_id": row.entity_id}
+    st["counterparty_revoked"] = bool(db.execute(text("""SELECT 1 FROM edo_documents ed
+        JOIN edo_messages em ON em.id = ed.message_id
+        WHERE em.master_deal_id = :m AND ed.state = 'аннулирован' AND ed.annul_initiator = 'контрагент'
+        LIMIT 1"""), {"m": m.id}).first())
+    return st
 
 
 def _iso_day(v, end: bool = False) -> Optional[str]:
@@ -280,8 +300,10 @@ def board(db: Session, now: Optional[datetime] = None, archive: bool = False) ->
         return {"requests": out}
     from app.onec_desk import upstream as UP
     up = UP.upstream(db, st["month"])     # «ещё не дошли» (09.11.2026) → прогноз «Ещё в пути» второй строкой плашки срока (хендофф 09.11)
+    attention = [r for r in out if (r.get("edo") or {}).get("stage") == "клиент отклонил"
+                 or (r.get("edo") or {}).get("counterparty_revoked")]
     return {"now": now.astimezone(R.MSK).isoformat(), "settings": st, "seller": seller, "requests": out,
-            "not_arrived": UP.not_arrived(up)}
+            "attention": attention, "not_arrived": UP.not_arrived(up)}
 
 
 def request_for(db: Session, m, k, now: Optional[datetime] = None) -> Optional[dict]:

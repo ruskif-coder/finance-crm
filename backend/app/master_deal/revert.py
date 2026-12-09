@@ -270,12 +270,35 @@ def reissue_ds_only(db: Session, m, user, reason: str) -> dict:
     return {"ds": n, "status": m.status}
 
 
+def reissue_annulled_ds(db: Session, m, user, reason: str) -> dict:
+    """Аннулированный ДС после отзыва: новая версия уходит аккаунту на согласование."""
+    reason = (reason or "").strip()
+    if not reason:
+        raise RevertError(400, "Пересобрать ДС — с причиной: что не так в документе")
+    from app.edo.models import EdoDocument, EdoMessage
+    from app.edo import state as ES
+    has_annulled = (db.query(EdoDocument).join(EdoMessage, EdoMessage.id == EdoDocument.message_id)
+                    .filter(EdoMessage.master_deal_id == m.id, EdoDocument.kind == ES.DOC_DS,
+                            EdoDocument.state == ES.DOC_ANNULLED).first())
+    if has_annulled is None:
+        raise RevertError(409, "В пакете нет аннулированного ДС")
+    n = _reissue_ds(db, m, user, reason)
+    if not n:
+        raise RevertError(409, "ДС внешний или без снимка строк — пересборка только вручную")
+    m.status, m.updated_at = ST.AGREE, datetime.utcnow()
+    db.flush()
+    return {"ds": n, "status": m.status}
+
+
 def redo_kit(db: Session, m, k, user, reason: str) -> dict:
     """«Вернуть на переделку» из «Закрывающих документов» (владелец 12.11.2026): ОДИН внесённый комплект снова у бухгалтера —
     ответ 1С и отметки отправки сняты, соседние внесённые не трогаем. Пакет дальше «ждём 1С» возвращается туда (очередь
     бухгалтера берёт пакеты от «ждём 1С»), сделки — на «Подготовку ДС»; внесёт заново — пакет пойдёт дальше сам."""
     from app.edo import locks
-    if locks.package_locked(db, m):
+    from app.edo import annulment as AN
+    if AN.pending(db, m) is not None:
+        raise RevertError(409, "Сначала дождитесь подтверждения аннулирования предыдущих документов")
+    if locks.package_locked(db, m) and not locks.kit_annulled(db, k):
         raise RevertError(409, locks.package_reason(db, m))
     reason = (reason or "").strip()
     if not reason:

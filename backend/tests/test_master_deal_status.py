@@ -35,7 +35,7 @@ def _channel(monkeypatch):
 
 def test_order_and_values():
     assert ST.STATUSES == ("черновик", "согласование", "ждём закрытия", "ждём 1С", "выставление", "ждём контрагента",
-                           "ждём сканы", "ждём оплату", "архив")
+                           "ждём перевыпуска", "ждём сканы", "ждём оплату", "архив")
 
 
 def test_forward_by_hand_only_to_issue():
@@ -45,8 +45,8 @@ def test_forward_by_hand_only_to_issue():
     assert m.status == "выставление"
 
 
-@pytest.mark.parametrize("frm,to", [("выставление", "ждём контрагента"), ("ждём контрагента", "ждём оплату"),
-                                    ("ждём оплату", "архив")])
+@pytest.mark.parametrize("frm,to", [("выставление", "ждём контрагента"), ("ждём контрагента", "ждём перевыпуска"),
+                                    ("ждём перевыпуска", "ждём оплату"), ("ждём оплату", "архив")])
 def test_statuses_after_issue_are_system(frm, to):
     with pytest.raises(ST.StatusError) as e:
         ST.move(None, _M(frm), to, _U(admin=True))
@@ -79,7 +79,7 @@ def test_back_goes_only_through_revert_with_reason(u):
     """12.11.2026: назад — только «Вернуть стадию» (причина, сброс, уведомление); шаг статусом назад обходил бы всё это."""
     m = _M("ждём оплату")
     with pytest.raises(ST.StatusError) as e:
-        ST.move(None, m, "ждём контрагента", u)
+        ST.move(None, m, "ждём перевыпуска", u)
     assert e.value.status == 409 and "Вернуть стадию" in e.value.message and m.status == "ждём оплату"
 
 

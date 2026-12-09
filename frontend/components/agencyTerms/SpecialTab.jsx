@@ -11,7 +11,7 @@ import { fmtDate, monthMsk, todayMsk } from '@/lib/dates'
 import { moneyNum } from '@/lib/money'
 import useLatest from '@/lib/useLatest'
 import { FEATURES, calcPeriods, defaultValidFrom, parsePct, periodLabel } from '@/lib/agencyTerms.mjs'
-import { CAPS, Card, Field, fmtPct, KpiStrip, MiniSeg, ModePill, NUM, Scroll, Title } from './kit'
+import { CAPS, Card, DateInput, Field, fmtPct, KpiStrip, MiniSeg, ModePill, NUM, Scroll, Title } from './kit'
 import { detailText } from '@/lib/loadError'
 import { useDialogs } from '@/components/dialogs'
 
@@ -68,8 +68,8 @@ function Editor({ item, names, canEdit, onClose, onSaved }) {
         {field('Порог оборота за год, ₽', <input value={s.threshold} disabled={!canEdit || s.percent === ''} inputMode="decimal" onChange={set('threshold')}
           style={{ ...inp, fontFamily: MONO, textAlign: 'right' }} />, 'только у процента: до порога «копится», после — % со всего оборота года')}
         <span />
-        {field('Действует с *', <input type="date" value={s.valid_from || ''} disabled={!canEdit} onChange={set('valid_from')} style={inp} />)}
-        {field('Действует по', <input type="date" value={s.valid_to || ''} disabled={!canEdit} onChange={(e) => setS((x) => ({ ...x, valid_to: e.target.value || null }))} style={inp} />,
+        {field('Действует с *', <DateInput value={s.valid_from} disabled={!canEdit} onChange={set('valid_from')} />)}
+        {field('Действует по', <DateInput value={s.valid_to} disabled={!canEdit} onChange={set('valid_to')} />,
           'у фикса обязательно')}
         <div style={{ gridColumn: '1 / -1' }}>{field('Примечание', <input value={s.note || ''} disabled={!canEdit} onChange={set('note')} style={{ ...inp, width: '100%' }} />)}</div>
       </div>

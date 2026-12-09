@@ -12,7 +12,7 @@ import { ST } from './statusModel.js'
 const SENT = 'выставлен'
 const OURS = 'подписан у нас'
 const OUT = new Set([SENT, 'подписан'])
-const NO = { [ST.DRAFT]: 1, [ST.AGREE]: 2, [ST.WAIT_CLOSE]: 2, [ST.WAIT_1C]: 3, [ST.ISSUE]: 4, [ST.WAIT_CONTRACTOR]: 5, [ST.WAIT_PAY]: 5, [ST.WAIT_SCANS]: 5, [ST.ARCHIVE]: 6 }
+const NO = { [ST.DRAFT]: 1, [ST.AGREE]: 2, [ST.WAIT_CLOSE]: 2, [ST.WAIT_1C]: 3, [ST.ISSUE]: 4, [ST.WAIT_CONTRACTOR]: 5, [ST.WAIT_REDO]: 5, [ST.WAIT_PAY]: 5, [ST.WAIT_SCANS]: 5, [ST.ARCHIVE]: 6 }
 
 /** Документы пакета, уходящие клиенту, по порядку экрана: ДС и его комплекты; комплекты — сквозной номер, как в расхлопе. */
 export function packDocs(m) {
@@ -111,6 +111,7 @@ export function stepBar(m, canEdit) {
       case ST.WAIT_1C: return bar('wait', 'Ждём счёт и УПД из 1С', 'От вас ничего не нужно. Номера счёта и УПД придут из 1С — после этого пакет перейдёт в «выставление».')
       case ST.ISSUE: return m.issue?.paper ? issuePaper(docs, canEdit) : issueEdo(docs, canEdit, m)
       case ST.WAIT_CONTRACTOR: return waitSign(m, docs)
+      case ST.WAIT_REDO: return bar('wait', 'Ждём перевыпуска', 'Часть документов аннулирована. Верните в 1С или пересоберите ДС, затем выгрузите повторно.')
       case ST.WAIT_PAY: return waitPay(m, docs, canEdit)
       case ST.WAIT_SCANS: return scans(docs, canEdit)
       case ST.ARCHIVE: return bar('ok', 'Пакет закрыт', 'Оплачено, документы подписаны.')

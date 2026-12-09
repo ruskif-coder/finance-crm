@@ -1,27 +1,58 @@
 // Конструктор правила СК (владелец 27.10.2026: «чем больше условий задано — тем точнее расчёт»). Признаки необязательны;
 // сделке подходит правило, чьи заданные признаки с ней совпадают, побеждает самое точное. Проверки ввода и спор правил
 // одинаковой точности — на сервере (`app/agency_terms/rules.py`), окно показывает его ответ как есть.
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import api, { auth } from '@/lib/http'
 import { Modal, MONO, Seg, btn, inp } from '@/components/salesTableKit'
-import { defaultValidFrom, MODES, parsePct, specificity } from '@/lib/agencyTerms.mjs'
+import { contractsFor, defaultValidFrom, MODES, parsePct, specificity } from '@/lib/agencyTerms.mjs'
 import { plural } from '@/lib/publisherRecon.mjs'
 import { todayMsk } from '@/lib/dates'
-import { Field, Pick } from './kit'
+import { DateInput, Field, Pick } from './kit'
 import { detailText } from '@/lib/loadError'
 import { useDialogs } from '@/components/dialogs'
 
 export default function RuleModal({ rule, opts, canEdit, onClose, onSaved }) {
   const { confirm } = useDialogs()
-  const [r, setR] = useState({ valid_from: defaultValidFrom(todayMsk()), valid_to: null, note: '', ...rule,
-    percent: rule.percent != null ? String(rule.percent).replace('.', ',') : '' })
+  const [r, setR] = useState(() => {
+    const init = { kind: 'основная', mode: 'постоплата', valid_from: defaultValidFrom(todayMsk()), valid_to: null,
+      note: '', ...rule }
+    return { ...init, kind: init.kind || 'основная', mode: init.mode || 'постоплата',
+      percent: init.percent != null ? String(init.percent).replace('.', ',') : '' }
+  })
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const set = (k) => (v) => setR((x) => ({ ...x, [k]: v }))
   const main = r.kind === 'основная'
-  const contracts = (opts.contracts || []).map((c) => ({ id: c.id, name: `${c.counterparty} · ${c.number || 'без номера'}` }))
+  const allContracts = useMemo(() => (opts.contracts || []).map((c) => ({
+    id: c.id, counterparty_id: c.counterparty_id, name: `${c.counterparty} · ${c.number || 'без номера'}` })), [opts.contracts])
+  const hasSide = r.agency_id != null || r.advertiser_id != null
+  const linked = useMemo(() => contractsFor(allContracts, opts, r.agency_id, r.advertiser_id),
+    [allContracts, opts, r.agency_id, r.advertiser_id])
+  // Сначала сторона — потом её договоры. Партнёрской без стороны можно оставить любой договор.
+  const contracts = useMemo(() => {
+    let list = hasSide ? linked : (main ? [] : allContracts)
+    if (r.contract_id != null && (hasSide || !main) && !list.some((c) => c.id === r.contract_id)) {
+      const current = allContracts.find((c) => c.id === r.contract_id)
+      if (current) list = [current, ...list]
+    }
+    return list
+  }, [hasSide, linked, main, allContracts, r.contract_id])
+  const changeSide = (next) => {
+    if (main || next.agency_id != null || next.advertiser_id != null) {
+      const allowed = contractsFor(allContracts, opts, next.agency_id, next.advertiser_id)
+      if (next.contract_id != null && !allowed.some((c) => c.id === next.contract_id)) next.contract_id = null
+    }
+    return next
+  }
+  const setAgency = (v) => setR((x) => changeSide({ ...x, agency_id: v }))
+  const setAdvertiser = (v) => setR((x) => changeSide({ ...x, advertiser_id: v, brand_id: null }))
   const brands = (opts.brands || []).filter((b) => !r.advertiser_id || b.advertiser_id === r.advertiser_id)
   const pct = parsePct(r.percent)
+  const contractHint = main
+    ? (hasSide ? 'юрлицо — контрагент договора' : 'сначала выберите агентство или рекламодателя — договоры подтянутся')
+    : (!hasSide ? 'можно выбрать любой; сторона сузит список' : null)
+  const contractEmpty = !hasSide ? (main ? '— сначала выберите сторону —' : '— любой —')
+    : (!linked.length ? (main ? '— нет привязанных договоров —' : '— нет привязанных —') : (main ? '— выберите —' : '— любой —'))
   // Партнёрская — своими ручками и по праву «спец. условия» (хендофф 27.10.2026)
   const base = main ? '/agency-terms/rules' : '/agency-terms/special/partner'
   const ready = pct != null && !!r.valid_from && (main ? r.contract_id != null && (r.agency_id != null || r.advertiser_id != null)
@@ -54,8 +85,15 @@ export default function RuleModal({ rule, opts, canEdit, onClose, onSaved }) {
   return (
     <Modal title={title} width={720} footer={footer} onClose={() => { if (!busy) onClose() }}>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, padding: '6px 0 10px' }}>
-        <Field label={main ? 'Договор закрытия *' : 'Договор'} hint={main ? 'юрлицо — контрагент договора' : null}>
-          <Pick value={r.contract_id} onChange={set('contract_id')} list={contracts} empty={main ? '— выберите —' : '— любой —'} disabled={!canEdit} />
+        <Field label="Агентство">
+          <Pick value={r.agency_id} onChange={setAgency} list={opts.agencies || []} empty="— любое —" disabled={!canEdit} />
+        </Field>
+        <Field label="Рекламодатель (производитель)">
+          <Pick value={r.advertiser_id} onChange={setAdvertiser} list={opts.advertisers || []} empty="— любой —" disabled={!canEdit} />
+        </Field>
+        <Field label={main ? 'Договор закрытия *' : 'Договор'} hint={contractHint}>
+          <Pick value={r.contract_id} onChange={set('contract_id')} list={contracts} empty={contractEmpty}
+            disabled={!canEdit || (main && !hasSide)} />
         </Field>
         {main
           ? <div style={{ alignSelf: 'end', fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.45 }}>
@@ -64,12 +102,6 @@ export default function RuleModal({ rule, opts, canEdit, onClose, onSaved }) {
           : <Field label="Получатель выплаты *" hint="партнёрская — отдельная выплата">
             <Pick value={r.recipient_id} onChange={set('recipient_id')} list={opts.counterparties || []} empty="— выберите —" disabled={!canEdit} />
           </Field>}
-        <Field label="Агентство">
-          <Pick value={r.agency_id} onChange={set('agency_id')} list={opts.agencies || []} empty="— любое —" disabled={!canEdit} />
-        </Field>
-        <Field label="Рекламодатель (производитель)">
-          <Pick value={r.advertiser_id} onChange={(v) => setR((x) => ({ ...x, advertiser_id: v, brand_id: null }))} list={opts.advertisers || []} empty="— любой —" disabled={!canEdit} />
-        </Field>
         <Field label="Бренд" hint={r.advertiser_id ? null : 'выберите рекламодателя, чтобы сузить список'}>
           <Pick value={r.brand_id} onChange={set('brand_id')} list={brands} empty="— любой —" disabled={!canEdit} />
         </Field>
@@ -84,10 +116,10 @@ export default function RuleModal({ rule, opts, canEdit, onClose, onSaved }) {
             style={{ ...inp, width: 120, fontFamily: MONO, textAlign: 'right' }} />
         </Field>
         <Field label="Действует с *">
-          <input type="date" value={r.valid_from || ''} onChange={(e) => set('valid_from')(e.target.value)} disabled={!canEdit} style={inp} />
+          <DateInput value={r.valid_from} onChange={set('valid_from')} disabled={!canEdit} />
         </Field>
         <Field label="Действует по" hint="пусто — бессрочно; смена условий — закройте старое правило датой «по»">
-          <input type="date" value={r.valid_to || ''} onChange={(e) => set('valid_to')(e.target.value || null)} disabled={!canEdit} style={inp} />
+          <DateInput value={r.valid_to} onChange={set('valid_to')} disabled={!canEdit} />
         </Field>
         <div style={{ gridColumn: '1 / -1' }}>
           <Field label="Примечание">

@@ -53,8 +53,9 @@ export const Chip = ({ tone = 'need', children, dashed, title }) => { const t = 
 
 /** Метка в строке очереди. onGreen — строка «готово», метки на белом */
 export const Pip = ({ kind, label, title, onGreen }) => {
-  const m = { flag: ['var(--accent)', 'var(--on-accent)'], ok: ['var(--income-tint)', 'var(--income-fg)'], warn: ['var(--warning-tint)', 'var(--warning-fg)'], off: ['var(--bg-subtle)', 'var(--text-faint)'],
-    'edo-off': ['var(--bg-card)', 'var(--text-disabled)'], 'edo-info': ['var(--accent-tint)', 'var(--accent-fg)'], 'edo-ok': ['var(--income-tint)', 'var(--income-fg)'], 'edo-bad': ['var(--danger-tint)', 'var(--danger-fg)'] }[kind];
+  const m = ({ flag: ['var(--accent)', 'var(--on-accent)'], ok: ['var(--income-tint)', 'var(--income-fg)'], warn: ['var(--warning-tint)', 'var(--warning-fg)'], off: ['var(--bg-subtle)', 'var(--text-faint)'],
+    'edo-off': ['var(--bg-card)', 'var(--text-disabled)'], 'edo-info': ['var(--accent-tint)', 'var(--accent-fg)'], 'edo-ok': ['var(--income-tint)', 'var(--income-fg)'], 'edo-warn': ['var(--warning-tint)', 'var(--warning-fg)'], 'edo-bad': ['var(--danger-tint)', 'var(--danger-fg)'] }[kind])
+    || ['var(--bg-card)', 'var(--text-muted)'];
   /* аудит п.2: на зелёной строке неподписанный ДС — залитая жёлтая метка, чтобы предупреждение не терялось */
   const loud = onGreen && kind === 'warn';
   const bg = loud ? 'var(--warning)' : onGreen && kind !== 'flag' ? 'var(--bg-card)' : m[0];

@@ -23,19 +23,34 @@ from app.master_deal import status as ST
 @pytest.fixture
 def pack():
     from app.database import SessionLocal
+    from app.edo import locks
+    from app.master_deal import layout as LY
     from app.master_deal.models import MasterDeal
+    from app.master_deal.revert import _own_annexes
     from app.models import User
     db = SessionLocal()
-    mid = db.execute(text("""SELECT m.id FROM master_deals m
+    ids = db.execute(text("""SELECT m.id FROM master_deals m
                               WHERE EXISTS (SELECT 1 FROM master_deal_upds k WHERE k.master_deal_id = m.id)
                                 AND EXISTS (SELECT 1 FROM sales_annexes a WHERE a.master_deal_id = m.id AND a.no IS NOT NULL
                                                                          AND coalesce(a.origin, '') <> 'загружен')
                                 AND NOT EXISTS (SELECT 1 FROM sales_annexes a WHERE a.master_deal_id = m.id
                                                                              AND (a.no IS NULL OR a.origin = 'загружен'))
-                              ORDER BY m.id DESC LIMIT 1""")).scalar()
+                              ORDER BY m.id DESC""")).all()
+    # Живой конверт ЭДО запрещает возврат, а сменившийся состав ДС — пересборку: берём пакет, где пересборка возможна.
+    mid = None
+    for (i,) in ids:
+        candidate = db.get(MasterDeal, i)
+        if locks.package_locked(db, candidate):
+            continue
+        own = _own_annexes(db, candidate)
+        lay = LY.layout(db, candidate, with_src=True)
+        if len(own) == len(lay["ds"]) and all((a.kind == "addons") == (ds["kind"] == "addons")
+                                              for a, ds in zip(own, lay["ds"])):
+            mid = i
+            break
     if mid is None:
         db.close()
-        pytest.skip("на стенде нет пакета с подтверждёнными ДС и комплектами")
+        pytest.skip("на стенде нет пакета с подтверждёнными ДС и комплектами, готового к пересборке")
     m = db.get(MasterDeal, mid)
     m.status = ST.ISSUE
     db.execute(text("""UPDATE master_deal_upds SET onec_state = 'внесён', onec_at = now(), sign_state = 'выставлен', sign_channel = 'ЭДО'

@@ -5,6 +5,24 @@ export const FEATURES = [['contract_id', 'договор'], ['agency_id', 'аг�
   ['brand_id', 'бренд'], ['service_id', 'услуга']]
 export const MODES = ['постоплата', 'скидка в счёт']
 
+/** Договоры, привязанные к стороне: контрагент стороны → договор. `links` — agency_counterparties / advertiser_counterparties. */
+export function contractsFor(contracts, opts, agencyId, advertiserId) {
+  let rows, key, id
+  if (agencyId != null) {
+    rows = opts?.agency_counterparties || []
+    key = 'agency_id'
+    id = agencyId
+  } else if (advertiserId != null) {
+    rows = opts?.advertiser_counterparties || []
+    key = 'advertiser_id'
+    id = advertiserId
+  } else {
+    return []
+  }
+  const cps = new Set(rows.filter((x) => String(x[key]) === String(id)).map((x) => String(x.counterparty_id)))
+  return (contracts || []).filter((c) => cps.has(String(c.counterparty_id)))
+}
+
 const dmy = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); return m ? `${m[3]}.${m[2]}.${m[1]}` : '' }
 const pctText = (v) => (v == null ? '—' : `${String(v).replace('.', ',')} %`)
 
@@ -55,6 +73,20 @@ export function parsePct(s) {
   if (!t || !/^\d+(\.\d+)?$/.test(t)) return null
   const v = Number(t)
   return v >= 0 && v <= 100 ? v : null
+}
+
+/** Ввод даты «01.01.2026» / «1.1.2026» / «01012026» / ISO → «2026-01-01»; несуществующая — null. */
+export function parseDmy(s) {
+  const raw = String(s ?? '').trim()
+  const m = /^(\d{1,2})[.\-/](\d{1,2})[.\-/](\d{4})$/.exec(raw)
+    || /^(\d{2})(\d{2})(\d{4})$/.exec(raw)
+    || /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw)
+  if (!m) return null
+  const [y, mo, d] = m[0].includes('-') && m[0].indexOf('-') === 4
+    ? [+m[1], +m[2], +m[3]] : [+m[3], +m[2], +m[1]]
+  const dt = new Date(y, mo - 1, d)
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null
+  return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`
 }
 
 /** Имена по id из справочников `options`: {agency_id: {id: имя}, …}. */

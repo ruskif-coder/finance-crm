@@ -1,6 +1,6 @@
 // node lib/agencyTerms.test.mjs — подписи и периоды экрана «Агентские условия» (входит в `npm run test-rk`).
 import assert from 'node:assert/strict'
-import { featureText, isActive, namesOf, parsePct, periodLabel, periodOptions, ruleLabel, specificity } from './agencyTerms.mjs'
+import { contractsFor, featureText, isActive, namesOf, parseDmy, parsePct, periodLabel, periodOptions, ruleLabel, specificity } from './agencyTerms.mjs'
 
 const rule = { contract_id: 7, agency_id: 3, brand_id: 21, advertiser_id: null, service_id: null,
   mode: 'постоплата', percent: 12.5, valid_from: '2026-01-01', valid_to: null }
@@ -27,7 +27,31 @@ assert.equal(parsePct('12,5'), 12.5)
 assert.equal(parsePct('101'), null)
 assert.equal(parsePct('десять'), null)
 assert.equal(parsePct(''), null)
+assert.equal(parseDmy('01.01.2026'), '2026-01-01')
+assert.equal(parseDmy('1.1.2026'), '2026-01-01')
+assert.equal(parseDmy('01012026'), '2026-01-01')
+assert.equal(parseDmy('2026-01-01'), '2026-01-01')
+assert.equal(parseDmy('31.02.2026'), null)
+assert.equal(parseDmy(''), null)
 console.log('agencyTerms: ok')
+
+// Сначала сторона — потом её договоры: фильтр по контрагенту стороны, у прямого рекламодателя свои
+{
+  const contracts = [
+    { id: 1, counterparty_id: 10, name: 'МЕДИАНА · РМ-1' },
+    { id: 2, counterparty_id: 11, name: 'ДА · ДА-5' },
+    { id: 3, counterparty_id: 12, name: 'Прямой · ПР-1' },
+  ]
+  const opts = {
+    agency_counterparties: [{ agency_id: 3, counterparty_id: 10 }, { agency_id: 3, counterparty_id: 11 }],
+    advertiser_counterparties: [{ advertiser_id: 4, counterparty_id: 12 }],
+  }
+  assert.deepEqual(contractsFor(contracts, opts, 3, null).map((c) => c.id), [1, 2])
+  assert.deepEqual(contractsFor(contracts, opts, null, 4).map((c) => c.id), [3])
+  assert.deepEqual(contractsFor(contracts, opts, 3, 4).map((c) => c.id), [1, 2])  // агентство главнее для договора
+  assert.deepEqual(contractsFor(contracts, opts, null, null), [])
+  assert.deepEqual(contractsFor(contracts, { ...opts, agency_counterparties: undefined }, 3, null), [])
+}
 
 // ── хендофф 27.10.2026: плоская таблица и группировка расчёта ──
 import { filterSide, flattenSide, groupCalc, precisionCells, sideKpi } from './agencyTerms.mjs'

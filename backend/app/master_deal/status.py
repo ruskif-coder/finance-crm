@@ -17,11 +17,11 @@ from typing import Optional
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-DRAFT, AGREE, WAIT_CLOSE, WAIT_1C, ISSUE, WAIT_CONTRACTOR, WAIT_SCANS, WAIT_PAY, ARCHIVE = STATUSES = (
-    "черновик", "согласование", "ждём закрытия", "ждём 1С", "выставление", "ждём контрагента", "ждём сканы",
-    "ждём оплату", "архив")
+DRAFT, AGREE, WAIT_CLOSE, WAIT_1C, ISSUE, WAIT_CONTRACTOR, WAIT_REDO, WAIT_SCANS, WAIT_PAY, ARCHIVE = STATUSES = (
+    "черновик", "согласование", "ждём закрытия", "ждём 1С", "выставление", "ждём контрагента",
+    "ждём перевыпуска", "ждём сканы", "ждём оплату", "архив")
 # В эти статусы двигает только система: подпись/оплата пришли сами, кнопки «перевести» нет (04.12.2026).
-SYSTEM = (DRAFT, AGREE, WAIT_CLOSE, WAIT_1C, WAIT_CONTRACTOR, WAIT_SCANS, WAIT_PAY, ARCHIVE)
+SYSTEM = (DRAFT, AGREE, WAIT_CLOSE, WAIT_1C, WAIT_CONTRACTOR, WAIT_REDO, WAIT_SCANS, WAIT_PAY, ARCHIVE)
 HIDDEN = (ARCHIVE,)                     # реестр по умолчанию не показывает
 PAPER = "бумага"
 
@@ -179,7 +179,7 @@ def paid_count(db: Session, m) -> tuple:
 def archive_if_ready(db: Session, m, user=None) -> bool:
     """Обе проверки закрыты — пакет уходит в архив сам (04.12.2026). Порядок не важен: оплата могла прийти раньше подписи.
     Сделки идут за пакетом: без этого статус «архив» оставлял их на «Оплате» (найдено 04.12.2026)."""
-    if m.status in (DRAFT, AGREE, WAIT_CLOSE, WAIT_1C, ISSUE, ARCHIVE):
+    if m.status in (DRAFT, AGREE, WAIT_CLOSE, WAIT_1C, ISSUE, WAIT_REDO, ARCHIVE):
         return False
     st = _issue().state(db, m)
     if not st["all_signed"] or not st["total"] or not all_paid(db, m):
@@ -284,6 +284,8 @@ def _todo_issue(db: Session, m) -> Optional[dict]:
         return _t(f"отправить клиенту в Диадок · {tail}", "аккаунт")
     if m.status == WAIT_PAY:
         return _t("ждём оплату", "финансы")
+    if m.status == WAIT_REDO:
+        return _t("часть документов аннулирована — нужен перевыпуск", "финансы", "bad")
     left = IS.unsigned(db, m)
     if not left:
         return _t("всё подписано — ждём оплату", "финансы")

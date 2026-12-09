@@ -23,6 +23,9 @@ def package():
             SELECT m.code FROM master_deals m
              WHERE EXISTS (SELECT 1 FROM master_deal_upds k WHERE k.master_deal_id = m.id)
                AND EXISTS (SELECT 1 FROM sales_annexes a WHERE a.master_deal_id = m.id AND a.no IS NOT NULL)
+               -- ДС уже ушёл отдельным конвертом — закрывающий его не дублирует; нужен пакет с неотправленным ДС.
+               AND EXISTS (SELECT 1 FROM sales_annexes a WHERE a.master_deal_id = m.id AND a.no IS NOT NULL
+                            AND coalesce(a.sign_state, '') NOT IN ('выставлен', 'подписан'))
              ORDER BY m.id DESC LIMIT 1""")).scalar()
         if not row:
             pytest.skip("на стенде нет пакета с ДС и комплектами")
@@ -43,7 +46,9 @@ def test_envelope_has_ds_and_kit_and_recipient(package):
     assert env["kind"] in (ES.KIND_PACKAGE, ES.KIND_START)
     assert env["recipient"].get("id"), "получатель — контрагент договора"
     kinds = {d["kind"] for d in env["docs"]}
-    assert ES.DOC_DS in kinds and ES.DOC_UPD in kinds
+    assert ES.DOC_DS in kinds
+    if not any("нет XML УПД" in e for e in env["errors"]):   # на стенде файлов 1С может не быть
+        assert ES.DOC_UPD in kinds
     if not any("XML УПД" in e for e in env["errors"]):     # на стенде файлы 1С могут отсутствовать на диске
         assert ES.DOC_INVOICE in kinds
     assert isinstance(env["ready"], bool) and isinstance(env["errors"], list)

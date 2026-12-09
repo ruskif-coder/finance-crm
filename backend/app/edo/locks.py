@@ -38,6 +38,25 @@ def locked(db: Session, doc):
     return row
 
 
+def sent_locked(db: Session, m):
+    """Пакет реально ушёл в ЭДО и там есть неаннулированные ДС/УПД — бухгалтеру редактировать нельзя."""
+    if db is None or m is None or getattr(m, "id", None) is None:
+        return None
+    rows = (db.query(EdoDocument).join(EdoMessage, EdoMessage.id == EdoDocument.message_id)
+            .filter(EdoMessage.master_deal_id == m.id, EdoMessage.state == S.MESSAGE_SENT)
+            .all())
+    return next((row for row in rows if row.state != S.DOC_ANNULLED), None)
+
+
+def kit_annulled(db: Session, k) -> bool:
+    """УПД этого комплекта уже аннулирован — его можно вернуть на переделку, не трогая соседние."""
+    if db is None or k is None:
+        return False
+    return bool(db.query(EdoDocument).join(EdoMessage, EdoMessage.id == EdoDocument.message_id)
+                .filter(EdoMessage.master_deal_id == k.master_deal_id, EdoDocument.upd_id == k.id,
+                        EdoDocument.state == S.DOC_ANNULLED).first())
+
+
 def package_locked(db: Session, m):
     """Живой конверт пакета, в котором есть хотя бы один не аннулированный документ."""
     if db is None or m is None or getattr(m, "id", None) is None:

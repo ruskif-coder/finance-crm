@@ -43,6 +43,13 @@ def test_ds_is_umbrella_and_both_entities_need_date():
     meta = {x["Key"]: x["Value"] for x in _meta(appendix)}
     assert meta["DocumentDate"] == "2026-11-01"
     assert meta["TotalSum"] == "1000.00" and meta["CurrencyCode"] == "643"
+    assert meta["ContractDocumentNumber"] == "РМ 30-11-2023" and meta["ContractDocumentDate"] == "2023-11-30"
+    agreement = {"kind": "ДС", "filename": "s.pdf", "markup": {"number": "8", "date": "2026-11-01",
+                 "document_kind": "дс", "amount": 1000, "contract_number": "РМ 30-11-2023",
+                 "contract_date": "2023-11-30"}}
+    assert _type_of(agreement) == "SupplementaryAgreement"
+    agreement_meta = {x["Key"]: x["Value"] for x in _meta(agreement)}
+    assert agreement_meta["ContractDocumentNumber"] == "РМ 30-11-2023" and agreement_meta["ContractDocumentDate"] == "2023-11-30"
     agreement = {"kind": "ДС", "filename": "s.pdf", "markup": {"number": "8", "date": "2026-11-01",
                  "document_kind": "дс", "amount": 1000, "contract_number": "РМ 30-11-2023",
                  "contract_date": "2023-11-30"}}
