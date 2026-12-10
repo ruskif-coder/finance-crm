@@ -3,6 +3,7 @@ import { card, btn, btnSm, inp, CAP, MONO, UI } from '@/components/salesTableKit
 import { detailText } from '@/lib/loadError'
 import { makeApi } from '@/lib/http'
 import { fmtFull } from '@/lib/salesFormat'
+import { fmtDateTime } from '@/lib/dates'
 
 const STATUS = {
   review: { label: 'На утверждении', cls: 'warn' },
@@ -73,6 +74,7 @@ export default function IncomingEdoNavy({ onCount }) {
   const [apiError, setApiError] = useState('')
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState('')
+  const [syncInfo, setSyncInfo] = useState(null)
 
   const selected = data.find(x => x.id === selectedId) || null
   const token = () => localStorage.getItem('token')
@@ -112,6 +114,10 @@ export default function IncomingEdoNavy({ onCount }) {
     setMonth(selected?.month || '')
     setReason('')
   }, [selectedId, selected])
+
+  useEffect(() => {
+    makeApi(token()).get('/incoming/sync-state').then(r => setSyncInfo(r.data)).catch(() => {})
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase()
@@ -154,11 +160,15 @@ export default function IncomingEdoNavy({ onCount }) {
 
   async function sync() {
     setBusy(true)
+    setSyncInfo(prev => ({ ...(prev || {}), running: true }))
     try {
       const res = await makeApi(token()).post('/incoming/sync')
+      const info = { ...(res.data || {}), at: new Date().toISOString(), running: false }
+      setSyncInfo(info)
       await load(true)
-      flash(`Диадок: импортировано ${res.data?.imported || 0}, пропущено ${res.data?.skipped || 0}`)
+      flash(`Диадок: импортировано ${info.imported || 0}, пропущено ${info.skipped || 0}`)
     } catch (e) {
+      setSyncInfo(prev => ({ ...(prev || {}), running: false, last_error: detailText(e, 'Сервер не ответил') }))
       flash('Синхронизация не прошла: ' + detailText(e, 'сервер не ответил'))
     } finally { setBusy(false) }
   }
@@ -192,6 +202,19 @@ export default function IncomingEdoNavy({ onCount }) {
       </div>
 
       {apiError && <div style={{ padding: '9px 12px', marginBottom: 12, borderRadius: 10, background: 'var(--danger-tint)', color: 'var(--danger-fg)', fontSize: 12 }}>{apiError}</div>}
+      {syncInfo && <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', padding: '8px 11px', marginBottom: 12, borderRadius: 9, background: syncInfo.last_error ? 'var(--danger-tint)' : 'var(--attn-tint)', color: syncInfo.last_error ? 'var(--danger-fg)' : 'var(--attn-fg)', fontSize: 11.5 }}>
+        {syncInfo.running
+          ? <><b>Синхронизация идёт…</b><span>Читаем события Диадока, это может занять несколько минут.</span></>
+          : syncInfo.last_error
+            ? <><b>Последняя синхронизация с ошибкой:</b><span>{syncInfo.last_error}</span></>
+            : <>
+              <b>Последняя синхронизация:</b>
+              <span>{fmtDateTime(syncInfo.at || syncInfo.last_run_at)}</span>
+              <span>· импортировано {syncInfo.imported ?? 0}, пропущено {syncInfo.skipped ?? 0}</span>
+              <span>· страниц {syncInfo.pages ?? 0}</span>
+              {syncInfo.has_more && <b>· прочитан лимит, нажмите «Проверить Диадок» ещё раз</b>}
+            </>}
+      </div>}
       {loading && <div style={{ padding: 24, color: 'var(--text-muted)', fontSize: 13 }}>Загружаем входящие из Диадока…</div>}
 
       <div style={{ display: 'grid', gridTemplateColumns: '520px minmax(0,1fr) 460px', gap: 20, alignItems: 'start' }}>

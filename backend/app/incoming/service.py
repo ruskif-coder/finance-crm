@@ -327,7 +327,7 @@ def sync_incoming(db: Session, *, user_id: Optional[int] = None,
     else:
         frm = datetime.now(timezone.utc) - timedelta(days=since_days)
         request["Filter"] = {"FromTimestamp": {"Ticks": int((frm - datetime(1, 1, 1, tzinfo=timezone.utc)).total_seconds() * 10_000_000)}}
-    seen_docs, imported, skipped, pages = 0, 0, 0, 0
+    seen_docs, imported, skipped, pages, has_more = 0, 0, 0, 0, False
     try:
         while pages < max_pages:
             raw = client._call("POST", "/V5/GetDocflowEvents",
@@ -387,12 +387,15 @@ def sync_incoming(db: Session, *, user_id: Optional[int] = None,
                 request["AfterIndexKey"] = state.after_index_key
             if not events or len(events) < page_size:
                 break
+            if pages >= max_pages:
+                has_more = True
+                break
         state.last_run_at = datetime.utcnow()
         state.last_error = None
         state.pages = pages
         db.flush()
         return {"events": seen_docs, "imported": imported, "skipped": skipped, "pages": pages,
-                "cursor": state.after_index_key}
+                "has_more": has_more, "cursor": state.after_index_key}
     except Exception as e:
         state.last_error = str(e)[:1000]
         db.flush()

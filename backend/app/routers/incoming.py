@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.incoming import service as svc
-from app.incoming.models import IncomingPackage
+from app.incoming.models import IncomingPackage, IncomingSyncState
 from app.models import User
 from app.permissions import require_permission
 
@@ -55,6 +55,17 @@ def incoming_count(db: Session = Depends(get_db),
     return {"total": sum(counts.values()), "by_status": counts,
             "review": counts.get("на утверждении", 0), "wait_invoice": counts.get("ждём счёт", 0),
             "group": counts.get("требует связки", 0), "error": counts.get("ошибка", 0)}
+
+
+@router.get("/sync-state")
+def incoming_sync_state(db: Session = Depends(get_db),
+                        current_user: User = Depends(require_permission("edo_incoming", "view"))):
+    row = db.query(IncomingSyncState).order_by(IncomingSyncState.last_run_at.desc().nullslast()).first()
+    if row is None:
+        return {"last_run_at": None, "last_error": None, "pages": 0, "has_cursor": False}
+    return {"last_run_at": row.last_run_at.isoformat() if row.last_run_at else None,
+            "last_error": row.last_error, "pages": row.pages or 0,
+            "has_cursor": bool(row.after_index_key)}
 
 
 @router.post("/sync")

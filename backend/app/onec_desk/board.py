@@ -214,6 +214,7 @@ def attention_ids(db: Session) -> set:
           JOIN master_deal_upds k ON k.master_deal_id = m.id
          WHERE (ed.state = 'отклонён'
                 OR (ed.state = 'аннулирован' AND ed.annul_initiator = 'контрагент'))
+           AND em.state <> 'удалён'
            AND m.status <> :archive
            AND ((m.status = ANY(:open) AND k.onec_state IS NULL)
                 OR k.onec_state IN (:returned, :done))
@@ -257,7 +258,8 @@ def _edo(db: Session, m, k) -> dict:
                             {"k": k.id}).first())
     st["counterparty_revoked"] = bool(db.execute(text("""SELECT 1 FROM edo_documents ed
         JOIN edo_messages em ON em.id = ed.message_id
-        WHERE em.master_deal_id = :m AND ed.state = 'аннулирован' AND ed.annul_initiator = 'контрагент'
+        WHERE em.master_deal_id = :m AND em.state <> 'удалён'
+          AND ed.state = 'аннулирован' AND ed.annul_initiator = 'контрагент'
         LIMIT 1"""), {"m": m.id}).first())
     return st
 
