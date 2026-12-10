@@ -202,15 +202,27 @@ def request(db: Session, m, k, kit: dict, n_kits: int, evs: list, cal: tuple, no
     return req
 
 
-def attention_count(db: Session) -> int:
-    """Сколько пакетов требуют внимания — для счётчика уведомлений в меню."""
-    return int(db.execute(text("""
-        SELECT count(DISTINCT em.master_deal_id)
+def attention_ids(db: Session) -> set:
+    """Пакеты, у которых есть отклонённый/аннулированный контрагентом документ и которые
+    реально попадают в выдачу бухгалтерии. Счётчик и блок «Требует внимания» обязаны
+    считаться по одному множеству, иначе бейдж горит над пустым списком."""
+    rows = db.execute(text("""
+        SELECT DISTINCT em.master_deal_id
           FROM edo_documents ed
           JOIN edo_messages em ON em.id = ed.message_id
-         WHERE ed.state = 'отклонён'
-            OR (ed.state = 'аннулирован' AND ed.annul_initiator = 'контрагент')
-    """)).scalar() or 0)
+          JOIN master_deals m ON m.id = em.master_deal_id
+          JOIN master_deal_upds k ON k.master_deal_id = m.id
+         WHERE (ed.state = 'отклонён'
+                OR (ed.state = 'аннулирован' AND ed.annul_initiator = 'контрагент'))
+           AND m.status <> :archive
+           AND ((m.status = ANY(:open) AND k.onec_state IS NULL)
+                OR k.onec_state IN (:returned, :done))
+    """), {"archive": ARCHIVE, "open": list(OPEN), "returned": RETURNED, "done": DONE}).scalars().all()
+    return set(rows)
+
+
+def attention_count(db: Session) -> int:
+    return len(attention_ids(db))
 
 
 def _channel(db: Session, m) -> Optional[str]:
@@ -266,6 +278,7 @@ def board(db: Session, now: Optional[datetime] = None, archive: bool = False) ->
     now = now or datetime.now(timezone.utc)
     st = CL.settings(db, now)
     cal = CL.sets(st["calendar"])
+    att_ids = attention_ids(db)
     if archive:       # «Загрузить архив» (владелец 12.11.2026): пакеты, закрытые оплатой и подписью, — только по кнопке
         rows = db.execute(text("""SELECT k.id FROM master_deal_upds k JOIN master_deals m ON m.id = k.master_deal_id
                                    WHERE m.status = :a"""), {"a": ARCHIVE}).scalars().all()
@@ -277,6 +290,10 @@ def board(db: Session, now: Optional[datetime] = None, archive: bool = False) ->
                                                    WHERE k.onec_state = :d AND m.status <> :a
                                                    ORDER BY k.onec_at DESC NULLS LAST LIMIT :n) x"""),
                           {"open": list(OPEN), "r": RETURNED, "d": DONE, "n": DONE_LIMIT, "a": ARCHIVE}).scalars().all()
+        if att_ids:   # «Требует внимания» не должно теряться за лимитом последних внесённых
+            extra = db.execute(text("""SELECT k.id FROM master_deal_upds k JOIN master_deals m ON m.id = k.master_deal_id
+                                        WHERE m.id = ANY(:ids)"""), {"ids": list(att_ids)}).scalars().all()
+            rows = list(dict.fromkeys([*rows, *extra]))
     kits = db.query(MasterDealUpd).filter(MasterDealUpd.id.in_(rows or [0])).all()
     evs = _events(db, [k.id for k in kits])
     by_master: dict = {}
@@ -300,8 +317,9 @@ def board(db: Session, now: Optional[datetime] = None, archive: bool = False) ->
         return {"requests": out}
     from app.onec_desk import upstream as UP
     up = UP.upstream(db, st["month"])     # «ещё не дошли» (09.11.2026) → прогноз «Ещё в пути» второй строкой плашки срока (хендофф 09.11)
-    attention = [r for r in out if (r.get("edo") or {}).get("stage") == "клиент отклонил"
-                 or (r.get("edo") or {}).get("counterparty_revoked")]
+    att_codes = {r[0] for r in db.execute(text("SELECT code FROM master_deals WHERE id = ANY(:ids)"),
+                                           {"ids": list(att_ids) or [0]}).all()}
+    attention = [r for r in out if r.get("master") in att_codes]
     return {"now": now.astimezone(R.MSK).isoformat(), "settings": st, "seller": seller, "requests": out,
             "attention": attention, "not_arrived": UP.not_arrived(up)}
 

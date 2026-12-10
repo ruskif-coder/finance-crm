@@ -67,3 +67,54 @@ def test_the_screen_is_told_whether_the_choice_was_made():
     from app.routers import sales_dashboard as sd
 
     assert '"weborama_pixel_decided"' in inspect.getsource(sd)
+
+
+# ── «не решено» не пускаем в DSP (владелец 10.12.2026) ────────────────────
+#
+# Виферон ZQ7QS7: креативы уехали в DSP 30.11 в 20:43, пиксель заказали 01.12 в 10:13 —
+# 14 креативов остались в сети без счётчика. Флаг `weborama_pixel = false` означал
+# одновременно «не нужен» и «ещё не спрашивали», и защита читала второе как первое.
+
+def test_dsp_refuses_when_the_pixel_decision_is_not_made():
+    from types import SimpleNamespace as NS
+
+    from app.dsp.provision import CREATIVE_OK, PLACEMENT_OK, _blocker
+
+    row = {
+        "creative": NS(erid="X", status=sorted(CREATIVE_OK)[0]),
+        "placement": NS(is_direct=False, status=sorted(PLACEMENT_OK)[0], weborama_pixel=None),
+        "publisher": NS(domain="site.ru"),
+        "target": NS(advertiser_url="https://site.ru/"),
+        "file": None,
+        "rule": {},
+    }
+    assert "не принято" in (_blocker(row, False, None, decided=False) or "")
+    assert "не принято" not in (_blocker(row, False, None, decided=True) or "")
+
+
+def test_pixel_setup_tells_whether_the_choice_was_made():
+    """`decided` приходит из `weborama_pixel_decided_at`, а не выводится из флага."""
+    from app.ad.build import pixel_setup
+    from app.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        undecided = db.execute(text(
+            "SELECT id FROM sales_deals WHERE NOT weborama_pixel "
+            "AND weborama_pixel_decided_at IS NULL LIMIT 1")).scalar()
+        decided = db.execute(text(
+            "SELECT id FROM sales_deals WHERE weborama_pixel_decided_at IS NOT NULL LIMIT 1")).scalar()
+    finally:
+        db.close()
+    if undecided:
+        db = SessionLocal()
+        try:
+            assert pixel_setup(db, undecided)["decided"] is False
+        finally:
+            db.close()
+    if decided:
+        db = SessionLocal()
+        try:
+            assert pixel_setup(db, decided)["decided"] is True
+        finally:
+            db.close()

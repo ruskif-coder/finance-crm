@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Article, Counterparty, Operation
 from app.receivables import _due_date, _term_days_for_counterparty, avg_pay_days_db, next_period_start
-from app.banks import BANKS
+from app.banks import service as bank_service
 
 PAID, PLAN_IN, PLAN_OUT = 'ОПЛАЧЕНО', 'ПЛАН ПОСТУПЛЕНИЙ', 'ПЛАН ОПЛАТ'
 BANK_ABBR = {'АльфаБанк': 'АБ', 'ОПТ Банк': 'ОПТ', 'Совкомбанк': 'СВК', 'Наличные': '₽'}
@@ -60,7 +60,7 @@ def duplicate_pairs(rows):
 
 
 def _accounts(db, today):
-    opening = {r.bank: float(r.opening_balance or 0) for r in db.execute(text('SELECT bank, opening_balance FROM bank_balances'))}
+    opening = bank_service.opening_by_bank(db)
     since = today - timedelta(days=365)
     agg = db.execute(text(
         "SELECT bank, coalesce(sum(income),0) i, coalesce(sum(expense),0) e, max(date) last, "
@@ -68,7 +68,7 @@ def _accounts(db, today):
         "FROM operations WHERE status = :paid GROUP BY bank"), {'paid': PAID, 's': since}).fetchall()
     by = {r.bank: r for r in agg}
     out = []
-    for bank in BANKS:
+    for bank in bank_service.bank_names(db):
         r = by.get(bank)
         out.append({'bank': bank, 'abbr': BANK_ABBR.get(bank, bank[:3].upper()),
                     'balance': opening.get(bank, 0) + (float(r.i) - float(r.e) if r else 0),
@@ -152,7 +152,7 @@ def build(db: Session, today: date) -> dict:
         if start is not None:
             p['usual'] = start + timedelta(days=avg)
             p['delay'] = (p['usual'] - p['due']).days
-    opening_total = sum(float(r.opening_balance or 0) for r in db.execute(text('SELECT opening_balance FROM bank_balances')))
+    opening_total = sum(bank_service.opening_by_bank(db).values())
     return {'today': today, 'accounts': accounts, 'balance_total': round(sum(a['balance'] for a in accounts), 2),
             'plans': plans, 'undated_out': undated, 'quality': _quality(db, today),
             'months': _months(db, today, opening_total)}

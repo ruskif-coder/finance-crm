@@ -106,7 +106,7 @@ def _rows(db: Session, camp: AdCampaign) -> list:
 
 
 def _blocker(row: dict, want_pixel: bool = True,
-             ext_tag: Optional[str] = None) -> Optional[str]:
+             ext_tag: Optional[str] = None, decided: bool = True) -> Optional[str]:
     """Почему этот креатив выгрузить НЕЛЬЗЯ. Пусто — можно.
 
     Причина возвращается текстом и доезжает до экрана: «не выгрузилось» без причины
@@ -137,6 +137,13 @@ def _blocker(row: dict, want_pixel: bool = True,
     # обнаруживается оно не нами. Отказ виден в плане выгрузки словами, а не молчанием.
     if not (c.erid or "").strip():
         return "нет ЕРИД — маркер не перенесён в креатив кампании"
+    # НЕ РЕШЕНО — НЕ ВЫГРУЖАЕМ (владелец 10.12.2026). `weborama_pixel = false` значит и «аккаунт
+    # сказал „не нужен“», и «вариант ещё не отжали». Раньше второе читалось как первое: РК
+    # Виферона (ZQ7QS7) уехала в DSP 30.11 в 20:43, пиксель заказали 01.12 в 10:13 — и 14
+    # креативов остались в сети без счётчика, потому что провижининг не переписывает заведённое.
+    if not decided:
+        return ("решение по пикселю Weborama не принято — уточните у аккаунта "
+                "(нужен / не нужен) и отметьте его в карточке РК")
     if want_pixel and not ext_tag and not p.weborama_pixel:
         return "нет пикселя Weborama — сначала «ПИКСЕЛЬ WR»"
     # Годится ли файл формату поверхности (HTML-архив / картинка тизера) — решает пакет DSP.
@@ -178,7 +185,7 @@ def plan(db: Session, camp: AdCampaign) -> dict:
     «завести N креативов?» и есть то, что отличает осознанное действие от случайного."""
     rows = _rows(db, camp)
     px = pixel_setup(db, camp.deal_id)
-    want_pixel, ext_tag = px["needed"], px["tag"]
+    want_pixel, ext_tag, decided = px["needed"], px["tag"], px.get("decided", True)
     label = ad_label(db, camp.deal_id)
     done = [r for r in rows if r["creative"].ms_creative_xxhash]
     nob = _without_blocks(db, camp, rows)
@@ -186,7 +193,7 @@ def plan(db: Session, camp: AdCampaign) -> dict:
     for r in rows:
         if r["creative"].ms_creative_xxhash:
             continue
-        why = (_blocker(r, want_pixel, ext_tag)
+        why = (_blocker(r, want_pixel, ext_tag, decided)
                or (NO_BLOCKS if r["creative"].id in nob else None)
                or (None if label else AD_LABEL_MISSING))
         if why:
@@ -276,7 +283,7 @@ def _provision(db: Session, camp: AdCampaign, c: MsClient) -> dict:
     from app.dsp.config import creative_script, teaser_icon_url, viewability_src
 
     px = pixel_setup(db, camp.deal_id)
-    want_pixel, ext_tag = px["needed"], px["tag"]
+    want_pixel, ext_tag, decided = px["needed"], px["tag"], px.get("decided", True)
     if want_pixel and px["mode"] == "external" and not ext_tag:
         raise DspProvisionError(
             "По РК заказан внешний пиксель Weborama, но тег не загружен — "
@@ -284,7 +291,7 @@ def _provision(db: Session, camp: AdCampaign, c: MsClient) -> dict:
     all_rows = _rows(db, camp)
     nob = _without_blocks(db, camp, all_rows)
     rows = [r for r in all_rows
-            if not r["creative"].ms_creative_xxhash and not _blocker(r, want_pixel, ext_tag)
+            if not r["creative"].ms_creative_xxhash and not _blocker(r, want_pixel, ext_tag, decided)
             and r["creative"].id not in nob]
     label = ad_label(db, camp.deal_id)
     if rows and not label:

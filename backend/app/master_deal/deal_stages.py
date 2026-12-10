@@ -16,7 +16,10 @@ from app.master_deal.status import AGREE, ARCHIVE, DRAFT, ISSUE, WAIT_1C, WAIT_C
 
 STAGE = {DRAFT: SS.DS_PREP, AGREE: SS.DS_AGREE, WAIT_1C: SS.CLOSING, ISSUE: SS.EDO,
          WAIT_CONTRACTOR: SS.PAY, WAIT_REDO: SS.PAY, WAIT_PAY: SS.PAY, WAIT_SCANS: SS.PAY, ARCHIVE: SS.ARCHIVE}
-OWNED = set(STAGE.values())          # стадии ДО, на которых сделкой управляет пакет
+OWNED = set(STAGE.values()) | {SS.RECON}
+# «Итоговая сверка» входит в OWNED: после ручного возврата на неё пакет всё ещё
+# управляет сделкой. 10.12.2026 RCM5TT/PKEDEH остались на сверке, когда пакет ушёл
+# в «ждём оплату», и дашборд показывал ожидание сверки у закрытых сделок.
 REASON = "мастер-сделка {code}: {status}"
 
 

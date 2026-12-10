@@ -117,11 +117,11 @@ def creative_wants(row: dict) -> dict:
     return {"link": cr.landing_link(web), "adomain": cr.landing_adomain(web)}
 
 
-def _skip_reason(row: dict, want_pixel: bool, ext_tag) -> Optional[str]:
+def _skip_reason(row: dict, want_pixel: bool, ext_tag, decided: bool = True) -> Optional[str]:
     """Почему строку НЕ трогаем — правило выгрузки (`provision._blocker`)."""
     from app.dsp import provision as P
     try:
-        return P._blocker(row, want_pixel, ext_tag)
+        return P._blocker(row, want_pixel, ext_tag, decided)
     except P.DspProvisionError as e:
         return str(e)
 
@@ -159,7 +159,7 @@ def plan(db: Session, camp, client=None) -> dict:
                 "notes": ["РК ещё не выгружена в DSP — сначала «В DSP»"]}
     c = client or MsClient()
     px = pixel_setup(db, camp.deal_id)
-    want_pixel, ext_tag = px["needed"], px["tag"]
+    want_pixel, ext_tag, decided = px["needed"], px["tag"], px.get("decided", True)
     all_rows = P._rows(db, camp)
     rows = [r for r in all_rows if (r["creative"].ms_creative_xxhash or "").strip()]
     items, notes, unchanged = [], [], 0
@@ -167,7 +167,7 @@ def plan(db: Session, camp, client=None) -> dict:
     for r in rows:
         cre, pub = r["creative"], r["publisher"]
         name = f"{cre.ms_title or cre.id} · {pub.name if pub else '?'}"
-        why = _skip_reason(r, want_pixel, ext_tag)
+        why = _skip_reason(r, want_pixel, ext_tag, decided)
         if why:
             notes.append(f"{name}: не трогаем — {why}")
             continue
@@ -294,7 +294,7 @@ def _apply_item(db: Session, camp, kind: str, ref: str, client=None) -> dict:
         if r is None:
             raise ValueError("креатив не найден у этой РК или не выгружен в DSP")
         px = pixel_setup(db, camp.deal_id)
-        why = _skip_reason(r, px["needed"], px["tag"])
+        why = _skip_reason(r, px["needed"], px["tag"], px.get("decided", True))
         if why:
             raise ValueError(f"не трогаем — {why}")
         xx = r["creative"].ms_creative_xxhash

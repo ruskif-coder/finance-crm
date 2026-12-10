@@ -12,6 +12,7 @@
 """
 import app.ad.models  # noqa: F401
 import app.agency_terms.models  # noqa: F401
+import app.banks.models  # noqa: F401
 import app.annex_tpl.models  # noqa: F401
 import app.legal.models  # noqa: F401
 import app.signers.models  # noqa: F401
@@ -22,6 +23,7 @@ import app.backlog_models  # noqa: F401
 import app.bugs.models  # noqa: F401
 import app.cabinet.models  # noqa: F401
 import app.diadoc_models  # noqa: F401
+import app.incoming.models  # noqa: F401
 import app.dsp.banner_check_models  # noqa: F401
 import app.creative_check.models  # noqa: F401
 import app.launch_prep.models  # noqa: F401

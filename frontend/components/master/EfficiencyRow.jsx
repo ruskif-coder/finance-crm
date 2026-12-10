@@ -7,7 +7,7 @@
  */
 import { CAP } from '@/components/master/kit'
 import { MONO } from '@/components/salesTableKit'
-import { pctComma, rub0 } from '@/lib/salesFormat'
+import { pctComma, rub0, rub2 } from '@/lib/salesFormat'
 
 const SMALL = { fontFamily: MONO, fontSize: 8.5, letterSpacing: '.06em', textTransform: 'uppercase', whiteSpace: 'nowrap' }
 
@@ -65,12 +65,18 @@ export default function EfficiencyRow({ eff }) {
         <Kpi label="Выручка до НДС" value={rub0(t.revenue)} hint="сумма ДС пакета" title="Сумма ДС пакета до НДС" />
         <Kpi label="СК постоплатой" value={t.sk_cost ? rub0(t.sk_cost) : '—'} fg={t.sk_cost ? undefined : 'var(--text-faint)'}
           hint={t.sk_amount && !t.sk_cost ? 'скидка в счёт — уже в выручке' : 'наш расход потом'} title="Скидка клиенту, которая уйдёт постоплатой" warn={skWarn} />
-        <Kpi label="Себестоимость" value={rub0(t.cost)} hint={t.estimated.length ? `по CPM площадок · ${t.estimated.join(', ')}` : 'введена на сверке'}
-          title={t.estimated.length ? 'Оценка: факт показов × CPM договора площадки' : 'Введена аккаунтом на итоговой сверке'} />
+        <Kpi label="Себестоимость" value={rub0(t.cost)} hint={t.estimated.length ? (t.cost_basis === 'goal_imp' ? 'goal_imp приоритезации × CPM площадок' : 'факт показов × CPM площадок') : 'введена на сверке'}
+          title={t.estimated.length ? (t.cost_basis === 'goal_imp' ? 'Оценка: показы, отданные площадкам (goal_imp) × CPM договора площадки' : 'Оценка: факт показов × CPM договора площадки') : 'Введена аккаунтом на итоговой сверке'} />
         <Kpi label="Прибыль" value={t.profit == null ? '—' : rub0(t.profit)} fg={tone} hint="выручка − СК − себестоимость" title="Выручка − СК постоплатой − себестоимость" />
         <Kpi label="Маржа" value={t.margin_pct == null ? '—' : pctComma(t.margin_pct)} fg={tone} hint="прибыль / ДС до СК"
           title={`Прибыль / сумма ДС до СК${t.gross !== t.revenue ? ` (${rub0(t.gross)}): скидка в счёт в базу маржи возвращается` : ''}`} />
       </div>
+      {!!t.cost_cpm && (
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 7, marginTop: -4, padding: '0 14px', fontFamily: MONO, fontSize: 10.5, color: 'var(--text-muted)' }}>
+          <span style={{ fontWeight: 700, color: 'var(--text-secondary)' }}>CPM закупки · {rub2(t.cost_cpm)} ₽</span>
+          <span>{t.cost_basis === 'goal_imp' ? 'по показам, отданным площадкам' : 'по факту показов'}</span>
+        </div>
+      )}
       {/* доп. СК нет — строки нет (владелец 12.11.2026): одни прочерки только отвлекают */}
       {!!eff.full?.extra && <FullRow f={eff.full} />}
       {warns.filter(w => w !== skWarn).map(w => (

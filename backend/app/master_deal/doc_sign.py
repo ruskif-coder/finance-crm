@@ -86,6 +86,9 @@ def view(db: Session, doc, channel: Optional[str] = None) -> dict:
         return {"state": None, "channel": None, "next": []}
     ch = doc.sign_channel or channel or _contract_channel(db, doc)
     nxt = [s for s in _allowed(doc, ch) if not (s == SIGNED and ch == PAPER)]
+    if ch == EDO:
+        # ЭДО-статус приходит из Диадока (source='ЭДО'); руками «подписан/отклонён» не отмечаем.
+        nxt = [s for s in nxt if s not in (SIGNED, REJECTED)]
     sent_at, sent_by = _last_sent(db, doc) if doc.sign_state in (SENT, SIGNED, REJECTED) else (None, None)
     return {"state": doc.sign_state, "channel": doc.sign_channel or ch, "next": nxt,
             "needs_scan": ch == PAPER and doc.sign_state == SENT, "sent_at": sent_at, "sent_by": sent_by}

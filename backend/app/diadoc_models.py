@@ -9,7 +9,8 @@ create_all() их не заводит сам по себе на пустой б�
 """
 
 from sqlalchemy import (Column, Integer, String, Float, Date, DateTime,
-                        ForeignKey, UniqueConstraint, func)
+                        ForeignKey, UniqueConstraint, func, Numeric, Text, text)
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 
 from app.database import Base
@@ -48,8 +49,25 @@ class DiadocDocument(Base):
     imported_at = Column(DateTime, server_default=func.now())
     imported_by = Column(Integer, ForeignKey("users.id"))
 
+    # Входящий реестр (2026-12-10): пакет, разбор и утверждение.
+    package_id = Column(Integer, ForeignKey("incoming_packages.id", ondelete="SET NULL"), index=True)
+    entity_id = Column(String(80))
+    source = Column(String(16), nullable=False, default="legacy", server_default="legacy")
+    document_kind = Column(String(16))
+    parse_status = Column(String(16), nullable=False, default="ожидает", server_default="ожидает")
+    parse_confidence = Column(Numeric(4, 3))
+    review_status = Column(String(16), nullable=False, default="ожидает", server_default="ожидает")
+    file_path = Column(Text)
+    raw_text = Column(Text)
+    metadata_json = Column("metadata", JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb"))
+    approved_at = Column(DateTime)
+    approved_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"))
+
     links = relationship("OperationDocument", back_populates="document",
                          cascade="all, delete-orphan")
+    package = relationship("IncomingPackage", back_populates="documents")
+    items = relationship("IncomingDocumentItem", back_populates="document",
+                         cascade="all, delete-orphan", order_by="IncomingDocumentItem.id")
 
 
 class OperationDocument(Base):
@@ -66,8 +84,14 @@ class OperationDocument(Base):
     # number_date | number | amount_window | manual
     match_rule = Column(String, nullable=False, default="manual")
     amount_mismatch = Column(Float)
+    role = Column(String(16))
 
     matched_by = Column(Integer, ForeignKey("users.id"))
     matched_at = Column(DateTime, server_default=func.now())
 
     document = relationship("DiadocDocument", back_populates="links")
+
+
+# Регистрируем классы входящего реестра при прямом импорте `app.diadoc_models`
+# (тесты и скрипты импортируют его без model_registry).
+from app.incoming.models import IncomingDocumentItem, IncomingPackage  # noqa: E402,F401

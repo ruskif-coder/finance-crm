@@ -6,7 +6,9 @@ from app.files_safe import existing_upload_path, remove_upload
 from app.database import get_db
 from app.xlsx_safe import xlsx_safe
 from app.banks import BANKS
+from app.banks import service as bank_service
 from app.models import OPERATION_STATUSES, Operation, Article, Counterparty, User
+from app.banks.models import Bank, BankAccount
 from app import own_company
 from app import ds_label
 from app.audit import log_action
@@ -87,8 +89,9 @@ def _operation_problem(op) -> str | None:
         return ("У оплаченной операции не указан банк: без него она не попадёт в остатки "
                 "и сводку ДДС.")
     bank = (getattr(op, "bank", None) or "").strip()
-    if bank and bank not in BANKS:
-        # «Альфа-Банк» с дефисом проходил, был виден в ДДС и выпадал из остатков (аудит 13.11.2026)
+    if bank and bank not in BANKS and not getattr(op, "bank_account_id", None):
+        # «Альфа-Банк» с дефисом проходил, был виден в ДДС и выпадал из остатков (аудит 13.11.2026).
+        # Новый банк без счёта по-прежнему не принимаем: он не попадёт в остатки.
         return f"Банк «{bank}» не из списка: {', '.join(BANKS)}. Иначе операция выпадет из остатков."
     return None
 
@@ -355,6 +358,7 @@ class OperationCreate(BaseModel):
     income: float = 0
     expense: float = 0
     bank: Optional[str] = None
+    bank_account_id: Optional[int] = None
     period: Optional[str] = None
     vat_rate: float = 0
     article_id: Optional[int] = None
@@ -555,6 +559,7 @@ def get_operations(
                 "income": op.income,
                 "expense": op.expense,
                 "bank": op.bank,
+                "bank_account_id": op.bank_account_id,
                 "period": op.period,
                 "vat_rate": op.vat_rate,
                 "vat_fact": op.vat_fact,
@@ -760,13 +765,19 @@ def create_operation(
     current_user: User = Depends(require_permission("operations", "create"))
 ):
     vat_fact = compute_vat_fact(op.income, op.expense, op.vat_rate)
+    try:
+        acc = bank_service.resolve_account(db, op.bank_account_id, op.bank, require=op.status == "ОПЛАЧЕНО")
+    except bank_service.BankError as e:
+        raise HTTPException(e.status, e.message)
+    bank_name = acc.bank.name if acc is not None else op.bank
 
     operation = Operation(
         date=op.date,
         status=op.status,
         income=op.income,
         expense=op.expense,
-        bank=op.bank,
+        bank=bank_name,
+        bank_account_id=acc.id if acc is not None else None,
         period=op.period,
         vat_rate=op.vat_rate,
         vat_fact=vat_fact,
@@ -840,6 +851,16 @@ def update_operation(
     # Только если он действительно прислан — иначе проверка затёрла бы чужую ссылку.
     if "document_link" in data:
         operation.document_link = _validate_link(op.document_link)
+
+    try:
+        acc = bank_service.resolve_account(db, operation.bank_account_id, operation.bank,
+                                           require=operation.status == "ОПЛАЧЕНО")
+    except bank_service.BankError as e:
+        raise HTTPException(e.status, e.message)
+    if acc is not None:
+        operation.bank_account_id, operation.bank = acc.id, acc.bank.name
+    elif operation.status == "ОПЛАЧЕНО":
+        operation.bank_account_id = None
 
     # Пересчёт суммы НДС при сохранении. vat_fact не входит в OperationCreate,
     # поэтому цикл setattr выше его не трогает — без этого блока сумма НДС
@@ -928,6 +949,7 @@ class OperationBulkUpdate(BaseModel):
     status: Optional[str] = None
     date: Optional[_Date] = None
     bank: Optional[str] = None
+    bank_account_id: Optional[int] = None
     article_id: Optional[int] = None
     counterparty_id: Optional[int] = None
     period: Optional[str] = None
@@ -968,6 +990,15 @@ def bulk_update_operations(
         # что и при создании/одиночном редактировании операции (см. выше).
         if 'vat_rate' in fields:
             operation.vat_fact = compute_vat_fact(operation.income, operation.expense, operation.vat_rate)
+        if 'bank' in fields or 'bank_account_id' in fields:
+            try:
+                acc = bank_service.resolve_account(db, operation.bank_account_id, operation.bank,
+                                                   require=operation.status == "ОПЛАЧЕНО")
+            except bank_service.BankError as e:
+                db.rollback()
+                raise HTTPException(e.status, e.message)
+            if acc is not None:
+                operation.bank_account_id, operation.bank = acc.id, acc.bank.name
         # Те же инварианты, что и у одиночной правки. Массовая правка их не проверяла
         # вовсе, то есть строгий путь (PUT) отказывал, а быстрый (выделить сто строк и
         # поменять статус) — пропускал. Отказ адресный: без номера операции человек,
@@ -1444,7 +1475,8 @@ async def download_import_template(
     # НДС — список ставок должен совпадать с VAT_OPTIONS на фронте (frontend/pages/finance/operations.js).
     vat_options = [0, 5, 7, 10, 20, 22]
     status_dv = _strict_list_dv('"ОПЛАЧЕНО,ПЛАН ОПЛАТ,ПЛАН ПОСТУПЛЕНИЙ"')
-    bank_dv = _strict_list_dv('"АльфаБанк,ОПТ Банк,Совкомбанк,Наличные"')
+    bank_names = bank_service.bank_names(db)
+    bank_dv = _strict_list_dv('"' + ",".join(bank_names) + '"')
     vat_dv = _strict_list_dv('"' + ','.join(str(v) for v in vat_options) + '"')
     ws.add_data_validation(status_dv)
     ws.add_data_validation(bank_dv)
@@ -1481,7 +1513,7 @@ async def download_import_template(
         ("Дата", "Дата документа (оплаты), формат ДД.ММ.ГГГГ. У планов (ПЛАН ОПЛАТ / ПЛАН ПОСТУПЛЕНИЙ) остаётся пустой: у них только период."),
         ("Статус", "Один из: ОПЛАЧЕНО / ПЛАН ОПЛАТ / ПЛАН ПОСТУПЛЕНИЙ (выбирается из выпадающего списка)."),
         ("Поступления / Списания", "Сумма по операции. Заполняется только одно из полей в зависимости от типа операции."),
-        ("Банк", "Один из: АльфаБанк / ОПТ Банк / Совкомбанк / Наличные (выпадающий список)."),
+        ("Банк", "Один из: " + " / ".join(bank_names) + " (выпадающий список)."),
         ("Период", "Период, к которому относится операция, например: Январь 2026 или 1 квартал 2026."),
         ("НДС", "Ставка НДС в процентах — строго из выпадающего списка: 0 / 5 / 7 / 10 / 20 / 22. Свободный ввод заблокирован. Сумма НДС вычисляется автоматически — отдельную колонку заполнять не нужно."),
         ("Статья", "Название статьи ДДС — строго из выпадающего списка текущего справочника статей. Свободный ввод заблокирован. Если нужной статьи нет в списке — добавьте её в Настройки → Справочники → Статьи и заново скачайте шаблон."),
@@ -1577,13 +1609,18 @@ async def import_excel(
     for n, row in enumerate(rows, start=1):
         article = _get_or_create_article(db, row['article'])
         counterparty = _get_or_create_counterparty(db, row['counterparty'], row.get('inn'))
-
+        try:
+            acc = bank_service.resolve_account(db, None, row['bank'], require=row['status'] == "ОПЛАЧЕНО")
+        except bank_service.BankError as e:
+            problems.append(f"строка {n}: {e.message}")
+            continue
         op = Operation(
             date=row['date'],
             status=row['status'],
             income=row['income'],
             expense=row['expense'],
-            bank=row['bank'],
+            bank=acc.bank.name if acc is not None else row['bank'],
+            bank_account_id=acc.id if acc is not None else None,
             period=row['period'],
             vat_rate=row['vat_rate'],
             vat_fact=row['vat_fact'],
@@ -1911,12 +1948,18 @@ async def import_apply(
         if row['status'] == 'new':
             article = _get_or_create_article(db, data['article'], new_articles)
             counterparty = _get_or_create_counterparty(db, data['counterparty'], data.get('inn'))
+            try:
+                acc = bank_service.resolve_account(db, None, data['bank'], require=data['status'] == "ОПЛАЧЕНО")
+            except bank_service.BankError as e:
+                problems.append(f"строка {n}: {e.message}")
+                continue
             op = Operation(
                 date=data['date'],
                 status=data['status'],
                 income=data['income'],
                 expense=data['expense'],
-                bank=data['bank'],
+                bank=acc.bank.name if acc is not None else data['bank'],
+                bank_account_id=acc.id if acc is not None else None,
                 period=data['period'],
                 vat_rate=data['vat_rate'],
                 vat_fact=data['vat_fact'],
@@ -2086,6 +2129,185 @@ def _payment_purpose(op) -> str:
 class AlfaExportRequest(BaseModel):
     ids: List[int]       # id операций для выгрузки
     bank: str            # наш банк-плательщик (напр. "АльфаБанк")
+
+class Export1CRequest(BaseModel):
+    ids: List[int]
+    bank_account_id: int
+    payment_date: Optional[_Date] = None
+
+
+class Preview1CRequest(BaseModel):
+    ids: List[int]
+
+
+def _one_c_rows(db: Session, ids: List[int]) -> List[dict]:
+    """Что можно выгрузить в 1С, а что требует ручной загрузки документов."""
+    from app.diadoc_models import DiadocDocument, OperationDocument
+
+    ops_by_id = {o.id: o for o in db.query(Operation).filter(Operation.id.in_(ids)).all()}
+    out = []
+    for op_id in ids:
+        op = ops_by_id.get(op_id)
+        if op is None:
+            continue
+        cp = op.counterparty
+        docs = (db.query(DiadocDocument)
+                .join(OperationDocument, OperationDocument.document_id == DiadocDocument.id)
+                .filter(OperationDocument.operation_id == op.id)
+                .order_by(DiadocDocument.id).all())
+        doc_rows = [{"kind": d.document_kind or d.doc_type, "number": d.number, "date": d.doc_date.isoformat() if d.doc_date else None,
+                     "parse_status": d.parse_status, "file_name": d.file_name, "link": d.link} for d in docs]
+        invoice_docs = [d for d in docs if (d.document_kind or d.doc_type or "").lower() in ("счёт", "счет")]
+        parsed = next((d for d in invoice_docs if d.parse_status == "ok" and d.number and d.doc_date), None)
+        missing = []
+        if op.status == "ОПЛАЧЕНО":
+            missing.append("уже оплачено")
+        if not op.expense or op.expense <= 0:
+            missing.append("нет суммы")
+        if cp is None:
+            missing.append("нет контрагента")
+        elif not any(b.bik and b.rs for b in (cp.bank_accounts or [])):
+            missing.append("нет банка получателя")
+        if parsed is None:
+            reason = "счёт не разобран — загрузите документ вручную"
+            if invoice_docs:
+                reason = "в счёте не хватает данных — проверьте разбор"
+            missing.append(reason)
+        out.append({
+            "id": op.id, "date": op.date.isoformat() if op.date else None,
+            "counterparty": cp.name if cp else None, "inn": cp.inn if cp else None,
+            "amount": float(op.expense or 0), "status": op.status,
+            "invoice": parsed.number if parsed else (invoice_docs[0].number if invoice_docs else op.invoice),
+            "invoice_date": (parsed.doc_date.isoformat() if parsed else (invoice_docs[0].doc_date.isoformat() if invoice_docs and invoice_docs[0].doc_date else None)),
+            "ready": not missing, "missing": missing, "documents": doc_rows,
+        })
+    return out
+
+
+@router.post("/export/1c/preview")
+def preview_1c(payload: Preview1CRequest, db: Session = Depends(get_db),
+               current_user: User = Depends(require_permission("operations", "view"))):
+    if not payload.ids:
+        raise HTTPException(400, "Не выбраны операции")
+    rows = _one_c_rows(db, payload.ids)
+    return {"items": rows, "ready": sum(1 for r in rows if r["ready"]),
+            "manual": sum(1 for r in rows if not r["ready"]),
+            "ready_amount": round(sum(r["amount"] for r in rows if r["ready"]), 2)}
+
+
+@router.post("/export/1c")
+def export_1c(
+    payload: Export1CRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission("operations", "view")),
+):
+    """Платёжный реестр в стандартном 1С `1CClientBankExchange`.
+
+    Плательщик — выбранный счёт из `bank_accounts` (не банк строкой): у одного
+    банка бывает несколько счетов. Получатель — первый банковский счёт контрагента.
+    """
+    from sqlalchemy import text as _text
+
+    if not payload.ids:
+        raise HTTPException(400, "Не выбраны операции")
+    acc = db.get(BankAccount, payload.bank_account_id)
+    if acc is None or not acc.is_active or not acc.export_payments:
+        raise HTTPException(400, "Выберите активный расчётный счёт для выгрузки")
+    if (acc.currency or "RUB") != "RUB":
+        raise HTTPException(400, "Для 1С-выгрузки нужен рублёвый счёт")
+    if not acc.rs or not acc.bik:
+        raise HTTPException(400, "У выбранного счёта не заполнены р/с и БИК")
+    bank = db.get(Bank, acc.bank_id)
+    own = db.get(Counterparty, acc.own_company_id) if acc.own_company_id else None
+    if own is None:
+        own = db.query(Counterparty).filter(Counterparty.is_own_company.is_(True)).first()
+    if own is None or not own.inn:
+        raise HTTPException(400, "У счёта не указано юрлицо/ИНН плательщика")
+
+    ops_by_id = {o.id: o for o in db.query(Operation).filter(Operation.id.in_(payload.ids)).all()}
+    ops = [ops_by_id[i] for i in payload.ids if i in ops_by_id]
+    if not ops:
+        raise HTTPException(404, "Операции не найдены")
+
+    bad = [r for r in _one_c_rows(db, payload.ids) if not r["ready"]]
+    if bad:
+        raise HTTPException(400, "; ".join(f"#{r['id']}: {', '.join(r['missing'])}" for r in bad))
+
+    errors, prepared = [], []
+    for op in ops:
+        if not op.expense or op.expense <= 0:
+            errors.append(f"#{op.id}: не расход")
+            continue
+        if op.status == "ОПЛАЧЕНО":
+            errors.append(f"#{op.id}: уже оплачено")
+            continue
+        cp = op.counterparty
+        if cp is None:
+            errors.append(f"#{op.id}: не указан контрагент")
+            continue
+        ba = next((b for b in (cp.bank_accounts or []) if b.bik and b.rs), None)
+        if ba is None:
+            errors.append(f"#{op.id} ({cp.name}): нет банка получателя")
+            continue
+        prepared.append((op, cp, ba))
+    if errors:
+        raise HTTPException(400, "; ".join(errors))
+
+    db.execute(_text(
+        "INSERT INTO company_settings (key, value) VALUES ('payment_number_last', '0') "
+        "ON CONFLICT (key) DO NOTHING"))
+    num_row = db.execute(_text(
+        "SELECT value FROM company_settings WHERE key = 'payment_number_last' FOR UPDATE"
+    )).fetchone()
+    next_num = int(num_row.value if num_row else 0) + 1
+    pay_date = payload.payment_date or date.today()
+
+    blocks = []
+    for op, cp, ba in prepared:
+        block = _alfa_document([
+            ("Номер", next_num),
+            ("Дата", pay_date.strftime("%d.%m.%Y")),
+            ("Сумма", f"{op.expense:.2f}"),
+            ("ПлательщикСчет", acc.rs),
+            ("Плательщик", f"ИНН {own.inn} {own.name}"),
+            ("ПлательщикИНН", own.inn),
+            ("ПлательщикКПП", own.kpp or "0"),
+            ("Плательщик1", own.name),
+            ("ПлательщикБанк1", acc.bank_full_name or (bank.name if bank else "")),
+            ("ПлательщикБанк2", acc.bank_city or ""),
+            ("ПлательщикБИК", acc.bik),
+            ("ПлательщикКорсчет", acc.ks or ""),
+            ("ПолучательСчет", ba.rs),
+            ("Получатель", cp.name),
+            ("ПолучательИНН", cp.inn or "0"),
+            ("ПолучательКПП", cp.kpp or "0"),
+            ("Получатель1", cp.name),
+            ("ПолучательБанк1", ba.bank_name or ""),
+            ("ПолучательБанк2", ba.bank_city or ""),
+            ("ПолучательБИК", ba.bik),
+            ("ПолучательКорсчет", ba.ks or ""),
+            ("ВидПлатежа", ""),
+            ("Очередность", "5"),
+            ("Код", "0"),
+            ("НазначениеПлатежа", _payment_purpose(op)),
+        ])
+        blocks.append(block)
+        next_num += 1
+
+    content = "1CClientBankExchange\n\n" + "\n\n".join(blocks) + "\n\nКонецФайла"
+    payload_bytes = _cp1251_text(content).encode("cp1251")
+    actual_next = next_num - 1
+    db.execute(_text("UPDATE company_settings SET value = :v WHERE key = 'payment_number_last'"),
+               {"v": str(actual_next)})
+    db.commit()
+    log_action(db, current_user, "export_1c", entity_type="operation", entity_id=None,
+               details=f"1С TXT: {len(blocks)} платёжек, счёт {acc.id}")
+    return StreamingResponse(
+        io.BytesIO(payload_bytes),
+        media_type="text/plain; charset=windows-1251",
+        headers={"Content-Disposition": f'attachment; filename="1c_payments_{pay_date.isoformat()}.txt"'},
+    )
+
 
 @router.post("/export/alfa")
 def export_to_alfa(

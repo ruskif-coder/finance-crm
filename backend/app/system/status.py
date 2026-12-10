@@ -60,6 +60,7 @@ PATH_COLUMNS = [
     ("creative_check", "file_path"),
     ("master_deal_files", "path"),
     ("edo_attachments", "path"),               # доп. документы ЭДО (04.12.2026)
+    ("diadoc_documents", "file_path"),          # входящие счета/УПД (10.12.2026)
     ("bug_report_file", "rel_path"),
     ("publisher_request_file", "path"),     # вложения переписки сверки (2026-10-26)
 ]

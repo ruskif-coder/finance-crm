@@ -1,5 +1,5 @@
 import MonthInput from '@/components/MonthInput'
-import { useState, useEffect, useLayoutEffect, useRef, Fragment } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, Fragment, useMemo } from 'react'
 import Head from 'next/head'
 import { useRouter } from 'next/router'
 import { pageAccess } from '@/lib/pageGuard'
@@ -8,6 +8,11 @@ import { MONO, UI, MultiDrop, IconBtn, LoadError, NoAccessScreen, PortalPopover,
 import dynamic from 'next/dynamic'
 import useIsMobile from '@/components/mobile/useIsMobile'
 const OperationsMobile = dynamic(() => import('@/components/mobile/OperationsMobile'), { ssr: false, loading: () => <div style={{ padding: 24 }} /> })
+// Входящие ЭДО грузятся отдельным чанком только при переходе на вкладку.
+const IncomingEdoLazy = dynamic(() => import('@/components/IncomingEdoNavy'), {
+  ssr: false,
+  loading: () => <div style={{ padding: 28, color: 'var(--text-muted)', fontSize: 13 }}>Загружаем входящие документы…</div>
+})
 import { PeriodSelect } from '@/components/PeriodSelect'
 import { makeApi as api } from '@/lib/http'
 import { getPermissions } from '@/lib/auth'
@@ -17,9 +22,11 @@ import { nowTime, fileStamp, todayMsk, monthEnd } from '@/lib/dates'
 import { sanMoney, moneyNum } from '@/lib/money'
 import { requiredKeys, missingFields, isBlank } from '@/lib/opRequirements'
 import useRefreshOnReturn from '@/lib/useRefreshOnReturn'
+import useBanks, { flattenAccounts } from '@/lib/useBanks'
 import { ChainMark, ChainPanel, ForceDeleteDialog } from '@/components/operations/OperationChain'
 import PayPlanSummary, { DupTag, FilterChip } from '@/components/operations/PayPlanSummary'
 import OperationPanelHost from '@/components/operations/OperationPanelHost'
+import OneCExportModal from '@/components/operations/OneCExportModal'
 import { IssueMark } from '@/components/operations/OperationIssues'
 import OpsSummary, { QUICK_LABEL } from '@/components/operations/OpsSummary'
 import { RegistryFooter } from '@/components/accounts/mpRegistry/controls'
@@ -30,7 +37,6 @@ import CreditLines from '@/components/settings/CreditLines'   // третья в
 import { useDialogs } from '@/components/dialogs'
 
 const STATUSES = ['ОПЛАЧЕНО', 'ПЛАН ОПЛАТ', 'ПЛАН ПОСТУПЛЕНИЙ']
-const BANKS = ['АльфаБанк', 'ОПТ Банк', 'Совкомбанк', 'Наличные']
 const BANK_COLOR = { 'АльфаБанк': 'var(--bank-alfa)', 'ОПТ Банк': 'var(--bank-opt)', 'Совкомбанк': 'var(--bank-sovkom)', 'Наличные': 'var(--bank-cash)' }
 const VAT_OPTIONS = [0, 5, 7, 10, 20, 22]
 const PAGE_SIZES = [100, 300, 500]          // хендофф «Операции · NAVY»: по умолчанию 100
@@ -59,7 +65,7 @@ const fmtDate = (d) => { if (!d) return ''; const [y, m, dd] = String(d).slice(0
 // Статус не выбирается заранее (владелец 27.11.2026: «при создании новой операции по умолчанию статус не выбран»):
 // пока его нет, форма показывает «статус» и красит поле контуром, а остальные обязательные появляются по выбору —
 // какие именно, решает `lib/opRequirements` (одно правило на подсветку и на проверку сохранения).
-const emptyForm = () => ({ date: '', status: '', income: '', expense: '', bank: '', period: '', vat_rate: 0, article_id: '', counterparty_id: '', ds_num: '', invoice: '', invoice_date: '', description: '', document_link: '' })
+const emptyForm = () => ({ date: '', status: '', income: '', expense: '', bank: '', bank_account_id: '', period: '', vat_rate: 0, article_id: '', counterparty_id: '', ds_num: '', invoice: '', invoice_date: '', description: '', document_link: '' })
 
 
 const CARD = { background: 'var(--bg-card)', border: '1px solid var(--border-card)', borderRadius: 18, boxShadow: 'var(--shadow-card)' }
@@ -201,7 +207,7 @@ const Cell = ({ label, opt, accent, children }) => (
 // рамку того же элемента, что видит человек, и не зависел от порядка селектов на странице.
 const Field = ({ k, children }) => <span data-op-field={k} style={{ display: 'block' }}>{children}</span>
 
-function OpFields({ f, set, articles, counterparties, accent, mode = 'edit',
+function OpFields({ f, set, articles, counterparties, accent, mode = 'edit', bankAccounts = [],
                     files = [], onAttach, onRemoveFile, busyFiles }) {
   const artOpts = articles.map(a => ({ value: a.id, label: a.name }))
   const cpOpts = counterparties.map(c => ({ value: c.id, label: c.name }))
@@ -247,7 +253,15 @@ function OpFields({ f, set, articles, counterparties, accent, mode = 'edit',
         <Cell label="Дата" opt accent={accent}><Field k="date">{<input type="date" value={f.date} onChange={e => set({ date: e.target.value })} style={{ ...inp, ...(accent === 'warn' ? { border: '1px solid var(--dot-current-dz)' } : null), ...(warn('date') || null) }} />}</Field></Cell>
         <Cell label="Поступление"><input inputMode="decimal" value={f.income ?? ''} onChange={e => set({ income: sanMoney(e.target.value) })} placeholder="0 ₽" style={{ ...inp, fontFamily: MONO }} /></Cell>
         <Cell label="Списание"><input inputMode="decimal" value={f.expense ?? ''} onChange={e => set({ expense: sanMoney(e.target.value) })} placeholder="0 ₽" style={{ ...inp, fontFamily: MONO }} /></Cell>
-        <Cell label="Банк" opt accent={accent}><Field k="bank">{sel(f.bank, v => set({ bank: v }), BANKS.map(b => ({ value: b, label: b })), 'не указан', warn('bank'))}</Field></Cell>
+        <Cell label="Банк · счёт" opt accent={accent}><Field k="bank">
+          <select value={f.bank_account_id || ''} onChange={e => {
+            const a = bankAccounts.find(x => String(x.id) === e.target.value)
+            set({ bank_account_id: a ? a.id : '', bank: a ? a.bank : (e.target.value ? f.bank : '') })
+          }} style={{ ...inp, ...(warn('bank') || null) }}>
+            <option value="">{f.bank ? `${f.bank} · счёт не указан` : 'не указан'}</option>
+            {bankAccounts.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
+          </select>
+        </Field></Cell>
         <Cell label="Период"><Field k="period"><PeriodSelect dense invalid={!!warn('period')} value={f.period} onChange={v => set({ period: v })} /></Field></Cell>
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6,1fr)', gap: 14 }}>
@@ -366,12 +380,14 @@ export default function Operations2() {
   // функционал целиком тот же). В адресе — чтобы обновление страницы не сбрасывало вкладку.
   const payPlan = router.query.tab === 'plan'
   const creditTab = router.query.tab === 'credit'   // настройка кредитных линий (владелец 10.11.2026: «3 вкладкой в операциях»)
+  const inboxTab = router.query.tab === 'inbox'     // входящие ЭДО: отдельный чанк, грузится только при переходе
   const [perms, setPerms] = useState({})
   const canEdit = can(perms, 'operations', 'edit')
   // Кнопки — по тому праву, которое спросит сервер (аудит 23.09.2026, 6.L1): создание и
   // удаление гейтились правом правки, и человек без них видел кнопки, отвечавшие 403.
   const canCreate = can(perms, 'operations', 'create')
   const canDelete = can(perms, 'operations', 'delete')
+  const canIncoming = can(perms, 'edo_incoming', 'view')
   const canImport = can(perms, 'import')
   const canCredit = can(perms, 'settings_balances')   // право кредитных линий — то же, что у стартовых остатков
   const isMobile = useIsMobile()
@@ -402,14 +418,21 @@ export default function Operations2() {
   const [createOpen, setCreateOpen] = useState(false)
   const [createForm, setCreateForm] = useState(emptyForm())
   const [editing, setEditing] = useState(null)        // { id, ...form }
+  const { banks: bankList } = useBanks()
+  const bankAccounts = useMemo(() => flattenAccounts(bankList), [bankList])
+  const bankNames = useMemo(() => bankList.map(b => b.name), [bankList])
+  const bankColorOf = (name) => bankList.find(b => b.name === name)?.color || BANK_COLOR[name] || 'var(--text-faint)'
   const [sel, setSel] = useState({})                  // { id: true }
+  const [oneCOpen, setOneCOpen] = useState(false)
   // Сводка плана оплат и выбранный в ней блок (хендофф 02.11.2026): блок несёт ids своих строк — таблица
   // показывает ровно их. Один активный фильтр; смена вкладки его снимает.
   const [planSum, setPlanSum] = useState(null)
   const [planF, setPlanF] = useState(null)
+  const [inboxNew, setInboxNew] = useState(null)
+  const [widgetsHidden, setWidgetsHidden] = useState(false)
   const setTab = (t) => {
     setSel({}); setPage(0); setPlanF(null)
-    router.replace({ pathname: router.pathname, query: t === 'plan' || t === 'credit' ? { tab: t } : {} }, undefined, { shallow: true })
+    router.replace({ pathname: router.pathname, query: t === 'plan' || t === 'credit' || t === 'inbox' ? { tab: t } : {} }, undefined, { shallow: true })
   }
   const [bulk, setBulk] = useState({ status: '', date: '', period: '', bank: '', vat_rate: '', article_id: '', counterparty_id: '' })
   const [editFiles, setEditFiles] = useState([])   // сканы открытой на правку операции
@@ -485,6 +508,7 @@ export default function Operations2() {
   // список старого (аудит 23.09.2026, 6.M4).
   const latest = useLatest()
   const loadOps = async ({ quiet = false } = {}) => {
+    if (!router.isReady || inboxTab) return   // до готовности query вкладка ещё неизвестна; входящие не тянут реестр
     const fresh = latest()
     // Фоновая перечитка — тихая: «Загрузка…» вместо таблицы сбрасывала прокрутку и
     // раскрытые строки (аудит, 6.M6).
@@ -534,7 +558,24 @@ export default function Operations2() {
       if (page !== 0) { setPage(0); return }      // загрузку сделает прогон с page = 0
     }
     loadOps()
-  }, [page, pageSize, sortCol, sortDir, filtersKey, focusOp, payPlan])
+  }, [page, pageSize, sortCol, sortDir, filtersKey, focusOp, payPlan, inboxTab, router.isReady])
+
+  useEffect(() => {
+    if (!inboxTab || !can(perms, 'edo_incoming', 'view') || !tok()) return
+    api(tok()).get('/incoming/count').then(r => setInboxNew(r.data?.review ?? 0)).catch(() => {})
+  }, [inboxTab, perms])
+
+  useEffect(() => {
+    try { setWidgetsHidden(localStorage.getItem('ops_widgets_hidden') === '1') } catch (e) { /* нет настройки */ }
+  }, [])
+
+  const toggleWidgets = () => {
+    setWidgetsHidden(v => {
+      const next = !v
+      try { localStorage.setItem('ops_widgets_hidden', next ? '1' : '0') } catch (e) { /* приватный режим */ }
+      return next
+    })
+  }
 
   // Тип операции фильтрует сервер (op_type), строки приходят уже отобранными.
   const rows = ops
@@ -554,7 +595,7 @@ export default function Operations2() {
   // pydantic (Optional[int]/Optional[date]) отвергает '' → 422 «ошибка сохранения».
   const cleanOp = (f) => ({
     date: f.date || null, status: f.status, income: moneyNum(f.income), expense: moneyNum(f.expense),
-    bank: f.bank || null, period: f.period || null, vat_rate: +f.vat_rate || 0,
+    bank: f.bank || null, bank_account_id: f.bank_account_id ? +f.bank_account_id : null, period: f.period || null, vat_rate: +f.vat_rate || 0,
     article_id: f.article_id ? +f.article_id : null, counterparty_id: f.counterparty_id ? +f.counterparty_id : null,
     ds_num: f.ds_num || '', invoice: f.invoice || '', invoice_date: f.invoice_date || null,
     description: f.description || '', document_link: f.document_link || '',
@@ -602,7 +643,7 @@ export default function Operations2() {
   // строка уже перед глазами, а прыжок к форме наверху таблицы терял место в списке.
   const openEdit = (op) => {
     setEditFiles([]); loadOpFiles(op.id)
-    setEditing({ id: op.id, date: op.date || '', status: op.status || 'ОПЛАЧЕНО', income: op.income || '', expense: op.expense || '', bank: op.bank || '', period: op.period || '', vat_rate: op.vat_rate || 0, article_id: op.article_id || '', counterparty_id: op.counterparty_id || '', ds_num: op.ds_num || '', invoice: op.invoice || '', invoice_date: op.invoice_date || '', description: op.description || '', document_link: op.document_link || '' })
+    setEditing({ id: op.id, date: op.date || '', status: op.status || 'ОПЛАЧЕНО', income: op.income || '', expense: op.expense || '', bank: op.bank || '', bank_account_id: op.bank_account_id || '', period: op.period || '', vat_rate: op.vat_rate || 0, article_id: op.article_id || '', counterparty_id: op.counterparty_id || '', ds_num: op.ds_num || '', invoice: op.invoice || '', invoice_date: op.invoice_date || '', description: op.description || '', document_link: op.document_link || '' })
   }
   const saveEdit = async () => {
     setSaving(true)
@@ -650,7 +691,8 @@ export default function Operations2() {
   // копируемой — пользователь правит и подтверждает (POST на «Добавить операцию»).
   const dupOp = (op) => {
     setEditing(null)
-    setCreateForm({ date: op.date || '', status: op.status || 'ОПЛАЧЕНО', income: op.income || '', expense: op.expense || '', bank: op.bank || 'АльфаБанк', period: op.period || '', vat_rate: op.vat_rate || 0, article_id: op.article_id || '', counterparty_id: op.counterparty_id || '', ds_num: op.ds_num || '', invoice: op.invoice || '', invoice_date: op.invoice_date || '', description: op.description || '', document_link: op.document_link || '' })
+    const acc = bankAccounts.find(x => x.bank === op.bank && x.is_primary) || bankAccounts.find(x => x.bank === op.bank)
+    setCreateForm({ date: op.date || '', status: op.status || 'ОПЛАЧЕНО', income: op.income || '', expense: op.expense || '', bank: op.bank || 'АльфаБанк', bank_account_id: op.bank_account_id || acc?.id || '', period: op.period || '', vat_rate: op.vat_rate || 0, article_id: op.article_id || '', counterparty_id: op.counterparty_id || '', ds_num: op.ds_num || '', invoice: op.invoice || '', invoice_date: op.invoice_date || '', description: op.description || '', document_link: op.document_link || '' })
     setCreateOpen(true)
     requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' }))
   }
@@ -745,7 +787,7 @@ export default function Operations2() {
       case 'amount': return o.income ? <span title={`поступление ${fmt2(o.income)} ₽`} style={{ fontFamily: MONO, fontWeight: 700, color: 'var(--money-fg)' }}>+{fmt(o.income)}</span>
         : o.expense ? <span title={`списание ${fmt2(o.expense)} ₽`} style={{ fontFamily: MONO, fontWeight: 700, color: 'var(--text-primary)' }}>−{fmt(o.expense)}</span>
         : <span style={{ color: 'var(--text-disabled)' }}>—</span>
-      case 'bank': return o.bank ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--text-secondary)' }}><span style={{ width: 8, height: 8, borderRadius: 2, background: BANK_COLOR[o.bank] || 'var(--text-faint)' }} />{o.bank}</span> : <span style={{ color: 'var(--text-disabled)' }}>—</span>
+      case 'bank': return o.bank ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--text-secondary)' }}><span style={{ width: 8, height: 8, borderRadius: 2, background: bankColorOf(o.bank) }} />{o.bank}</span> : <span style={{ color: 'var(--text-disabled)' }}>—</span>
       case 'period': return <span style={{ fontFamily: MONO, color: 'var(--text-secondary)' }}>{o.period || '—'}</span>
       case 'article': return <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{artName[o.article_id] || o.article || '—'}</span>
       case 'counterparty': {
@@ -861,28 +903,34 @@ export default function Operations2() {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
             <h1 style={{ fontSize: 30, fontWeight: 700, letterSpacing: '-0.02em', margin: 0, color: 'var(--text-primary)' }}>Операции</h1>
-            <span style={{ fontFamily: MONO, fontSize: 12, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>{new Intl.NumberFormat('ru-RU').format(total)} записей{updatedAt ? ` · обновлено ${updatedAt}` : ''}</span>
+            {!inboxTab && <span style={{ fontFamily: MONO, fontSize: 12, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>{new Intl.NumberFormat('ru-RU').format(total)} записей{updatedAt ? ` · обновлено ${updatedAt}` : ''}</span>}
             <span style={{ marginLeft: 10 }}>
-              <UnderlineTabs line={false} value={creditTab ? 'credit' : payPlan ? 'plan' : 'all'} onChange={setTab}
-                tabs={[{ key: 'all', label: 'Операции' }, { key: 'plan', label: 'План оплат' }].concat(canCredit ? [{ key: 'credit', label: 'Кредиты' }] : [])} />
+              <UnderlineTabs line={false} value={creditTab ? 'credit' : inboxTab ? 'inbox' : payPlan ? 'plan' : 'all'} onChange={setTab}
+                tabs={[{ key: 'all', label: 'Операции' }, { key: 'plan', label: 'План оплат' }]
+                  .concat(canIncoming ? [{ key: 'inbox', label: 'Входящие ЭДО', count: inboxNew ?? undefined }] : [])
+                  .concat(canCredit ? [{ key: 'credit', label: 'Кредиты' }] : [])} />
             </span>
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          {!inboxTab && <div style={{ display: 'flex', gap: 8 }}>
+            {!creditTab && <button onClick={toggleWidgets} style={{ ...btn(false), ...HEAD_BTN }}>{widgetsHidden ? 'Показать виджеты' : 'Свернуть виджеты'}</button>}
+            <button onClick={() => selIds.length ? setOneCOpen(true) : alert('Выделите операции для выгрузки')}
+              disabled={!selIds.length} title="Сформировать платёжный реестр 1С по выделенным операциям"
+              style={{ ...btn(false), ...HEAD_BTN, opacity: selIds.length ? 1 : .5 }}>1С TXT</button>
             {canCreate && <button onClick={() => setCreateOpen(o => !o)} style={{ ...primaryBtn, ...HEAD_BTN }}>+ Новая операция</button>}
             {canCreate && <button onClick={downloadTemplate} style={{ ...btn(false), ...HEAD_BTN }}>Шаблон</button>}
             {canImport && <IconBtn title="Импорт из файла" onClick={() => router.push('/finance/import')}><svg width="17" height="17" viewBox="0 0 24 24" style={IcoStroke}><path d="M12 15V3" /><path d="M7 8l5-5 5 5" /><path d="M5 21h14" /></svg></IconBtn>}
             <IconBtn title="Выгрузить в Excel (с учётом фильтров)" onClick={downloadExport}><svg width="17" height="17" viewBox="0 0 24 24" style={IcoStroke}><path d="M12 3v12" /><path d="M7 10l5 5 5-5" /><path d="M5 21h14" /></svg></IconBtn>
-          </div>
+          </div>}
         </div>
-        {creditTab ? <CreditLines /> : <>
-        {payPlan && <PayPlanSummary data={planSum} filter={planF} onFilter={setPlanF} />}
-        {!focusOp && <OpsSummary s={summary} quick={quick} onQuick={q => { setQuick(q); setPage(0) }} />}
+        {creditTab ? <CreditLines /> : inboxTab ? <IncomingEdoLazy live onCount={setInboxNew} /> : <>
+        {!widgetsHidden && payPlan && <PayPlanSummary data={planSum} filter={planF} onFilter={setPlanF} />}
+        {!widgetsHidden && !focusOp && <OpsSummary s={summary} quick={quick} onQuick={q => { setQuick(q); setPage(0) }} compact />}
 
         {/* Форма создания */}
         {createOpen && canCreate && (
           <div style={{ ...CARD, position: 'relative', zIndex: 30, border: '1px solid var(--accent-border)', boxShadow: '0 1px 3px rgba(28,36,51,.05), 0 8px 28px rgba(79,108,230,.10)', animation: 'm-rise var(--dur-slow) var(--ease-out) both' }}>
             <HeadCard title="Новая операция" iconBg="var(--accent-tint)" iconFg="var(--accent)" iconPath={<><path d="M12 5v14" /><path d="M5 12h14" /></>} onClose={() => setCreateOpen(false)} />
-            <div style={{ padding: '20px 24px' }}><OpFields f={createForm} set={p => setCreateForm(s => ({ ...s, ...p }))} articles={articles} counterparties={counterparties} mode="create"
+            <div style={{ padding: '20px 24px' }}><OpFields f={createForm} set={p => setCreateForm(s => ({ ...s, ...p }))} articles={articles} counterparties={counterparties} bankAccounts={bankAccounts} mode="create"
               files={pendingAsFiles} busyFiles={filesBusy}
               onAttach={list => setNewFiles(prev => [...prev, ...list])}
               onRemoveFile={(fl, i) => setNewFiles(prev => prev.filter((_, k) => k !== i))} /></div>
@@ -904,7 +952,7 @@ export default function Operations2() {
               <MonthInput clearable value={dateTo.slice(0, 7)} onChange={e => setDateTo(e.target.value ? monthEnd(e.target.value) : '')} style={{ border: 'none', outline: 'none', fontFamily: MONO, fontSize: 11, width: 92, background: 'transparent' }} />
             </span>
             <MultiDrop label="Статус" options={STATUSES.map(s => ({ value: s, label: s }))} selected={fStatus} onChange={setFStatus} />
-            <MultiDrop label="Банк" options={BANKS.map(b => ({ value: b, label: b }))} selected={fBank} onChange={setFBank} />
+            <MultiDrop label="Банк" options={bankNames.map(b => ({ value: b, label: b }))} selected={fBank} onChange={setFBank} />
             <MultiDrop label="Статья" options={articles.map(a => ({ value: a.id, label: a.name, tone: a.type === 'income' ? 'income' : undefined }))} selected={fArticle} onChange={setFArticle} />
             <MultiDrop label="Контрагент" options={counterparties.map(c => ({ value: c.id, label: c.name }))} selected={fCp} onChange={setFCp} />
             <MultiDrop label="Период" options={periodOptions.map(p => ({ value: p, label: p }))} selected={fPeriod} onChange={setFPeriod} />
@@ -958,7 +1006,7 @@ export default function Operations2() {
                   <span style={lbl}>Период</span>
                   <PeriodSelect dense value={bulk.period} onChange={v => setBulk(b => ({ ...b, period: v }))} />
                 </div>
-                {[['Статус', 'status', STATUSES.map(s => ({ value: s, label: s })), 150], ['Банк', 'bank', BANKS.map(b => ({ value: b, label: b })), 140], ['НДС', 'vat_rate', VAT_OPTIONS.map(v => ({ value: v, label: v + '%' })), 112], ['Статья', 'article_id', articles.map(a => ({ value: a.id, label: a.name })), 160], ['Контрагент', 'counterparty_id', counterparties.map(c => ({ value: c.id, label: c.name })), 190]].map(([label, k, opts, w]) => (
+                {[['Статус', 'status', STATUSES.map(s => ({ value: s, label: s })), 150], ['Банк', 'bank', bankNames.map(b => ({ value: b, label: b })), 140], ['НДС', 'vat_rate', VAT_OPTIONS.map(v => ({ value: v, label: v + '%' })), 112], ['Статья', 'article_id', articles.map(a => ({ value: a.id, label: a.name })), 160], ['Контрагент', 'counterparty_id', counterparties.map(c => ({ value: c.id, label: c.name })), 190]].map(([label, k, opts, w]) => (
                   <div key={k} style={{ display: 'flex', flexDirection: 'column', width: w, flexShrink: 0 }}>
                     <span style={lbl}>{label}</span>
                     {(k === 'article_id' || k === 'counterparty_id')
@@ -967,6 +1015,9 @@ export default function Operations2() {
                   </div>
                 ))}
                 <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
+                  <button onClick={() => setOneCOpen(true)} disabled={saving || !selIds.length}
+                    title="Сформировать платёжный реестр 1С по выделенным операциям"
+                    style={{ ...btn(false), ...HEAD_BTN, height: 38, opacity: (saving || !selIds.length) ? .5 : 1 }}>1С TXT</button>
                   {payPlan
                     ? <button onClick={outOfPlan} disabled={saving} style={{ ...btn(false), ...HEAD_BTN, height: 38 }}>Убрать из плана</button>
                     : <button onClick={toPlan} disabled={saving} title="Поставить в план оплат" style={{ ...btn(false), ...HEAD_BTN, height: 38 }}>В план</button>}
@@ -1016,14 +1067,14 @@ export default function Operations2() {
                             <span style={{ fontSize: 15, fontWeight: 700, flex: 1 }}>Редактирование #{editing.id}</span>
                             <span onClick={() => setEditing(null)} style={{ cursor: 'pointer', color: 'var(--text-muted)', fontSize: 18 }}>✕</span>
                           </div>
-                          <OpFields f={editing} set={p => setEditing(s => ({ ...s, ...p }))} articles={articles} counterparties={counterparties} accent="warn"
+                          <OpFields f={editing} set={p => setEditing(s => ({ ...s, ...p }))} articles={articles} counterparties={counterparties} bankAccounts={bankAccounts} accent="warn"
                             files={editFiles} busyFiles={filesBusy}
                             onAttach={list => attachToExisting(editing.id, list)}
                             onRemoveFile={fl => removeFromExisting(editing.id, fl)} />
                           {/* Цепочка частичных оплат и «Частичная оплата» у плановой. Строится по
                               СОХРАНЁННОЙ операции (o), а не по черновику формы: делит сервер, и
                               делит то, что лежит в базе. */}
-                          <ChainPanel op={o} canEdit={canEdit} banks={BANKS}
+                          <ChainPanel op={o} canEdit={canEdit} banks={bankNames}
                             onChanged={() => { setEditing(null); loadOps() }} />
                           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 14 }}>
                             <span style={{ fontSize: 12, color: 'var(--text-faint)', flex: 1 }}>поля, отмеченные «необяз.», можно оставить пустыми</span>
@@ -1045,6 +1096,8 @@ export default function Operations2() {
         </div>
         </>}
       </div>
+      {oneCOpen && <OneCExportModal ids={selIds} accounts={bankAccounts} onClose={() => setOneCOpen(false)}
+        onOpenOp={id => setPanelId(id)} />}
       {panelId != null && <OperationPanelHost opId={panelId} onClose={() => setPanelId(null)} onOpen={setPanelId}
         hasPrev={panelAt > 0} hasNext={panelAt >= 0 && panelAt < rows.length - 1}
         onPrev={() => panelAt > 0 && setPanelId(rows[panelAt - 1].id)}

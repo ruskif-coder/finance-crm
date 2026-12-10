@@ -94,6 +94,9 @@ SECTIONS = [
     {"key": "creative_check",    "label": "Аккаунты · Проверка креатива", "group": "Аккаунты", "actions": ["view", "edit", "delete"]},
     {"key": "operations",        "label": "Операции",           "group": "Финансы",   "actions": ["view", "create", "edit", "delete"]},
     {"key": "import",            "label": "Импорт",             "group": "Финансы",   "actions": ["view"]},
+    # Входящие документы ЭДО (10.12.2026): реестр, разбор и утверждение. `approve` —
+    # отдельное право владельца: без него операция к оплате не создаётся.
+    {"key": "edo_incoming",      "label": "Входящие ЭДО",       "group": "Финансы",   "actions": ["view", "edit", "approve"]},
     {"key": "counterparties",    "label": "Контрагенты",        "group": "Справочники", "actions": ["view", "edit", "delete", "view_operations"]},
     {"key": "contracts",         "label": "Договоры",           "group": "Справочники", "actions": ["view", "edit", "delete"]},
     # Приложения к договору (ДС). Своя секция, а не право «Договоры»: реестр приложений

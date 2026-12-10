@@ -94,6 +94,7 @@ def closed_at(db: Session, m) -> Optional[datetime]:
 def sync(db: Session, m, user=None) -> bool:
     """После отметки документа: все ушли — в «ждём контрагента» (ЭДО) или «ждём сканы» (бумага); подписаны все —
     в «ждём оплату», а если и оплачено — в архив. Порядок проверок не фиксирован: оплата могла прийти раньше подписи."""
+    from app.master_deal import deal_stages as DST
     from app.master_deal import status as ST
     st = state(db, m)
     if m.status == ST.WAIT_REDO:
@@ -103,20 +104,29 @@ def sync(db: Session, m, user=None) -> bool:
     # он остаётся у контрагента (ЭДО) или в «ждём сканы» (бумага), даже если статус уже стоял «ждём оплату».
     if m.status in (ST.WAIT_CONTRACTOR, ST.WAIT_SCANS, ST.WAIT_PAY) and not st["all_signed"]:
         if m.status == ST.WAIT_PAY:
+            was = m.status
             m.status = ST.WAIT_SCANS if ST.is_paper(db, m) else ST.WAIT_CONTRACTOR
             m.updated_at = datetime.utcnow()
+            if db is not None and hasattr(db, "query"):
+                DST.follow(db, m, was, user)
             return True
         return False
     if m.status == ST.ISSUE and st["all_sent"]:
+        was = m.status
         m.status = ST.WAIT_SCANS if ST.is_paper(db, m) else ST.WAIT_CONTRACTOR
         m.updated_at = datetime.utcnow()
+        if db is not None and hasattr(db, "query"):
+            DST.follow(db, m, was, user)
         return True
     if m.status in (ST.WAIT_CONTRACTOR, ST.WAIT_SCANS, ST.WAIT_PAY) and st["all_signed"]:
         if ST.all_paid(db, m):
             return ST.archive_if_ready(db, m, user)      # архив и сделки за пакетом — в одном месте
         if m.status == ST.WAIT_PAY:
             return False
+        was = m.status
         m.status, m.updated_at = ST.WAIT_PAY, datetime.utcnow()
+        if db is not None and hasattr(db, "query"):
+            DST.follow(db, m, was, user)
         return True
     return False
 

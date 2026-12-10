@@ -153,6 +153,10 @@ def apply_message(db: Session, data: dict, user=None) -> dict:
     msg_id = data.get("MessageId")
     msg = db.query(EdoMessage).filter(EdoMessage.message_id == msg_id).first() if msg_id else None
     is_draft = bool(data.get("IsDraft"))
+    if msg is not None and msg.state == S.MESSAGE_DELETED:
+        # Удалённый локально черновик — история. Диадок может ещё отдавать его как draft;
+        # воскрешать его нельзя: в пакете уже есть живой черновик с тем же master_deal_id.
+        return {"message_id": msg_id, "is_draft": is_draft, "documents": 0, "marked": 0, "requests_closed": 0}
     if msg is not None:
         msg.state = S.MESSAGE_DRAFT if is_draft else S.MESSAGE_SENT
         if not is_draft and msg.sent_at is None:
@@ -217,24 +221,36 @@ def recover_deleted_draft(db: Session, msg: EdoMessage, user=None) -> dict:
 
 def _successor_message(db: Session, msg: EdoMessage, client: DiadokClient):
     """Диадок после подписи черновика создаёт НОВОЕ сообщение, а старое помечает IsDeleted.
-    Ищем новое по тем же EntityId в свежих событиях ящика; иначе черновик действительно удалён."""
+    Ищем новое по EntityId, а если его у локального черновика нет — по префиксу
+    CustomDocumentId (`M-0052/…`): пересобранные ДС не имеют удалённых EntityId."""
     entities = {r.entity_id for r in db.query(EdoDocument).filter(EdoDocument.message_id == msg.id)
                 if r.entity_id}
-    if not entities:
+    md = db.get(MasterDeal, msg.master_deal_id)
+    prefix = f"{md.code}/" if md is not None else ""
+    if not entities and not prefix:
         return None
-    frm = datetime.now(timezone.utc) - timedelta(hours=2)
+    frm = datetime.now(timezone.utc) - timedelta(hours=24)
     ticks = int((frm - datetime(1, 1, 1, tzinfo=timezone.utc)).total_seconds() * 10_000_000)
     raw = client._call("POST", "/V5/GetDocflowEvents",
                        params={"boxId": client.resolve_box().split("@", 1)[0]},
                        json={"PopulateDocuments": True, "InjectEntityContent": False, "Limit": 500,
                              "Filter": {"FromTimestamp": {"Ticks": ticks}}})
-    seen = set()
+    candidates = []
+    linked = {x.message_id for x in db.query(EdoMessage).filter(EdoMessage.master_deal_id == msg.master_deal_id)
+              if x.message_id}
     for ev in raw.get("Events") or []:
-        did = ev.get("DocumentId") or {}
+        doc = ev.get("Document") or {}
+        did = doc.get("DocumentId") or {}
         mid, eid = did.get("MessageId"), did.get("EntityId")
-        if not mid or mid == msg.message_id or mid in seen or eid not in entities:
+        info = doc.get("DocumentInfo") or {}
+        custom = info.get("CustomDocumentId") or ""
+        if not mid or mid == msg.message_id or mid in linked:
             continue
-        seen.add(mid)
+        if eid not in entities and not (prefix and custom.startswith(prefix)):
+            continue
+        t = (ev.get("Timestamp") or {}).get("Ticks") or 0
+        candidates.append((t, mid))
+    for _t, mid in sorted(candidates, reverse=True):
         try:
             data = client.get_message(mid)
         except EdoError:
@@ -252,8 +268,8 @@ def sync_message(db: Session, msg: EdoMessage, user=None) -> dict:
         if e.status not in (404, 410):
             raise
         got = None
-    if got is None or got.get("IsDeleted"):
-        # Удаленный черновик мог быть подписан: Диадок делает новое сообщение с новым MessageId.
+    if got is None or got.get("IsDeleted") or (got.get("IsDraft") and msg.state == S.MESSAGE_SENT):
+        # Удалённый или уже не черновик на стороне Диадока: после подписи создаётся новое сообщение.
         successor = _successor_message(db, msg, client)
         if successor is not None:
             msg.message_id = successor.get("MessageId") or msg.message_id
@@ -263,6 +279,9 @@ def sync_message(db: Session, msg: EdoMessage, user=None) -> dict:
             return recover_deleted_draft(db, msg, user)
         if got.get("IsDeleted") and msg.state == S.MESSAGE_DRAFT:
             return recover_deleted_draft(db, msg, user)
+        if got.get("IsDraft") and msg.state == S.MESSAGE_SENT:
+            # Старый remote-черновик, successor не найден — не выдаём его за отправленное.
+            return {"message_id": msg.message_id, "is_draft": True, "documents": 0, "marked": 0, "requests_closed": 0}
     stamp = None
     for e in got.get("Entities") or []:
         info = e.get("DocumentInfo") or {}

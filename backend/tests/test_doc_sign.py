@@ -36,6 +36,16 @@ def env(monkeypatch):
 U = SimpleNamespace(id=7)
 
 
+def test_edo_has_no_manual_signed_or_rejected(env, monkeypatch):
+    """ЭДО-статус приходит из Диадока: в карточке не должно быть кнопок «подписан/отклонил»."""
+    monkeypatch.setattr(DS, "_last_sent", lambda db, doc: (None, None))
+    d = _ds("выставлен", "ЭДО")
+    assert DS.view(None, d)["next"] == []
+    env["channel"] = "бумага"
+    p = _ds("выставлен", "бумага")
+    assert DS.view(None, p)["next"] == ["отклонён"]
+
+
 def test_ds_edo_path(env):
     d = _ds()
     for s in ("согласован", "выставлен", "подписан"):

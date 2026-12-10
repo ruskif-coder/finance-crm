@@ -14,7 +14,9 @@
 23.08.2026). Внешний контур без почтового канала восстановления остаётся и без всего
 класса атак на него. Каждая выдача идёт в журнал действий.
 """
+import re
 import secrets
+from email.utils import parseaddr
 from types import SimpleNamespace
 from typing import List, Optional
 
@@ -38,6 +40,21 @@ router = APIRouter()
 
 VIEW = require_permission("dir_publishers_cabinets", "view")
 EDIT = require_permission("dir_publishers_cabinets", "edit")
+
+# Почта — это ЛОГИН, а не поле визитки. `parseaddr` ловит «Имя <a@b.ru>»: однажды
+# такая строка уже уехала в cabinet_account (Maksavit.ru, 08.12.2026), и пароль
+# «не подходил» при любом сбросе — вход искал чистый адрес.
+LOGIN_EMAIL_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$")
+
+
+def login_email(raw: Optional[str], where: str = "Почта") -> str:
+    email = (raw or "").strip().lower()
+    display, addr = parseaddr(email)
+    if display or addr != email or not LOGIN_EMAIL_RE.match(email):
+        raise HTTPException(
+            status_code=400,
+            detail=f"{where}: нужен только адрес, без имени — name@example.ru")
+    return email
 
 # Маршруты с ЛИТЕРАЛЬНЫМ путём объявлены до маршрутов с параметром: FastAPI
 # разбирает их по порядку регистрации, и `PUT /{cabinet_id}` ниже перехватил бы
@@ -612,9 +629,9 @@ def grant_access(cabinet_id: int, payload: AccessIn, db: Session = Depends(get_d
                 detail="В служебный кабинет доступ выдаётся нашему человеку, "
                        "а не контакту площадки")
         name = (payload.name or "").strip()
-        email = (payload.email or "").strip().lower()
-        if not name or "@" not in email:
-            raise HTTPException(status_code=400, detail="Нужны имя и почта")
+        email = login_email(payload.email, "Почта сотрудника")
+        if not name:
+            raise HTTPException(status_code=400, detail="Нужно имя и почта")
         row = SimpleNamespace(id=None, name=name, email=email, publisher_id=None,
                               pub=None)
     else:
@@ -644,7 +661,7 @@ def grant_access(cabinet_id: int, payload: AccessIn, db: Session = Depends(get_d
                 status_code=400,
                 detail=f"«{row.pub}» не прикреплена к этому кабинету")
 
-    email = row.email.strip().lower()
+    email = login_email(row.email, f"Почта контакта «{row.name}»")
     exists = db.query(CabinetAccount).filter(CabinetAccount.email == email).first()
     if exists:
         raise HTTPException(status_code=400,
@@ -685,9 +702,7 @@ def update_account(account_id: int, payload: AccountPatch, db: Session = Depends
     if payload.name is not None and payload.name.strip() and payload.name != acc.name:
         acc.name = payload.name.strip(); changes.append("имя")
     if payload.email is not None:
-        email = payload.email.strip().lower()
-        if not email or "@" not in email:
-            raise HTTPException(status_code=400, detail="Нужна почта — по ней вход")
+        email = login_email(payload.email, "Почта учётки")
         if email != acc.email:
             busy = (db.query(CabinetAccount)
                     .filter(CabinetAccount.email == email,

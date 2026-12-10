@@ -587,6 +587,8 @@ app.include_router(bugs.router, prefix="/api/bugs", tags=["bugs"])
 # Техобслуживание: состояние читает каждый вошедший, объявляет только админ.
 app.include_router(maintenance_api.router, prefix="/api/maintenance", tags=["maintenance"])
 app.include_router(diadoc.router, prefix="/api/diadoc", tags=["diadoc"])
+from app.routers import incoming as incoming_router  # noqa: E402 — входящие ЭДО (10.12.2026)
+app.include_router(incoming_router.router, prefix="/api/incoming", tags=["incoming"])
 from app.routers import ord_reports  # noqa: E402 — «ОРД → Отчёты» (11.11.2026); раньше `ord`: свой префикс внутри /api/ord
 app.include_router(ord_reports.router, prefix="/api/ord/reports", tags=["ord"])
 app.include_router(ord.router, prefix="/api/ord", tags=["ord"])
@@ -668,6 +670,8 @@ from app.routers import cabinet_gateway_recon  # noqa: E402
 app.include_router(publisher_recon_router.router, prefix="/api/publisher-recon", tags=["publisher-recon"])
 from app.routers import agency_terms as agency_terms_router  # noqa: E402 — «Агентские условия» (2026-10-27_agency_terms.sql)
 app.include_router(agency_terms_router.router, prefix="/api/agency-terms", tags=["agency-terms"])
+from app.routers import banks as banks_router  # noqa: E402 — «Банки и счета» (2026-12-09_banks_accounts.sql)
+app.include_router(banks_router.router, prefix="/api/banks", tags=["banks"])
 app.include_router(cabinet_gateway_recon.router, prefix="/api/cabinet-gw", tags=["cabinet-gw"])
 from app.routers import journal as journal_router  # noqa: E402 — журнал действий по макету (16.11.2026)
 app.include_router(journal_router.router, prefix="/api/journal", tags=["journal"])

@@ -6,6 +6,7 @@ import { makeApi } from '@/lib/http'
 import { getPermissions, can, isAdmin } from '@/lib/auth'
 import { firstAllowedHref } from '@/lib/nav'
 import DiadocImport from '@/components/DiadocImport'
+import IncomingEdoDemo from '@/components/IncomingEdoDemo'
 import { card, btn, inp, CAP, MONO, UI } from '@/components/salesTableKit'
 import { fmtFull, fmtDateShort, grpDash as fmt } from '@/lib/salesFormat'
 import { detailText } from '@/lib/loadError'
@@ -98,7 +99,7 @@ function Section({ title, hint, count, open, onToggle, children }) {
 export default function Import() {
   const { alert } = useDialogs()
   const router = useRouter()
-  const [openSec, setOpenSec] = useState({ ops: false, diadoc: false })
+  const [openSec, setOpenSec] = useState({ ops: false, diadoc: false, inbox: true })
   const toggle = (k) => setOpenSec(s => ({ ...s, [k]: !s[k] }))
 
   const [syncFile, setSyncFile] = useState(null)
@@ -352,6 +353,13 @@ export default function Import() {
           hint="Реестр из Диадока привязывается к операциям по ИНН и номеру счёта; ссылка на документ строится сама"
           open={openSec.diadoc} onToggle={() => toggle('diadoc')}>
           <DiadocImport />
+        </Section>
+
+        <Section
+          title="Входящие ЭДО — реестр на утверждение (демо)"
+          hint="Счёт + УПД одним пакетом, сравнение при склейке, месяц услуги, утверждение владельцем и операция в план оплат"
+          open={openSec.inbox} onToggle={() => toggle('inbox')}>
+          <IncomingEdoDemo />
         </Section>
       </div>
     </div>

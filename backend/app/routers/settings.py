@@ -212,7 +212,9 @@ def _lines_out(db: Session, rows) -> list:
 
 
 def _check_credit_line(data: CreditLineIn, db: Session):
-    if data.bank not in BANKS or data.bank == "Наличные":
+    from app.banks.models import Bank
+    b = db.query(Bank).filter(func.lower(Bank.name) == (data.bank or "").strip().lower()).first()
+    if b is None or b.kind == "cash":
         raise HTTPException(status_code=400, detail=f"Кредитная линия — только у банка: {data.bank}")
     if data.limit_amount <= 0:
         raise HTTPException(status_code=400, detail="Лимит должен быть больше нуля")
@@ -220,6 +222,7 @@ def _check_credit_line(data: CreditLineIn, db: Session):
         raise HTTPException(status_code=400, detail="Банк-контрагент не найден в реестре")
     if data.counterparty_id is None and (data.used_amount < 0 or data.used_amount > data.limit_amount):
         raise HTTPException(status_code=400, detail="«Выбрано» — от нуля до лимита")
+    return b
 
 
 @router.get("/credit-lines")
@@ -240,9 +243,9 @@ def credit_line_counterparties(db: Session = Depends(get_db),
 @router.post("/credit-lines")
 def create_credit_line(data: CreditLineIn, db: Session = Depends(get_db),
                        current_user: User = Depends(require_permission("settings_balances", "edit"))):
-    _check_credit_line(data, db)
+    bank = _check_credit_line(data, db)
     body = {**data.model_dump(), **({"used_amount": 0} if data.counterparty_id else {})}   # с контрагентом ручное не пишем
-    c = CreditLine(**body, updated_at=datetime.utcnow(), updated_by=current_user.id)
+    c = CreditLine(**body, bank_id=bank.id, updated_at=datetime.utcnow(), updated_by=current_user.id)
     db.add(c)
     db.commit()
     log_action(db, current_user, "credit_line_create", "credit_line", c.id,
@@ -253,7 +256,7 @@ def create_credit_line(data: CreditLineIn, db: Session = Depends(get_db),
 @router.put("/credit-lines/{line_id}")
 def update_credit_line(line_id: int, data: CreditLineIn, db: Session = Depends(get_db),
                        current_user: User = Depends(require_permission("settings_balances", "edit"))):
-    _check_credit_line(data, db)
+    bank = _check_credit_line(data, db)
     c = db.query(CreditLine).get(line_id)
     if not c:
         raise HTTPException(status_code=404, detail="Кредитная линия не найдена")
@@ -262,6 +265,7 @@ def update_credit_line(line_id: int, data: CreditLineIn, db: Session = Depends(g
         if k == "used_amount" and data.counterparty_id:      # заморожено: у линии с контрагентом «выбрано» — из операций
             continue
         setattr(c, k, v)
+    c.bank_id = bank.id
     c.updated_at, c.updated_by = datetime.utcnow(), current_user.id
     db.commit()
     log_action(db, current_user, "credit_line_update", "credit_line", c.id,

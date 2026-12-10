@@ -362,19 +362,20 @@ def test_pixel_setup_reports_mode_and_tag(db):
     deal = db.query(SalesDeal).first()
     if deal is None:
         pytest.skip("на стенде нет сделок")
-    tag = "https://wcm.weborama-tech.ru/x?a.ra=[RANDOM]"
+    tag = "https://wcm.example.test/x?a.ra=[RANDOM]"
     db.execute(text("UPDATE sales_deals SET weborama_pixel = true,"
-                    " weborama_pixel_mode = 'external', weborama_pixel_tag = :t"
+                    " weborama_pixel_mode = 'external', weborama_pixel_tag = :t,"
+                    " weborama_pixel_decided_at = now()"
                     " WHERE id = :d"), {"d": deal.id, "t": tag})
     db.expire_all()
     got = pixel_setup(db, deal.id)
-    assert got == {"needed": True, "mode": "external", "tag": tag}
+    assert got == {"needed": True, "mode": "external", "tag": tag, "decided": True}
 
     # Выключенный признак гасит и режим, и тег: «не заказан» не должен выглядеть как
     # «заказан внешний», иначе выгрузка пойдёт вшивать тег по снятому заказу.
     db.execute(text("UPDATE sales_deals SET weborama_pixel = false WHERE id = :d"),
                {"d": deal.id})
-    assert pixel_setup(db, deal.id) == {"needed": False, "mode": "own", "tag": None}
+    assert pixel_setup(db, deal.id) == {"needed": False, "mode": "own", "tag": None, "decided": True}
 
 
 def test_bad_tag_is_rejected_even_when_the_flag_is_already_on(db, pixel_deal):

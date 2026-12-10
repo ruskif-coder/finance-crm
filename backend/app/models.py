@@ -250,6 +250,7 @@ class Operation(Base):
     income = Column(Float, default=0)
     expense = Column(Float, default=0)
     bank = Column(String)
+    bank_account_id = Column(Integer, ForeignKey("bank_accounts.id", ondelete="SET NULL"), nullable=True, index=True)
     period = Column(String)
     vat_rate = Column(Float, default=0)
     vat_fact = Column(Float, default=0)
@@ -311,6 +312,7 @@ class CreditLine(Base):
     __tablename__ = "credit_lines"
     id = Column(Integer, primary_key=True)
     bank = Column(String, nullable=False)
+    bank_id = Column(Integer, ForeignKey("banks.id", ondelete="SET NULL"), nullable=True, index=True)
     limit_amount = Column(Numeric(15, 2, asdecimal=False), nullable=False)
     used_amount = Column(Numeric(15, 2, asdecimal=False), nullable=False, default=0)
     counterparty_id = Column(Integer, ForeignKey("counterparties.id", ondelete="SET NULL"))   # банк — по его операциям «выбрано»

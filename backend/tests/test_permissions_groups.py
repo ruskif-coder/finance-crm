@@ -31,7 +31,7 @@ EXPECTED_KEYS = {
     # Добавлен 2026-10-07: страница «Проверка креатива» (аккаунты), своя секция.
     "creative_check",
     "media_plans", "media_plans_editor",
-    "operations", "import",
+    "operations", "import", "edo_incoming",
     "counterparties", "contracts", "annexes", "annex_templates", "legal_requests", "master_deals", "master_deals_finance", "master_deals_revert", "master_deals_sign", "edo_requests", "onec_desk", "dir_advertisers", "dir_agencies", "dir_publishers",
     # Добавлен 2026-08-20: экран «Заполнение» отделён от реестра площадок (только view).
     "dir_publishers_bulk",

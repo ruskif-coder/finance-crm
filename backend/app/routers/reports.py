@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import func, text, case
+from sqlalchemy import func, case
 from app.database import get_db
 from app.models import Operation, Article, User
 from app.permissions import require_permission, require_any_permission
@@ -20,8 +20,7 @@ def op_order_key(o):
     Раньше `o.date or o.id` сравнивал дату с числом и ронял баланс 500-й (07.10.2026)."""
     return (o.date is None, o.date or date.min, o.id)
 
-from app.banks import BANKS as _BANKS
-BANKS_ORDER = list(_BANKS)
+from app.banks import service as bank_service
 
 QUARTER_MONTHS = {
     'Q1': ['01', '02', '03'],
@@ -130,8 +129,7 @@ def get_dds(
     rows = query.all()
 
     # Стартовые остатки
-    opening_rows = db.execute(text("SELECT bank, opening_balance FROM bank_balances")).fetchall()
-    opening = {r.bank: r.opening_balance for r in opening_rows}
+    opening = bank_service.opening_by_bank(db)
     # С фильтром банка — только ЕГО стартовый остаток: накопительный остаток одного
     # банка начинался с суммы всех четырёх (аудит 23.09.2026, этап 8.3).
     total_opening = (opening.get(bank) or 0) if bank else sum(opening.values())
@@ -225,13 +223,12 @@ def get_dds_summary(
     turnover = {r.bank: {'income': r.income or 0, 'expense': r.expense or 0} for r in by_bank_rows}
 
     # Стартовые остатки
-    opening_rows = db.execute(text("SELECT bank, opening_balance FROM bank_balances")).fetchall()
-    opening = {r.bank: r.opening_balance for r in opening_rows}
+    opening = bank_service.opening_by_bank(db)
 
     # Собираем карточки в нужном порядке
     by_bank = []
     total_balance = 0
-    for bank in BANKS_ORDER:
+    for bank in bank_service.bank_names(db):
         ob = opening.get(bank, 0)
         inc = turnover.get(bank, {}).get('income', 0)
         exp = turnover.get(bank, {}).get('expense', 0)
@@ -714,12 +711,11 @@ def get_balance(
         turnover = {r.bank: {'income': r.total_income or 0, 'expense': r.total_expense or 0}
                     for r in results}
 
-    opening_rows = db.execute(text("SELECT bank, opening_balance FROM bank_balances")).fetchall()
-    opening = {r.bank: r.opening_balance for r in opening_rows}
+    opening = bank_service.opening_by_bank(db)
 
     banks = []
     total_balance = 0
-    for bank in BANKS_ORDER:
+    for bank in bank_service.bank_names(db):
         ob = opening.get(bank, 0)
         inc = turnover.get(bank, {}).get('income', 0)
         exp = turnover.get(bank, {}).get('expense', 0)
@@ -754,12 +750,11 @@ def get_balance_full(
     ).filter(Operation.status == 'ОПЛАЧЕНО').group_by(Operation.bank).all()
     turnover = {r.bank: {'income': r.income or 0, 'expense': r.expense or 0} for r in turnover_rows}
 
-    opening_rows = db.execute(text("SELECT bank, opening_balance FROM bank_balances")).fetchall()
-    opening = {r.bank: r.opening_balance for r in opening_rows}
+    opening = bank_service.opening_by_bank(db)
 
     banks = []
     total_cash = 0
-    for bank in BANKS_ORDER:
+    for bank in bank_service.bank_names(db):
         ob = opening.get(bank, 0)
         inc = turnover.get(bank, {}).get('income', 0)
         exp = turnover.get(bank, {}).get('expense', 0)

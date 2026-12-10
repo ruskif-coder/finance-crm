@@ -84,8 +84,8 @@ export default function CreditLines() {
   }
   useEffect(() => {
     setCanEdit(can(getPermissions(), 'settings_balances', 'edit')); load()
-    api.get('/settings/bank-balances', auth())
-      .then(r => setBanks(r.data.banks.map(b => b.bank).filter(b => b !== 'Наличные'))).catch(() => {})
+    api.get('/banks', auth())
+      .then(r => setBanks((r.data.banks || []).filter(b => b.kind !== 'cash' && b.is_active).map(b => b.name))).catch(() => {})
     api.get('/settings/credit-lines/counterparties', auth())
       .then(r => setCps(r.data.map(x => ({ value: x.id, label: x.inn ? `${x.name} · ИНН ${x.inn}` : x.name }))))
       .catch(() => setErr('Не загрузился список контрагентов'))

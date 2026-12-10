@@ -12,7 +12,7 @@ from typing import Optional
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.edo.state import DOC_DS, DOC_INVOICE, DOC_UPD, KIND_PACKAGE, KIND_START
+from app.edo.state import DOC_DS, DOC_INVOICE, DOC_UPD, KIND_PACKAGE, KIND_START, MESSAGE_DELETED
 from app.master_deal import status as ST
 from app.master_deal import to_annex as TA
 
@@ -419,10 +419,40 @@ def send_split(db: Session, m, user=None, require_reports: bool = False) -> dict
             raise EdoBuildError([f"Диадок не вернул MessageId для части {n}"])
         msg.message_id = mid
         msg.meta = {"remote": True, "part": n, "parts": len(parts), "to_box": payload.get("ToBoxId")}
+        try:
+            _bind_remote_documents(db, msg, client.get_message(mid))
+        except Exception:  # noqa: BLE001 — идентификаторы догоним при синхронизации
+            pass
         _ensure_request(db, m, msg, user)
         out.append({"id": msg.id, "message_id": mid, "documents": len(part)})
     db.flush()
     return {"split": len(parts), "parts": out, "remote": True}
+
+
+def _bind_remote_documents(db: Session, msg, got: dict) -> None:
+    """Связать локальные документы с EntityId/CustomDocumentId из ответа Диадока.
+
+    После пересборки ДС локальные custom_id (`M-0052/ds-redraft-1`) и удалённые
+    (`M-0052/ДС-1`) могут не совпасть, поэтому кроме точного CustomDocumentId
+    добираем оставшиеся документы по порядку — иначе следующий sync не найдёт successor.
+    """
+    from app.edo.models import EdoDocument
+    rows = db.query(EdoDocument).filter(EdoDocument.message_id == msg.id).order_by(EdoDocument.id).all()
+    by_custom = {d.custom_id: d for d in rows if d.custom_id}
+    unmatched = list(rows)
+    for entity in got.get("Entities") or []:
+        info = entity.get("DocumentInfo") or {}
+        custom = info.get("CustomDocumentId")
+        row = by_custom.get(custom)
+        if row is None and unmatched:
+            row = unmatched[0]
+        if row is None:
+            continue
+        row.entity_id = entity.get("EntityId") or info.get("EntityId") or row.entity_id
+        if custom:
+            row.custom_id = custom
+        if row in unmatched:
+            unmatched.remove(row)
 
 
 def upload_draft(db: Session, m, user=None, require_reports: bool = False) -> dict:
@@ -448,19 +478,14 @@ def upload_draft(db: Session, m, user=None, require_reports: bool = False) -> di
     message_id = (res or {}).get("MessageId")
     if not message_id:
         raise EdoBuildError(["Диадок не вернул MessageId черновика"])
-    from app.edo.models import EdoDocument, EdoMessage
+    from app.edo.models import EdoMessage
     msg = db.get(EdoMessage, draft["id"])
     msg.message_id = message_id
     msg.meta = {"remote": True, "to_box": payload.get("ToBoxId")}
     # Диадок возвращает EntityId и наш CustomDocumentId — сохраняем для последующей синхронизации.
     try:
         got = client.get_message(message_id)
-        by_custom = {d.custom_id: d for d in db.query(EdoDocument).filter(EdoDocument.message_id == msg.id)}
-        for entity in got.get("Entities") or []:
-            info = entity.get("DocumentInfo") or {}
-            row = by_custom.get(info.get("CustomDocumentId"))
-            if row is not None:
-                row.entity_id = entity.get("EntityId") or info.get("EntityId")
+        _bind_remote_documents(db, msg, got)
     except Exception:  # noqa: BLE001 — черновик уже создан; идентификаторы догоним при синхронизации
         pass
     _ensure_request(db, m, msg, user)
@@ -472,7 +497,8 @@ def sync_package(db: Session, m, user=None) -> dict:
     """Сверить сообщения пакета (в том числе несколько конвертов при разбивке)."""
     from app.edo import sync as SY
     from app.edo.models import EdoMessage
-    msgs = (db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id, EdoMessage.message_id.isnot(None))
+    msgs = (db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id, EdoMessage.message_id.isnot(None),
+                                        EdoMessage.state != MESSAGE_DELETED)
             .order_by(EdoMessage.id).all())
     if not msgs:
         raise EdoBuildError(["у пакета нет выгруженного черновика"])

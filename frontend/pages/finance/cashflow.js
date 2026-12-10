@@ -14,6 +14,7 @@ import { errText, isAuth } from '@/lib/loadError'
 import { LoadError } from '@/components/salesTableKit'
 import useIsMobile from '@/components/mobile/useIsMobile'
 import useRefreshOnReturn from '@/lib/useRefreshOnReturn'
+import useBanks from '@/lib/useBanks'
 // Мобильная ветка грузится отдельным чанком: десктопу она не нужна, а на сервере
 // useIsMobile всё равно false — SSR для неё бессмыслен. loading — пустая заглушка,
 // чтобы не мелькала десктопная вёрстка, пока чанк догружается.
@@ -57,8 +58,6 @@ const niceMax = (value) => {
 const chartScale = (maxVal) => Math.max(1e6, Math.ceil((maxVal || 0) * 1.2 / 1e6) * 1e6)
 
 // ── Банки ────────────────────────────────────────────────────────
-const BANKS = ['АльфаБанк', 'ОПТ Банк', 'Совкомбанк', 'Наличные']
-
 // ── Цвета баров ──────────────────────────────────────────────────
 // Токенами темы, а не хексами T (17.11.2026: в темах NAVY бары и графики ДДС не перекрашивались). Роли --chart-* — в styles/navy.css,
 // в прежних темах дают те же цвета, что T.
@@ -317,6 +316,7 @@ export default function DashboardV2() {
   const [err, setErr] = useState('')
   const [expanded, setExpanded] = useState(null)
   const [selectedBank, setSelectedBank] = useState('all')
+  const { banks: bankList } = useBanks()
   const [groupBy, setGroupBy] = useState('period')
   const [dateFrom, setDateFrom] = useState(() => monthsAgoMsk(11))
   const [dateTo, setDateTo] = useState(() => monthMsk())
@@ -515,7 +515,7 @@ export default function DashboardV2() {
                 <MonthInput value={dateTo} onChange={e => setDateTo(e.target.value)} style={selStyle} />
                 <select value={selectedBank} onChange={e => setSelectedBank(e.target.value)} style={selStyle}>
                   <option value="all">Все банки</option>
-                  {BANKS.map(b => <option key={b} value={b}>{b}</option>)}
+                  {bankList.map(b => <option key={b.id} value={b.name}>{b.name}</option>)}
                 </select>
                 <Seg value={groupBy} onChange={setGroupBy} reduced={reduced} options={[['period', 'По периоду'], ['date', 'По дате']]} />
               </div>

@@ -139,6 +139,23 @@ def test_login_must_stay_unique(stand):
     assert e.value.status_code == 400
 
 
+def test_display_name_is_not_a_login(stand):
+    """Логин — только адрес. «Имя <адрес>» уже попадало в cabinet_account
+    (Maksavit.ru, 08.12.2026), и пароль не подходил при любом сбросе."""
+    db, cid = stand.db, stand.ids[0]
+    cab = db.execute(text(
+        "SELECT cabinet_id FROM cabinet_publisher WHERE publisher_id = :p"),
+        {"p": stand.pub}).scalar()
+    acc = grant_access(cab, AccessIn(contact_id=cid), db, ADMIN)
+    with pytest.raises(HTTPException) as e:
+        update_account(acc["id"], AccountPatch(
+            email='Ольга Емельянова <probe1@lk.local>'), db, ADMIN)
+    assert e.value.status_code == 400
+    assert 'только адрес' in e.value.detail
+    assert db.execute(text("SELECT email FROM cabinet_account WHERE id = :i"),
+                      {"i": acc["id"]}).scalar() == 'probe1@lk.local'
+
+
 # ── два входа выдачи доступа ────────────────────────────────────────────────
 def test_service_cabinet_takes_a_person_not_a_contact(stand):
     db = stand.db
@@ -153,6 +170,11 @@ def test_service_cabinet_takes_a_person_not_a_contact(stand):
             {"i": out["id"]}).first()
         assert row.contact_id is None, 'служебной учётке контакт площадки не нужен'
         assert row.email == 'our@lk.local', 'адрес входа хранится в нижнем регистре'
+
+        with pytest.raises(HTTPException) as e:
+            grant_access(cab, AccessIn(name='__наш человек__',
+                                       email='Имя <bad@lk.local>'), db, ADMIN)
+        assert 'только адрес' in e.value.detail
 
         with pytest.raises(HTTPException) as e:
             grant_access(cab, AccessIn(contact_id=stand.ids[0]), db, ADMIN)

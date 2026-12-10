@@ -30,11 +30,32 @@ def estimate_from(stats: List[tuple]) -> Optional[dict]:
         return None
     priced = [(s, c) for s, c in stats if c is not None]
     return {"cost": _r2(sum(s * c / 1000.0 for s, c in priced)),
-            "coverage_pct": round(sum(s for s, _ in priced) / shows * 100, 1)}
+            "coverage_pct": round(sum(s for s, _ in priced) / shows * 100, 1),
+            "shows": shows}
+
+
+def estimate_prio(db: Session, deal_id: int) -> Optional[dict]:
+    """Себестоимость приоритезации — по показам, ОТДАННЫМ площадкам (`goal_imp`), а не по
+    фактическим показам клиентской РК. CPM — договор площадки; отказные площадки не входят."""
+    rows = db.execute(text("""
+        SELECT p.goal_imp, pb.cpm_contract
+          FROM prio_requests r
+          JOIN prio_placements p ON p.request_id = r.id
+          LEFT JOIN sales_publishers pb ON pb.id = p.publisher_id
+         WHERE r.deal_id = :d AND p.status <> 'отказ' AND p.goal_imp > 0
+    """), {"d": deal_id}).all()
+    got = estimate_from([(int(r[0] or 0), float(r[1]) if r[1] is not None else None) for r in rows])
+    if got is not None:
+        got["basis"] = "goal_imp"
+    return got
 
 
 def estimate(db: Session, deal_id: int) -> Optional[dict]:
-    """Оценка себестоимости сделки: фактические показы её РК по площадкам × CPM договора площадки."""
+    """Оценка себестоимости сделки: у приоритезации — goal_imp × CPM площадки; иначе
+    фактические показы РК по площадкам × CPM договора площадки."""
+    prio = estimate_prio(db, deal_id)
+    if prio is not None:
+        return prio
     from app.ad.stat_sources import fact_sources
     rows = db.execute(text("""
         SELECT sum(s.shows), max(pb.cpm_contract)
@@ -43,7 +64,10 @@ def estimate(db: Session, deal_id: int) -> Optional[dict]:
           LEFT JOIN sales_publishers pb ON pb.id = p.publisher_id
          WHERE a.deal_id = :d AND s.source = ANY(:src)
          GROUP BY s.placement_id"""), {"d": deal_id, "src": fact_sources()}).all()
-    return estimate_from([(int(r[0] or 0), float(r[1]) if r[1] is not None else None) for r in rows])
+    got = estimate_from([(int(r[0] or 0), float(r[1]) if r[1] is not None else None) for r in rows])
+    if got is not None:
+        got["basis"] = "fact"
+    return got
 
 
 def row(code: str, st: dict, est: Optional[dict]) -> dict:
@@ -57,10 +81,13 @@ def row(code: str, st: dict, est: Optional[dict]) -> dict:
         cost, src, cov = _r2(est["cost"]), "оценка", est["coverage_pct"]
     else:
         cost, src, cov = None, None, None
+    shows = (est or {}).get("shows") if src == "оценка" else None
+    cost_cpm = _r2(cost / shows * 1000.0) if (cost is not None and shows) else None
     profit = _r2(revenue - sk_cost - cost) if cost is not None else None
     return {"code": code, "revenue": revenue, "gross": gross, "sk_mode": sk.get("mode"), "sk_percent": sk.get("percent"),
             "sk_amount": _r2(sk.get("amount_net")), "sk_cost": sk_cost, "cost": cost, "cost_source": src,
-            "coverage_pct": cov, "profit": profit,
+            "coverage_pct": cov, "shows": shows, "cost_cpm": cost_cpm, "cost_basis": (est or {}).get("basis") if src == "оценка" else None,
+            "profit": profit,
             "margin_pct": round(profit / gross * 100, 1) if (profit is not None and gross) else None}
 
 
@@ -71,7 +98,12 @@ def total(rows: List[dict]) -> dict:
     cost = _r2(sum(r["cost"] or 0 for r in rows))
     sk_cost = _r2(sum(r["sk_cost"] for r in rows))
     profit = _r2(revenue - sk_cost - cost) if not missing else None
+    priced = [r for r in rows if r.get("cost_cpm") is not None and r.get("shows")]
+    shows = sum(r["shows"] for r in priced)
+    cost_cpm = _r2(sum(r["cost"] or 0 for r in priced) / shows * 1000.0) if shows else None
+    basis = {r["cost_basis"] for r in priced if r.get("cost_basis")}
     return {"revenue": revenue, "gross": gross, "sk_cost": sk_cost, "sk_amount": _r2(sum(r["sk_amount"] for r in rows)), "cost": cost,
+            "cost_cpm": cost_cpm, "cost_basis": (basis.pop() if len(basis) == 1 else None),
             "profit": profit, "margin_pct": round(profit / gross * 100, 1) if (profit is not None and gross) else None,
             "missing_cost": missing, "estimated": [r["code"] for r in rows if r["cost_source"] == "оценка"]}
 

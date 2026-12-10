@@ -59,6 +59,21 @@ def test_estimate_by_publisher_cpm(stats, want):
     assert (got if got is None else (got["cost"], got["coverage_pct"])) == want
 
 
+def test_prio_cost_is_goal_impressions_not_client_fact():
+    """Приоритезация: платим за показы, отданные площадкам (`goal_imp`), а не за факт клиентской РК."""
+    class Rows:
+        def all(self):
+            return [(303394, 110), (551433, 125), (7137, 100)]
+
+    class DB:
+        def execute(self, *a, **kw):
+            return Rows()
+
+    got = EF.estimate_prio(DB(), 1)
+    assert got["cost"] == pytest.approx(303394 * 0.110 + 551433 * 0.125 + 7137 * 0.100)
+    assert got["coverage_pct"] == 100.0
+
+
 def test_margin_is_over_full_ds_sum_before_sk_whatever_the_mode():
     """Владелец 27.10.2026: маржа — от полной суммы ДС до СК, и при «скидке в счёт» тоже. Иначе одна и та же сделка показывала
     разную маржу в зависимости от способа выплаты: ДС 100 000, СК 30 %, себестоимость 40 000 → 30 % и 42,9 %."""

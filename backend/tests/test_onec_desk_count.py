@@ -28,6 +28,7 @@ def test_menu_count_equals_wait_tab_of_the_board():
             s.flush()
             assert _shown(s) >= 1
         assert R.desk_count(db=s, user=None) == {"waiting": _shown(s) + B.attention_count(s)}
+        assert len(B.board(s)["attention"]) == B.attention_count(s)
     finally:
         s.rollback()
         s.close()

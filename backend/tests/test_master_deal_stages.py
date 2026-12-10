@@ -94,12 +94,23 @@ def test_align_catches_up_deals_that_lag_behind(env):
 def test_deal_moved_away_by_hand_is_left_alone(env):
     db, m = env
     did = db.execute(text("SELECT deal_id FROM master_deal_items WHERE master_deal_id = :m LIMIT 1"), {"m": m.id}).scalar()
-    other = db.execute(text("SELECT id FROM sales_stages WHERE name = 'Итоговая сверка'")).scalar()
+    other = db.execute(text("SELECT id FROM sales_stages WHERE name = 'В размещении'")).scalar()
     db.execute(text("UPDATE sales_deals SET our_stage_id = :s WHERE id = :d"), {"s": other, "d": did})
     m.status = ST.WAIT_PAY
     out = DS.follow(db, m, ST.ISSUE, _U())
     assert db.execute(text("SELECT our_stage_id FROM sales_deals WHERE id = :d"), {"d": did}).scalar() == other
     assert out["skipped"], "сделку не с той стадии пропустили молча — её надо назвать"
+
+
+def test_recon_is_owned_and_moves_to_pay(env):
+    """RCM5TT/PKEDEH 10.12.2026: вручную вернули на «Итоговую сверку», пакет ушёл в «ждём оплату»,
+    а сделки остались на сверке. Recon — стадия пакета, её нужно догонять."""
+    db, m = env
+    db.execute(text("""UPDATE sales_deals SET our_stage_id = (SELECT id FROM sales_stages WHERE name = 'Итоговая сверка')
+                        WHERE id IN (SELECT deal_id FROM master_deal_items WHERE master_deal_id = :m)"""), {"m": m.id})
+    m.status = ST.WAIT_PAY
+    DS.follow(db, m, ST.ISSUE, _U())
+    assert _stages(db, m) == {"Оплата"}
 
 
 def test_start_package_waiting_for_close_does_not_move_deals(env):

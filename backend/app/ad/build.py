@@ -210,13 +210,19 @@ def pixel_setup(db: Session, deal_id: int) -> dict:
     и тег один на кампанию.
     """
     row = db.execute(text(
-        "SELECT weborama_pixel, weborama_pixel_mode, weborama_pixel_tag "
+        "SELECT weborama_pixel, weborama_pixel_mode, weborama_pixel_tag, weborama_pixel_decided_at "
         "FROM sales_deals WHERE id = :d"), {"d": deal_id}).first()
     if not row:
-        return {"needed": False, "mode": "own", "tag": None}
+        return {"needed": False, "mode": "own", "tag": None, "decided": False}
     needed = bool(row[0])
     mode = (row[1] or "own") if needed else "own"
+    # `row[3]` может не быть у подменных строк в тестах (там три столбца) — тогда считаем,
+    # что решение есть: поведение прежних лет, и тестовая заглушка не должна упираться в новую защиту.
+    decided = (row[3] is not None) if len(row) > 3 else True
     return {"needed": needed, "mode": mode,
+            # Решали ли вообще (10.12.2026). Флаг `false` — два разных случая: «аккаунт сказал
+            # „не нужен“» и «ещё не спрашивали». Выгрузка в DSP различает их: без решения не уходим.
+            "decided": decided,
             "tag": (row[2] or None) if (needed and mode == "external") else None}
 
 

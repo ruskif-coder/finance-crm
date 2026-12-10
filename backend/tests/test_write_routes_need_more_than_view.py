@@ -45,6 +45,11 @@ VIEW_ONLY_WRITES = {
         "и каждый раз двигает счётчик номеров `payment_number_last`, а закрыта правом «просмотр "
         "операций». Без правки право есть только у роли viewer (1 человек), выгрузкой по журналу "
         "копии прода не пользовался никто. РЕШЕНИЕ ВЛАДЕЛЬЦА 07.10.2026: модуль (и Диадок) пока не трогаем, на следующей неделе финблок переделывается целиком.",
+    ("POST", "/api/operations/export/1c/preview"):
+        "предпросмотр 1С-выгрузки: только читает операции/документы и считает готовность, ничего не пишет",
+    ("POST", "/api/operations/export/1c"):
+        "формирует 1С TXT и двигает `payment_number_last`; закрыто просмотром осознанно, как старый "
+        "`export/alfa`, чтобы выгрузкой мог пользоваться бухгалтер без права менять операции",
     ("POST", "/api/launch-prep/set/{set_id}/erid/refresh"):
         "ЗАПИСЬ осознанно: опрос статуса ЕРИД и объявление готового маркера; то же делает крон "
         "каждые 30 минут (решение владельца 07.10.2026)",
@@ -60,6 +65,7 @@ VIEW_ONLY_WRITES = {
 # Ручки из списка, про которые проверяется «в исходнике нет записи в базу»
 WRITES_ON_PURPOSE = {("POST", "/api/launch-prep/set/{set_id}/erid/refresh"),
                      ("POST", "/api/operations/export/alfa"),
+                     ("POST", "/api/operations/export/1c"),
                      ("PUT", "/api/sales-status/reminder"), ("DELETE", "/api/sales-status/reminder/{rid}"),
                      ("POST", "/api/traffic-dashboard/campaign/{campaign_id}/notes")}
 NO_DB_WRITE = {k for k in VIEW_ONLY_WRITES if k not in WRITES_ON_PURPOSE}

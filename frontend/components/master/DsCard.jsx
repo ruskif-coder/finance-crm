@@ -25,8 +25,8 @@ function Kit({ k, rows, rate, doc, code, onPick, setErr, basis, busy, onBasis, c
   const [open, setOpen] = useState(false)
   const sign = doc?.sign?.state || 'upd'
   return (
-    <div style={{ display: 'flex', alignItems: 'stretch', background: 'var(--bg-tint)', border: `1px solid ${signFrame(sign, true)}`, borderRadius: 12, minWidth: 0, transition: 'border-color var(--dur-slow) ease' }}>
-    <div onClick={() => setOpen(o => !o)} style={{ flex: '0 1 420px', minWidth: 'min(360px,100%)', display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', columnGap: 14, rowGap: 5, padding: '11px 13px',
+    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'stretch', background: 'var(--bg-tint)', border: `1px solid ${signFrame(sign, true)}`, borderRadius: 12, minWidth: 0, transition: 'border-color var(--dur-slow) ease' }}>
+    <div onClick={() => setOpen(o => !o)} style={{ flex: '1 1 420px', minWidth: 'min(360px,100%)', boxSizing: 'border-box', display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', columnGap: 14, rowGap: 5, padding: '11px 13px',
       minHeight: 0, cursor: 'pointer', alignContent: 'start' }}>
       <span style={{ gridColumn: 1, display: 'flex', alignItems: 'baseline', gap: 8 }}>
         <span style={{ ...HEAD, fontWeight: 700, color: 'var(--accent-fg)' }}>УПД № {k.upd_no}</span>
@@ -66,7 +66,7 @@ function Kit({ k, rows, rate, doc, code, onPick, setErr, basis, busy, onBasis, c
     </div>
       {/* основание к закрытию этого УПД — в том же блоке, справа (владелец 19.10.2026: «объедини в один блок», карточка УПД — как была) */}
       {!!basis && (
-        <div data-noexp style={{ flex: '1 1 0', minWidth: 0, padding: '11px 14px', borderLeft: '1px solid var(--accent-border)' }}>
+        <div data-noexp style={{ flex: '1 1 320px', minWidth: 0, boxSizing: 'border-box', padding: '11px 14px', borderLeft: '1px solid var(--accent-border)' }}>
           <BasisRow code={code} u={basis} busy={busy} onSaved={onBasis} compact />
         </div>
       )}

@@ -21,7 +21,7 @@ const SECTIONS = [
   // adminOnly, а не своё право: экран показывает инфраструктуру, как «Пользователи» и
   // «Роли», и секцию в конструкторе ролей можно выдать по неосторожности.
   { id: 'system', label: 'Статус', href: '/settings/system', adminOnly: true },
-  { id: 'balances', label: 'Остатки', href: '/settings/balances', perm: 'settings_balances' },
+  { id: 'balances', label: 'Банки и счета', href: '/settings/balances', perm: 'settings_balances' },
   { id: 'articles', label: 'Статьи', href: '/settings/articles', perm: 'settings_articles' },
   { id: 'pipelines', label: 'Воронки', href: '/settings/pipelines', perm: 'settings_pipelines' },
   { id: 'stages', label: 'Стадии', href: '/settings/stages', perm: 'settings_pipelines' },
