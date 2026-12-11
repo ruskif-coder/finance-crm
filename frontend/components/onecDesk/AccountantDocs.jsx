@@ -35,7 +35,7 @@ import { pctComma } from '@/lib/salesFormat';
 
 const AD_RISE = 'm-rise var(--dur-slow) var(--ease-out) both';   // анимация появления строкой: гейт check-tokens пускает в стили только переменные globals.css
 const EDO_LOCKED = new Set(['ждёт подписи клиента', 'подписан клиентом', 'клиент отклонил', 'ждёт аннулирования', 'аннулирован · ждёт перевыпуска']);
-const TABS = [['wait', 'Заявки на документы', 'var(--accent)'], ['returned', 'Возвращены аккаунту', 'var(--warning)'], ['done', 'Внесены', 'var(--income)'], ['scan', 'Ждут сканов', 'var(--warning)'], ['all', 'Все', null], ['archive', 'Архив', null]];   // архив — по кнопке (владелец 12.11.2026)   // стенд: «Ждут сканов» — после «Внесены» (владелец 09.11.2026)
+const TABS = [['wait', 'Заявки', 'var(--accent)'], ['attention', 'Внимание', 'var(--danger)'], ['returned', 'Возвращены аккаунту', 'var(--warning)'], ['done', 'Внесены', 'var(--income)'], ['scan', 'Ждут сканов', 'var(--warning)'], ['all', 'Все', null], ['archive', 'Архив', null]];   // архив — по кнопке (владелец 12.11.2026)   // стенд: «Ждут сканов» — после «Внесены» (владелец 09.11.2026)
 const RETURN_REASONS = ['реквизиты покупателя', 'сумма не та', 'нет подписанного ДС', 'основание / период'];
 const ACCEPT = { invPdf: '.pdf', updPdf: '.pdf', updXml: '.xml,.zip' };
 const plural = (n, a, b, c) => { const m = n % 10, h = n % 100; return m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 12 || h > 14) ? b : c; };
@@ -65,10 +65,16 @@ export default function AccountantDocs({ data, onUpload, onParseXml, onCheckNumb
   const fail = e => showToast((e && e.message) || 'Не получилось — попробуйте ещё раз', 5000);
 
   const reqs = useMemo(() => data.requests.map(r => { const r1 = status[r.code] ? { ...r, status: status[r.code] } : r; return scans[r.code] ? { ...r1, ds_signed: true, ds_scan_url: scans[r.code].url, _scanAt: scans[r.code].at } : r1; }), [data.requests, status, scans]);
-  const attention = data.attention || [];
+  const attention = useMemo(() => data.attention || [], [data.attention]);
+  const attentionCodes = useMemo(() => new Set(attention.map(x => x.code)), [attention]);
   const formOf = code => forms[code] || EMPTY_FORM;
   const searching = q.trim().length > 0;
-  const list = useMemo(() => sortQueue(searching ? reqs.filter(r => matches(r, q)) : reqs.filter(r => inTab(r, tab))), [reqs, q, tab, searching]);
+  const list = useMemo(() => {
+    if (tab === 'attention') return sortQueue(searching ? attention.filter(r => matches(r, q)) : attention)
+    return sortQueue(searching ? reqs.filter(r => matches(r, q)) : reqs.filter(r => (
+      inTab(r, tab) && (tab === 'all' || !attentionCodes.has(r.code))
+    )))
+  }, [reqs, attention, attentionCodes, q, tab, searching]);
 
   /* группы очереди (по умолчанию — по покупателю и договору) */
   const groups = useMemo(() => {
@@ -79,21 +85,20 @@ export default function AccountantDocs({ data, onUpload, onParseXml, onCheckNumb
   const nav = useMemo(() => groups.flatMap(g => g.items.map(r => r.code)), [groups]);
 
   const [sel, setSel] = useState(() => (sortQueue(data.requests.filter(r => r.status === 'wait'))[0] || {}).code);
-  const r = (sel && list.some(x => x.code === sel) ? reqs.find(x => x.code === sel) : list[0]);
+  const r = (sel && list.some(x => x.code === sel) ? list.find(x => x.code === sel) : list[0])
   const select = useCallback(code => { setSel(code); setRet({ open: false, reason: '', text: '' }); if (!seen[code]) { setSeen(s => ({ ...s, [code]: true })); onSeen && onSeen(code); } }, [seen, onSeen]);
   const selectAttention = useCallback(code => {
-    const x = reqs.find(r => r.code === code);
-    setQ('');
-    setTab(!x ? 'all' : x.status === 'done' ? 'done' : x.status === 'returned' ? 'returned' : 'wait');
-    select(code);
-  }, [reqs, select]);
+    setQ('')
+    setTab('attention')
+    select(code)
+  }, [select])
 
-  /* «Вернуть на переделку» прошло (19.11.2026): заявка уходит в «Заявки на документы» у всех на глазах — вкладка, поиск и
+  /* «Вернуть на переделку» прошло (19.11.2026): заявка уходит в «Заявки» у всех на глазах — вкладка, поиск и
      группировка не трогаются; строка вспыхивает, счётчик вкладки тоже, плашка с переходом. Локальная отметка 'wait' перебивает
      и отметку 'done', поставленную внесением в этой же сессии, — иначе строка осталась бы во «Внесены». */
   useEffect(() => { if (!redone) return undefined; const code = redone.code;
     setStatus(s => ({ ...s, [code]: 'wait' })); setFlash({ code, tab: 'wait' }); setSel(c => (c === code ? null : c));   // панель — на первую строку текущей вкладки, а не на ушедшую
-    showToast(code + ' вернулась в «Заявки на документы»', 6000, { label: 'Открыть', go: () => { setTab('wait'); setQ(''); select(code); setFlash({ code, tab: 'wait', at: Date.now() }); setToast(''); } });
+    showToast(code + ' вернулась в «Заявки»', 6000, { label: 'Открыть', go: () => { setTab('wait'); setQ(''); select(code); setFlash({ code, tab: 'wait', at: Date.now() }); setToast(''); } });
     const t = setTimeout(() => setFlash(null), 2200); return () => clearTimeout(t); }, [redone]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ── форма выбранной заявки ── */
@@ -181,13 +186,15 @@ export default function AccountantDocs({ data, onUpload, onParseXml, onCheckNumb
             <span style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-0.02em' }}>Закрывающие документы</span>
             <span style={{ fontFamily: MONO, fontSize: 11.5, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>счёт и УПД по мастер-сделкам · сейчас {msk(nowMs).dm} · ожидание — в рабочих часах</span>
           </span>
-          <span role="tablist" style={{ display: 'inline-flex', gap: 6, marginLeft: 18 }}>
-            {TABS.map(([k, label, dot]) => { const on = !searching && tab === k, n = reqs.filter(x => inTab(x, k)).length;
+          <span role="tablist" style={{ display: 'inline-flex', gap: 6, marginLeft: 18, flex: '1 1 0%', minWidth: 0, overflowX: 'auto', overflowY: 'hidden', paddingBottom: 2 }}>
+            {TABS.map(([k, label, dot]) => { const on = !searching && tab === k, n = k === 'attention' ? attention.length
+              : k === 'all' ? reqs.length
+                : reqs.filter(x => inTab(x, k) && !attentionCodes.has(x.code)).length;
               return <span key={k} role="tab" aria-selected={on} tabIndex={0} onClick={() => { setTab(k); setQ(''); }} onKeyDown={e => e.key === 'Enter' && (setTab(k), setQ(''))}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 36, boxSizing: 'border-box', padding: '0 14px', borderRadius: 12, fontSize: 13, fontWeight: on ? 700 : 600, cursor: 'pointer', background: on ? 'var(--accent-tint)' : 'var(--bg-card)', color: on ? 'var(--accent-fg)' : 'var(--text-secondary)', border: `1px solid ${on ? 'var(--accent-border)' : 'var(--border-card)'}` }}>
                 {dot && <Dot c={dot} s={7} />}{label}<span key={flash && flash.tab === k ? 'f' + (flash.at || 0) : 'n'} style={{ fontFamily: MONO, fontSize: 12, fontWeight: 700, color: on ? 'var(--accent-fg)' : 'var(--text-muted)', padding: '0 4px', borderRadius: 6, animation: flash && flash.tab === k ? 'm-flash 2s var(--ease-out) both' : undefined }}>{k === 'archive' && !archiveLoaded ? '…' : n}</span></span>; })}
           </span>
-          <span style={{ marginLeft: 'auto', width: 420 }}><Input value={q} onChange={e => setQ(e.target.value)} placeholder={archiveLoaded ? '⌕  Поиск по всем и архиву: покупатель, ИНН, № ДС, код' : '⌕  Поиск по всем: покупатель, ИНН, № ДС, код'} aria-label="Поиск по всем заявкам" /></span>
+          <span style={{ marginLeft: 'auto', width: 'clamp(220px, 30vw, 420px)', flex: '0 1 420px', minWidth: 0 }}><Input value={q} onChange={e => setQ(e.target.value)} placeholder={archiveLoaded ? '⌕  Поиск по всем и архиву: покупатель, ИНН, № ДС, код' : '⌕  Поиск по всем: покупатель, ИНН, № ДС, код'} aria-label="Поиск по всем заявкам" /></span>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '640px minmax(0,1fr)', gap: 14, alignItems: 'stretch', flex: '1 1 auto', animation: AD_RISE, animationDelay: '0.07s' }}>

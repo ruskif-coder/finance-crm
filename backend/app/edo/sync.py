@@ -96,8 +96,11 @@ def _mark_doc(db: Session, row: EdoDocument, status_text: str, user=None, info: 
     if target == S.DOC_ANNULLED:
         row.annul_state = status_text
         row.annulled_at = datetime.utcnow()
-        if not row.annul_initiator:
-            row.annul_initiator = "контрагент"   # мы ставим «мы» при создании заявки
+        # Статус «Аннулирован» не говорит, кто инициировал отзыв. Раньше здесь
+        # безусловно ставился «контрагент», и старые наши аннулирования попадали
+        # в «Требует внимания» как отказ клиента. Инициатора оставляем пустым
+        # (наш — уже проставлен заявкой), а «контрагент» ставит только реальный
+        # отказ/аннулирование со стороны контрагента.
         from app.edo import annulment as AN
         AN.confirm_for_doc(db, row, user)
         return False
@@ -168,7 +171,7 @@ def apply_message(db: Session, data: dict, user=None) -> dict:
             row.entity_id = entity["EntityId"]
         if row.entity_id:
             from app.edo.links import web_link
-            row.web_link = web_link(msg.message_id if msg is not None else msg_id, row.entity_id) or row.web_link
+            row.web_link = web_link(msg.message_id if msg is not None else msg_id, row.entity_id, db=db) or row.web_link
         if _mark_doc(db, row, status, user, info):
             marked += 1
     closed = 0

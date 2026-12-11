@@ -130,7 +130,7 @@ def options(db: Session, m) -> dict:
                     "label": markup_label(d.kind, d.markup or {}) or d.kind,
                     "state": d.state, "signed": d.state == S.DOC_SIGNED,
                     "entity_id": d.entity_id,
-                    "web_link": d.web_link or web_link(msg.message_id, d.entity_id),
+                    "web_link": d.web_link or web_link(msg.message_id, d.entity_id, db=db),
                     "can_annul": not why, "why": why})
     return {"documents": out, "pending": _pending_view(live), "message": msg.message_id,
             "draft": msg.state == S.MESSAGE_DRAFT, "preflight": preflight(db, m)}

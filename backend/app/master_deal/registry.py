@@ -97,7 +97,7 @@ def _rows(db: Session, user) -> list:
             "created_at": _iso(at, timespec="seconds"),
             "document_id": doc_id, "annulment_id": annul_id,
             "document_kind": doc_kind, "entity_id": entity_id,
-            "web_link": web_link or EDO_LINK(remote_mid, entity_id),
+            "web_link": web_link or EDO_LINK(remote_mid, entity_id, db=db),
             "number": number or upd_no,
         })
     # Чипы подписи и оплаты — двумя запросами на весь реестр, а не по запросу на строку (04.12.2026).

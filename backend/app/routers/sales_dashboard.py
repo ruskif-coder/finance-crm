@@ -29,7 +29,7 @@ from fastapi.responses import FileResponse
 
 from app.files_safe import existing_upload_path, remove_upload
 from app.database import get_db
-from app.models import User, Counterparty, AuditLog, Role
+from app.models import User, Counterparty, AuditLog
 from app import own_company
 from app.final_recon import flow as _flow
 from app.permissions import require_permission, require_any_permission
@@ -630,21 +630,14 @@ def list_reps(role: str = "sales", db: Session = Depends(get_db),
     в селекторе, но их сделки ей всё равно не отдадут — видимость режется отдельно
     (_apply_own_scope), и селектор чужого её не обходит."""
     field = SalesDeal.account_manager_id if role == "account" else SalesDeal.sales_rep_id
-    seen = {r[0] for r in db.query(field).filter(field.isnot(None)).distinct().all()}
-    active_sellers = set()
     if role == "sales":
-        # Новый продавец без сделок — всё ещё продавец: без него селектор
-        # «смотреть чужого» не даёт назначить первую сделку (Влад Дяченко, 11.12.2026).
-        active_sellers = {r[0] for r in (
-            db.query(SalesRep.id)
-            .join(User, User.id == SalesRep.user_id)
-            .join(Role, Role.id == User.role_id)
-            .filter(SalesRep.is_active.is_(True), User.is_active == 1,
-                    Role.staff_group == "seller")
-            .all())}
-    rows = db.query(SalesRep).order_by(SalesRep.name).all()
-    keep = (lambda r: r.id in seen) if role == "account" else \
-           (lambda r: r.is_sales_head or r.id in seen or r.id in active_sellers)
+        from app.sales.sellers import available_reps
+        rows = available_reps(db)
+        keep = lambda r: True
+    else:
+        seen = {r[0] for r in db.query(field).filter(field.isnot(None)).distinct().all()}
+        rows = db.query(SalesRep).order_by(SalesRep.name).all()
+        keep = lambda r: r.id in seen
     mine = db.query(SalesRep.id).filter(SalesRep.user_id == current_user.id).first()
     return {"items": [{"id": r.id, "name": r.name, "linked": r.user_id is not None,
                        "is_head": r.is_sales_head}
@@ -3316,6 +3309,16 @@ def filter_options(db: Session = Depends(get_db),
     # чтобы не утекали имена/объёмы чужих (сам список справочников остаётся полным).
     own = _own_rep_ids_or_all(db, current_user, "sales_registry")
 
+    def _seller_filter_options(db, own):
+        """Сейлзы по правилу владельца: активные — все, деактивированные — только
+        с открытой сделкой (не только те, что уже встречались в сделках)."""
+        from app.sales.sellers import available_reps
+        counts = dict(_apply_own_scope(
+            db.query(SalesDeal.sales_rep_id, func.count(SalesDeal.id)), own)
+            .group_by(SalesDeal.sales_rep_id).all())
+        return [{"value": r.id, "label": r.name, "count": counts.get(r.id, 0)}
+                for r in available_reps(db)]
+
     def counted(column):
         rows = (_apply_own_scope(db.query(column, func.count(SalesDeal.id)), own)
                   .group_by(column).order_by(func.count(SalesDeal.id).desc()).all())
@@ -3345,8 +3348,7 @@ def filter_options(db: Session = Depends(get_db),
                  "count": counts.get(m.id, 0)} for m in rows]
         return sorted(opts, key=lambda x: (x["label"] or "").lower())
 
-    rep_a, acct_a = aliased(SalesRep), aliased(SalesRep)
-    # Число сделок по позициям светофора 2/2/2 — для фильтра «Слой денег» (6 пунктов).
+    acct_a = aliased(SalesRep)    # Число сделок по позициям светофора 2/2/2 — для фильтра «Слой денег» (6 пунктов).
     sk_counts = dict(
         _apply_own_scope(
             db.query(SalesStage.stage_key, func.count(SalesDeal.id))
@@ -3444,7 +3446,7 @@ def filter_options(db: Session = Depends(get_db),
         "advertiser_id": directory(SalesAdvertiser, SalesDeal.advertiser_id),
         "brand_id": named(SalesBrand, SalesDeal.brand_id),
         "agency_id": directory(SalesAgency, SalesDeal.agency_id),
-        "sales_rep_id": named(rep_a, SalesDeal.sales_rep_id),
+        "sales_rep_id": _seller_filter_options(db, own),
         "account_manager_id": named(acct_a, SalesDeal.account_manager_id),
         "product": [{"value": r["value"], "label": r["value"], "count": r["count"]}
                     for r in counted(SalesDeal.product)],

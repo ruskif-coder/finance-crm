@@ -58,7 +58,8 @@ def requests_list(db: Session = Depends(get_db), user: User = Depends(get_curren
     from app.edo.links import web_link
     for x in db.execute(_SQL).mappings().all():
         row = dict(x)
-        row["web_link"] = row.get("web_link") or web_link(row.get("remote_message_id"), row.get("entity_id"))
+        row["web_link"] = row.get("web_link") or web_link(row.get("remote_message_id"),
+                                                          row.get("entity_id"), db=db)
         row["preflight_url"] = f"/master-deals/{row['package']}/edo/annul/preflight"
         rows.append(row)
     return {"rows": rows, "count": len(rows)}

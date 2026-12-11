@@ -455,7 +455,7 @@ def _bind_remote_documents(db: Session, msg, got: dict) -> None:
             row.custom_id = custom
         from app.edo.links import web_link
         if row.entity_id:
-            row.web_link = web_link(msg.message_id, row.entity_id) or row.web_link
+            row.web_link = web_link(msg.message_id, row.entity_id, db=db) or row.web_link
         if row in unmatched:
             unmatched.remove(row)
 

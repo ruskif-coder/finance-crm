@@ -477,9 +477,16 @@ def list_staff(group: Optional[str] = None, only_active: bool = True,
         q = q.filter(Role.staff_group == group)
     else:
         q = q.filter(Role.staff_group.isnot(None))
-    if only_active:
-        q = q.filter(User.is_active == 1)
-    rows = q.all()
+    if group == "seller":
+        from app.sales.sellers import seller_user_ids
+        allowed = seller_user_ids(db) if only_active else None
+        rows = q.all()
+        if allowed is not None:
+            rows = [(u, r) for u, r in rows if u.id in allowed]
+    else:
+        if only_active:
+            q = q.filter(User.is_active == 1)
+        rows = q.all()
     items = [{"id": u.id, "name": u.name, "group": r.staff_group, "is_master": bool(r.is_master)}
              for u, r in rows]
     items.sort(key=lambda x: (not x["is_master"], x["name"]))
