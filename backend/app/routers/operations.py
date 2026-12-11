@@ -961,6 +961,34 @@ class OperationBulkDelete(BaseModel):
     # частями). Решение владельца 23.09.2026: цепочка удаляется только с паролем.
     password: Optional[str] = None
 
+def _bulk_bank(db: Session, operation, bank_name, account_id) -> None:
+    """Массовая смена банка: сначала счёт, потом строка банка.
+
+    Раньше поля применялись к операции ДО `resolve_account`, и старый `bank_account_id`
+    перебивал новый банк: выбранный в массовой правке банк не менялся. Здесь новый счёт
+    выбирается из запроса, а имя банка выводится из счёта.
+    """
+    acc = None
+    if account_id not in (None, ""):
+        try:
+            acc = db.get(BankAccount, int(account_id))
+        except (TypeError, ValueError):
+            acc = None
+        if acc is None or not acc.is_active:
+            raise bank_service.BankError(400, "Выбранный счёт не найден или в архиве")
+    elif bank_name:
+        acc = bank_service.default_account(db, bank_name)
+    if acc is not None:
+        operation.bank_account_id = acc.id
+        operation.bank = acc.bank.name
+        return
+    if operation.status == "ОПЛАЧЕНО":
+        raise bank_service.BankError(
+            400, f"У банка «{bank_name or operation.bank or '—'}» нет активного счёта — оплата выпадет из остатков")
+    operation.bank_account_id = None
+    operation.bank = bank_name or operation.bank
+
+
 @router.patch("/bulk")
 def bulk_update_operations(
     payload: OperationBulkUpdate,
@@ -977,6 +1005,8 @@ def bulk_update_operations(
     fields = payload.dict(exclude={"ids"}, exclude_unset=True)
     if not fields:
         raise HTTPException(status_code=400, detail="Не указаны поля для изменения")
+    bank_name = fields.pop("bank", None)
+    account_id = fields.pop("bank_account_id", None)
 
     operations = db.query(Operation).filter(Operation.id.in_(payload.ids)).all()
     if not operations:
@@ -990,15 +1020,12 @@ def bulk_update_operations(
         # что и при создании/одиночном редактировании операции (см. выше).
         if 'vat_rate' in fields:
             operation.vat_fact = compute_vat_fact(operation.income, operation.expense, operation.vat_rate)
-        if 'bank' in fields or 'bank_account_id' in fields:
+        if bank_name is not None or account_id is not None:
             try:
-                acc = bank_service.resolve_account(db, operation.bank_account_id, operation.bank,
-                                                   require=operation.status == "ОПЛАЧЕНО")
+                _bulk_bank(db, operation, bank_name, account_id)
             except bank_service.BankError as e:
                 db.rollback()
                 raise HTTPException(e.status, e.message)
-            if acc is not None:
-                operation.bank_account_id, operation.bank = acc.id, acc.bank.name
         # Те же инварианты, что и у одиночной правки. Массовая правка их не проверяла
         # вовсе, то есть строгий путь (PUT) отказывал, а быстрый (выделить сто строк и
         # поменять статус) — пропускал. Отказ адресный: без номера операции человек,
@@ -1019,7 +1046,8 @@ def bulk_update_operations(
 
     db.commit()
 
-    changed_desc = ", ".join(f"{k}={v}" for k, v in fields.items())
+    changed_desc = ", ".join(f"{k}={v}" for k, v in {**fields, **({"bank": bank_name} if bank_name else {}),
+                                                      **({"bank_account_id": account_id} if account_id else {})}.items())
     log_action(db, current_user, "bulk_update_operation", entity_type="operation", entity_id=None,
                details=f"ids={payload.ids}; {changed_desc}")
 

@@ -73,16 +73,33 @@ def rows(db: Session, user) -> list:
 def _rows(db: Session, user) -> list:
     from app.master_deal import issue as IS
     from app.master_deal.models import MasterDeal
+    from app.edo.links import web_link as EDO_LINK
     own = SC.own_reps(db, user)
     fin = SC.can_finance(db, user)
     # Заявки на подпись — коротким блоком в строке: второй режим экрана «Требует подписи» фильтрует тот же массив.
     reqs = {}
-    for mid, rid, kind, state, at in db.execute(text("""
-            SELECT master_deal_id, id, kind, state, created_at FROM edo_requests
-             WHERE state IN ('ждёт подписи', 'подписано, ждём подтверждения')
-             ORDER BY created_at, id""")).all():
-        reqs.setdefault(mid, []).append({"id": rid, "kind": kind, "state": state,
-                                         "created_at": _iso(at, timespec="seconds")})
+    for mid, rid, kind, state, at, doc_id, annul_id, doc_kind, entity_id, web_link, remote_mid, number, upd_no in db.execute(text("""
+            SELECT r.master_deal_id, r.id, r.kind, r.state, r.created_at,
+                   r.document_id, r.annulment_id, d.kind, d.entity_id, d.web_link,
+                   em.message_id, a.number, k.upd_no
+              FROM edo_requests r
+              JOIN edo_messages em ON em.id = r.message_id
+              LEFT JOIN edo_annulments an ON an.id = r.annulment_id
+              LEFT JOIN edo_documents d ON d.id = r.document_id
+              LEFT JOIN sales_annexes a ON a.id = d.annex_id
+              LEFT JOIN master_deal_upds k ON k.id = d.upd_id
+             WHERE r.state IN ('ждёт подписи', 'подписано, ждём подтверждения')
+               AND (r.kind = 'аннулировать' AND an.state IN ('ждёт подписи', 'ждёт аннулирования')
+                    OR r.kind = 'отправить' AND em.state = 'черновик')
+             ORDER BY r.created_at, r.id""")).all():
+        reqs.setdefault(mid, []).append({
+            "id": rid, "kind": kind, "state": state,
+            "created_at": _iso(at, timespec="seconds"),
+            "document_id": doc_id, "annulment_id": annul_id,
+            "document_kind": doc_kind, "entity_id": entity_id,
+            "web_link": web_link or EDO_LINK(remote_mid, entity_id),
+            "number": number or upd_no,
+        })
     # Чипы подписи и оплаты — двумя запросами на весь реестр, а не по запросу на строку (04.12.2026).
     signed = {}
     for mid, total, ok in db.execute(text("""

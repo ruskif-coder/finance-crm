@@ -8,7 +8,10 @@ import CopyCode from '@/components/CopyCode'
 import { chipsOf, rkTone, sysSquares, TONE_BAR, TONE_FG, ticksOf } from './rkModel'
 import { dm } from '@/lib/salesFormat'
 
-export const RK_GRID = '14px 64px minmax(240px,1.6fr) 62px 132px 112px 84px 118px 92px 84px minmax(170px,1fr) 92px 92px 176px'
+// Минимумы двух гибких колонок (название РК и «выполнение») держим низкими (14.12.2026): при
+// 240+170 нижняя граница сетки выходила 1 688 px, и на окне уже ~1 760 строка переполняла карточку —
+// содержимое уезжало за правый край, а раскрытый график уходил за экран (владелец, РК 94U2FB).
+export const RK_GRID = '14px 64px minmax(140px,1.6fr) 62px 132px 112px 84px 118px 92px 84px minmax(120px,1fr) 92px 92px 176px'
 
 const mono = { fontFamily: MONO, fontSize: 12, textAlign: 'right', whiteSpace: 'nowrap' }
 const pctText = (v) => (v == null ? '' : `${Number(v).toFixed(1).replace('.', ',')} %`)
@@ -29,7 +32,7 @@ export function RkHead({ sort, onSort }) {
   const h = (k, label, extra = {}) => <SortCap k={k} sort={sort} onSort={onSort} {...extra}>{label}</SortCap>
   const right = { style: { textAlign: 'right' } }
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: RK_GRID, gap: 12, alignItems: 'center', padding: '0 15px 0 19px', ...cap }}>
+    <div style={{ display: 'grid', gridTemplateColumns: RK_GRID, gap: 10, alignItems: 'center', padding: '0 15px 0 19px', ...cap }}>
       <span />{h('code', 'Сделка')}{h('title', 'Название РК')}{h('product', 'Услуга')}{h('sites', 'Площадки')}{h('status', 'Статус РК')}
       <span title="Е — ЕРИД креативов · W — пиксель Weborama · D — заведено в DSP · С — скрины запуска" style={{ whiteSpace: 'nowrap' }}>Е · W · D · С</span>
       {h('period', 'Период')}{h('plan', 'План', right)}{h('fact', 'Факт', right)}
@@ -80,7 +83,7 @@ export default function RkRow({ r, open, mayEdit, mayReport, onToggle, onStart, 
   const block = r.dsp_block
   return (
     <div id={`rk-row-${r.id}`} onClick={onToggle} title={`${open ? 'Свернуть РК' : 'Развернуть РК'} · трафик: ${r.traffic || 'не назначен'}`}
-      style={{ display: 'grid', gridTemplateColumns: RK_GRID, gap: 12, alignItems: 'center', boxSizing: 'border-box', height: 50,
+      style={{ display: 'grid', gridTemplateColumns: RK_GRID, gap: 10, alignItems: 'center', boxSizing: 'border-box', height: 50,
         padding: '0 14px 0 18px', cursor: 'pointer', background: open ? 'var(--bg-tint)' : 'var(--bg-card)',
         // раскрытая карточка без overflow:hidden (поповеры), поэтому верхние углы строки скругляем сами — как у карточки
         borderRadius: '18px 18px 0 0',

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Head from 'next/head'
 import { useRouter } from 'next/router'
+import Link from 'next/link'
 import Navbar, { can } from '@/components/Navbar'
 import SettingsTabs, { settingsSectionAllowed } from '@/components/SettingsTabs'
 import { MONO, UI, card, inp, sel, primaryBtn, btn, Modal } from '@/components/salesTableKit'
@@ -372,6 +373,24 @@ export default function BanksAndAccounts() {
                         </div>
                       ))}
                     </div>
+                    {!!(bank.credit_lines || []).length && (
+                      <div style={{ marginTop: 14, padding: '12px 14px', border: '1px solid var(--warning-border)', background: 'var(--warning-tint)', borderRadius: 12 }}>
+                        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+                          <span style={{ ...FIELD_CAP, color: 'var(--warning-fg)' }}>Кредитная линия</span>
+                          <Link href="/finance/operations?tab=credit" style={{ marginLeft: 'auto', fontSize: 12, fontWeight: 700, color: 'var(--accent-fg)' }}>Все кредиты →</Link>
+                        </div>
+                        {(bank.credit_lines || []).map((c) => (
+                          <div key={c.id} style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginTop: 7, fontSize: 12.5 }}>
+                            <span>лимит <b style={{ fontFamily: MONO }}>{accountAmount(c.limit_amount, 'RUB')}</b></span>
+                            <span>выбрано <b style={{ fontFamily: MONO, color: 'var(--warning-fg)' }}>{accountAmount(c.used_amount, 'RUB')}</b></span>
+                            <span>свободно <b style={{ fontFamily: MONO, color: c.free < 0 ? 'var(--danger-fg)' : 'var(--accent-fg)' }}>{accountAmount(c.free, 'RUB')}</b></span>
+                          </div>
+                        ))}
+                        <div style={{ marginTop: 6, fontSize: 11.5, color: 'var(--text-muted)' }}>Кредит не входит в остаток счёта: остаток — это деньги, кредит — отдельная линия.
+                          {' '}Справочно с учётом выбранного кредита: <b style={{ fontFamily: MONO, color: 'var(--text-secondary)' }}>{accountAmount(bankValue(bank, 'balance') + (bank.credit_lines || []).reduce((s, c) => s + (c.used_amount || 0), 0), 'RUB')}</b>.
+                        </div>
+                      </div>
+                    )}
                   </div>
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
                     <span style={{ fontSize: 16, fontWeight: 800 }}>Счета</span>

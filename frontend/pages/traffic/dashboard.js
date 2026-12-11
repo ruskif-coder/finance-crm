@@ -792,8 +792,11 @@ export default function TrafficDashboard() {
                           onAdd={note => addNote(r, note)} onClose={() => toggleLog(r)} />
                       </div>
                     )}
-                    <div style={{ display: 'flex', alignItems: 'stretch' }}>
-                      <div style={{ flex: '1 1 auto', minWidth: 0, borderRight: '1px solid var(--border-card)' }}>
+                    {/* Раскладка «площадки | аналитика» (14.12.2026, владелец): карточка не расширяется — правый блок
+                        всегда `ANALYTICS_W`, левая часть сжимается первой и её таблица уходит под свой горизонтальный
+                        скролл (внутри `SitesPanel`); без этого строка площадок растягивала карточку за экран. */}
+                    <div style={{ display: 'flex', alignItems: 'stretch', minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
+                      <div style={{ flex: '1 1 0', minWidth: 0, borderRight: '1px solid var(--border-card)' }}>
                         <SitesPanel rk={r} d={d} mayEdit={mayEdit} tgt={tgt} filterNoShows={!!noShows[r.id]}
                           onClearNoShows={() => setNoShows(x => ({ ...x, [r.id]: false }))}
                           handlers={{
@@ -805,7 +808,7 @@ export default function TrafficDashboard() {
                             downloadCreatives: () => downloadDealCreatives(r.deal_id, fail),
                           }} />
                       </div>
-                      <div data-tone="dark" style={{ flex: `0 0 ${ANALYTICS_W}px`, width: ANALYTICS_W, boxSizing: 'border-box', borderRadius: '0 0 18px 0' }}>
+                      <div data-tone="dark" style={{ flex: `0 0 ${ANALYTICS_W}px`, width: ANALYTICS_W, flexShrink: 0, minWidth: 0, boxSizing: 'border-box', borderRadius: '0 0 18px 0' }}>
                         <RkAnalytics rk={r} d={d} st={stat[r.id]} grain={grain[r.id] || 'day'} range={range[r.id] || null}
                           onGrain={g => { setGrain(x => ({ ...x, [r.id]: g })); setRange(x => ({ ...x, [r.id]: null })); loadStat(r.id, g) }}
                           onRange={win => { setRange(x => ({ ...x, [r.id]: win })); loadStat(r.id, grain[r.id] || 'day', win || undefined) }}

@@ -118,9 +118,12 @@ export default function RkPult({ rk, d, sum, mayEdit, mayReport, reps, notesCoun
   return (
     // Одна строка, разделённая по той же границе, что площадки и аналитика под ней (владелец 17.11.2026): справа колонка
     // `ANALYTICS_W` с людьми и управлением — не сжимается; слева шаги делят остаток, при сужении текст уходит в подсказку.
-    <div style={{ display: 'flex', alignItems: 'stretch', boxSizing: 'border-box', borderBottom: '1px solid var(--border-card)' }}>
-      <span style={{ flex: '1 1 auto', display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, padding: '8px 14px 8px 18px',
-        borderRight: '1px solid var(--border-card)' }}>
+    // 14.12.2026 (владелец): карточка не расширяется никогда — правый блок всегда `ANALYTICS_W`, левые шаги уходят
+    // под горизонтальный скролл, если не влезают (раньше пульт растягивал карточку до 2 051 px на РК 22ZNDF).
+    <div style={{ display: 'flex', alignItems: 'stretch', boxSizing: 'border-box', minWidth: 0, maxWidth: '100%',
+      overflow: 'hidden', borderBottom: '1px solid var(--border-card)' }}>
+      <span style={{ flex: '1 1 0', display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, overflowX: 'auto',
+        overflowY: 'hidden', padding: '8px 14px 8px 18px', borderRight: '1px solid var(--border-card)' }}>
         {(sum?.groups || []).map(g => <Step key={g.key} g={g} onAction={onAction} />)}
         {!sum && <span style={{ fontSize: 12, color: 'var(--text-faint)' }}>проверок заведения, сбора и раскладки ещё не было</span>}
       </span>

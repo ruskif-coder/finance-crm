@@ -351,6 +351,8 @@ def create_draft(db: Session, m, user=None, require_reports: bool = False) -> di
         if stored == now:
             return {"id": live.id, "kind": live.kind, "state": live.state, "documents": len(stored),
                     "message_id": live.message_id, "rebuilt": False}
+        from app.edo import annulment as AN
+        AN.close_for_message(db, live, user, "черновик пересобран")
         db.delete(live)                 # документы изменились — старый черновик врёт про хэши
         db.flush()
         rebuilt = True
@@ -451,6 +453,9 @@ def _bind_remote_documents(db: Session, msg, got: dict) -> None:
         row.entity_id = entity.get("EntityId") or info.get("EntityId") or row.entity_id
         if custom:
             row.custom_id = custom
+        from app.edo.links import web_link
+        if row.entity_id:
+            row.web_link = web_link(msg.message_id, row.entity_id) or row.web_link
         if row in unmatched:
             unmatched.remove(row)
 
@@ -515,12 +520,16 @@ def has_counterparty_signature(docs) -> bool:
 
 
 def request_annul(db: Session, m, user, reason: str, agreement: bool = False,
-                  document_ids: Optional[list] = None, mode: str = "only") -> dict:
+                  document_ids: Optional[list] = None, mode: str = "return_agree") -> dict:
     """Заявка на аннулирование. R1 — черновик сначала удаляют; R2 — отправлено без подписи,
     можно односторонне; R3 — контрагент подписал, только по соглашению (agreement=True).
-    `document_ids` — выбранные ДС/УПД; пусто — весь пакет."""
+    `document_ids` — выбранные ДС/УПД; пусто — весь пакет.
+
+    Единственная точка создания — `annulment.create`: она же заводит заявки на документы
+    и пишет событие.
+    """
     from app.edo import annulment as AN
-    from app.edo.models import EdoDocument, EdoMessage, EdoRequest
+    from app.edo.models import EdoDocument, EdoMessage
     reason = (reason or "").strip()
     if not reason:
         raise EdoBuildError(["Аннулирование — с причиной"])
@@ -528,12 +537,7 @@ def request_annul(db: Session, m, user, reason: str, agreement: bool = False,
                                        EdoMessage.state == "отправлен")
            .order_by(EdoMessage.id.desc()).first())
     if msg is None:
-        msg = (db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id, EdoMessage.state == "черновик")
-               .order_by(EdoMessage.id.desc()).first())
-    if msg is None:
         raise EdoBuildError(["у пакета нет выгруженного сообщения"])
-    if msg.state == "черновик":
-        raise EdoBuildError(["R1: черновик ещё не отправлен — удалите его, аннулирование не нужно"])
     docs = db.query(EdoDocument).filter(EdoDocument.message_id == msg.id,
                                         EdoDocument.kind.in_((DOC_DS, DOC_UPD))).all()
     ids = [int(x) for x in (document_ids or [])] or [d.id for d in docs]
@@ -543,67 +547,25 @@ def request_annul(db: Session, m, user, reason: str, agreement: bool = False,
         ann = AN.create(db, m, user, ids, mode, reason, agreement)
     except ValueError as e:
         raise EdoBuildError([str(e)])
-    if ann.get("existing"):
-        return {"id": ann["id"], "state": ann["state"], "existing": True, "agreement": agreement,
-                "mode": mode, "documents": len(ids)}
-    live = (db.query(EdoRequest).filter(EdoRequest.message_id == msg.id, EdoRequest.kind == "аннулировать",
-                                        EdoRequest.state.in_(("ждёт подписи", "подписано, ждём подтверждения")))
-            .first())
-    if live is None:
-        db.add(EdoRequest(kind="аннулировать", master_deal_id=m.id, message_id=msg.id, reason=reason,
-                          state="ждёт подписи", created_by=getattr(user, "id", None)))
-    db.flush()
-    return {"id": ann["id"], "state": ann["state"], "existing": False, "agreement": agreement,
-            "agreement_required": any(d.state == "подписан" for d in docs), "mode": mode,
-            "documents": len(ids)}
-
-
-def send_revocation(db: Session, m, document_id: int, content_b64: str, signature_b64: str, user):
-    """Отправить уже подписанный XML аннулирования (PostMessagePatch). Подпись приходит извне —
-    сертификат в системе не хранится."""
-    from app.edo.client import DiadokClient
-    from app.edo.models import EdoDocument, EdoMessage
-    if not (content_b64 or "").strip() or not (signature_b64 or "").strip():
-        raise EdoBuildError(["нужны XML аннулирования и подпись"])
-    row = db.get(EdoDocument, document_id)
-    if row is None:
-        raise EdoBuildError(["документ не найден"])
-    msg = db.get(EdoMessage, row.message_id)
-    if msg is None or msg.master_deal_id != m.id or not msg.message_id or not row.entity_id:
-        raise EdoBuildError(["документ не из отправленного сообщения пакета"])
-    res = DiadokClient().post_revocation(msg.message_id, row.entity_id, content_b64.strip(), signature_b64.strip())
-    return {"message_id": msg.message_id, "document_id": row.entity_id, "patch": bool(res)}
-
-
-def revocation_xml(db: Session, m, document_id: int, user) -> tuple:
-    """Сгенерировать XML предложения об аннулировании для одного документа (V2)."""
-    from app.edo.client import DiadokClient
-    from app.edo.models import EdoDocument, EdoMessage, EdoRequest
-    row = db.get(EdoDocument, document_id)
-    if row is None:
-        raise EdoBuildError(["документ не найден"])
-    msg = db.get(EdoMessage, row.message_id)
-    if msg is None or msg.master_deal_id != m.id or not msg.message_id:
-        raise EdoBuildError(["документ не из сообщения пакета"])
-    if not row.entity_id:
-        raise EdoBuildError(["у документа нет EntityId — сначала проверьте статусы"])
-    req = (db.query(EdoRequest).filter_by(message_id=msg.id, kind="аннулировать").first())
-    xml = DiadokClient().generate_revocation_request_xml(msg.message_id, row.entity_id,
-                                                         (req.reason if req else "") or "Аннулирование")
-    if isinstance(xml, dict):
-        xml = xml.get("Content") or ""
-    return (f"revocation_{m.code}_{row.kind}.xml", xml.encode("utf-8") if isinstance(xml, str) else xml)
+    return {"id": ann["id"], "state": ann["state"], "existing": ann.get("existing", False),
+            "agreement": agreement,
+            "agreement_required": any(d.state == "подписан" for d in docs),
+            "mode": ann.get("mode", mode), "documents": len(ids),
+            "requests": ann.get("requests", 0)}
 
 
 def _ensure_request(db: Session, m, msg, user=None) -> None:
     """Заявка «отправить» на подпись: одна активная на сообщение (unique-индекс в миграции)."""
-    from app.edo.models import EdoRequest
+    from app.edo.models import EdoDocument, EdoRequest
     live = (db.query(EdoRequest).filter(EdoRequest.message_id == msg.id, EdoRequest.kind == "отправить",
                                         EdoRequest.state.in_(("ждёт подписи", "подписано, ждём подтверждения")))
             .first())
     if live is None:
-        db.add(EdoRequest(kind="отправить", master_deal_id=m.id, message_id=msg.id, state="ждёт подписи",
-                          created_by=getattr(user, "id", None)))
+        doc = (db.query(EdoDocument).filter(EdoDocument.message_id == msg.id)
+               .order_by(EdoDocument.id).first())
+        db.add(EdoRequest(kind="отправить", master_deal_id=m.id, message_id=msg.id,
+                          document_id=doc.id if doc is not None else None,
+                          state="ждёт подписи", created_by=getattr(user, "id", None)))
         db.flush()
 
 
@@ -625,6 +587,8 @@ def discard_draft(db: Session, m) -> bool:
                     "Удалите его вручную в кабинете, затем нажмите «Проверить статусы»"
                 ])
             raise
+    from app.edo import annulment as AN
+    AN.close_for_message(db, live, None, "черновик удалён")
     db.delete(live)
     db.flush()
     return True

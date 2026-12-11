@@ -252,6 +252,13 @@ def get_dds_summary(
     # взятый до выбранного периода и не возвращённый, обязан быть виден.
     loan_row = db.query(func.sum(Operation.income), func.sum(Operation.expense))        .join(Article, Article.id == Operation.article_id)        .filter(Article.pl_line == 'loan_body').first()
     loan_debt = (loan_row[0] or 0) - (loan_row[1] or 0)
+    # Ручная кредитная линия без банка-контрагента тоже является заёмным долгом,
+    # но в операциях её нет: «выбрано» вводится в карточке кредита. Без этой части
+    # прогнозный баланс видел кредит в банке, но не учитывал его в «из них заёмных».
+    from app.models import CreditLine
+    manual_credit = db.query(func.coalesce(func.sum(CreditLine.used_amount), 0)) \
+        .filter(CreditLine.is_active.is_(True), CreditLine.counterparty_id.is_(None)).scalar()
+    loan_debt += float(manual_credit or 0)
 
     return {
         'total_income': total_income,

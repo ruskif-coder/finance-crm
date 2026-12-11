@@ -275,6 +275,9 @@ def reissue_annulled_ds(db: Session, m, user, reason: str) -> dict:
     reason = (reason or "").strip()
     if not reason:
         raise RevertError(400, "Пересобрать ДС — с причиной: что не так в документе")
+    from app.edo import locks
+    if locks.package_locked(db, m):
+        raise RevertError(409, locks.package_reason(db, m))
     from app.edo.models import EdoDocument, EdoMessage
     from app.edo import state as ES
     has_annulled = (db.query(EdoDocument).join(EdoMessage, EdoMessage.id == EdoDocument.message_id)

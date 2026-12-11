@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.edo import state as S
 from app.edo.client import DiadokClient, EdoError
-from app.edo.models import EdoDocument, EdoEvent, EdoMessage, EdoRequest, EdoSyncState
+from app.edo.models import EdoDocument, EdoEvent, EdoMessage, EdoSyncState
 from app.master_deal import doc_sign as DS
 from app.master_deal import issue as IS
 from app.master_deal import status as MST
@@ -134,18 +134,8 @@ def _mark_doc(db: Session, row: EdoDocument, status_text: str, user=None, info: 
 
 
 def _close_send_requests(db: Session, msg: EdoMessage, user=None) -> int:
-    if msg is None:
-        return 0
-    q = db.query(EdoRequest).filter(EdoRequest.message_id == msg.id,
-                                    EdoRequest.kind == S.REQUEST_SEND,
-                                    EdoRequest.state.in_((S.REQUEST_WAIT, S.REQUEST_SIGNED)))
-    n = 0
-    for r in q:
-        r.state = S.REQUEST_CLOSED
-        r.closed_at = datetime.utcnow()
-        r.closed_by = getattr(user, "id", None)
-        n += 1
-    return n
+    from app.edo import annulment as AN
+    return AN.close_send_requests(db, msg, user)
 
 
 def apply_message(db: Session, data: dict, user=None) -> dict:
@@ -176,6 +166,9 @@ def apply_message(db: Session, data: dict, user=None) -> dict:
         rows += 1
         if entity.get("EntityId") and not row.entity_id:
             row.entity_id = entity["EntityId"]
+        if row.entity_id:
+            from app.edo.links import web_link
+            row.web_link = web_link(msg.message_id if msg is not None else msg_id, row.entity_id) or row.web_link
         if _mark_doc(db, row, status, user, info):
             marked += 1
     closed = 0
@@ -200,12 +193,8 @@ def recover_deleted_draft(db: Session, msg: EdoMessage, user=None) -> dict:
         row.state = S.DOC_IN_MESSAGE
         row.annul_state = "черновик удалён"
     closed = 0
-    for req in db.query(EdoRequest).filter(EdoRequest.message_id == msg.id,
-                                           EdoRequest.state.in_((S.REQUEST_WAIT, S.REQUEST_SIGNED))):
-        req.state = S.REQUEST_CANCELLED
-        req.closed_at = datetime.utcnow()
-        req.closed_by = getattr(user, "id", None)
-        closed += 1
+    from app.edo import annulment as AN
+    closed = AN.close_for_message(db, msg, user, "черновик удалён в Диадоке")
     event_id = f"draft-deleted:{msg.message_id}"
     if not db.query(EdoEvent.id).filter(EdoEvent.event_id == event_id).first():
         db.add(EdoEvent(event_id=event_id, type="draft_deleted", message_id=msg.message_id,

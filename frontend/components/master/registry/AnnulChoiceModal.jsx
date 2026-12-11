@@ -37,6 +37,7 @@ export default function AnnulChoiceModal({ code, onClose, onDone }) {
       await api.post(`/master-deals/${code}/edo/annul/${pending.id}/cancel`, {}, auth())
       setDone('Заявка отменена — выберите документы заново')
       await Promise.resolve(onDone?.())
+      onClose?.()
     } catch (e) { setErr(detailText(e, 'Заявка не отменена')) } finally { setBusy(false) }
   }
   const send = async (mode) => {
@@ -48,8 +49,13 @@ export default function AnnulChoiceModal({ code, onClose, onDone }) {
       await api.post(`/master-deals/${code}/edo/annul`, {
         reason: reason.trim(), documents: ids, mode, agreement,
       }, auth())
-      setDone(mode === 'return_1c' ? 'Заявка создана: после подтверждения аннулирования документы вернутся в работу' : 'Заявка на аннулирование создана')
+      setDone(mode === 'return_agree'
+        ? 'Заявка создана: после подтверждения аннулирования пакет вернётся в «Согласование»'
+        : mode === 'return_1c'
+          ? 'Заявка создана: после подтверждения документы вернутся в 1С'
+          : 'Заявка на аннулирование создана')
       await Promise.resolve(onDone?.())
+      onClose?.()
     } catch (e) { setErr(detailText(e, 'Аннулирование не создано')) } finally { setBusy(false) }
   }
 
@@ -57,19 +63,24 @@ export default function AnnulChoiceModal({ code, onClose, onDone }) {
     <Modal title={`Аннулировать · ${code}`} width={620} onClose={onClose}
       footer={<>
         <span style={{ marginRight: 'auto', fontSize: 11.5, color: 'var(--text-muted)' }}>
-          {done || 'Подпись XML — в Диадоке, после этого старые документы перестанут быть действующими'}
+          {done || 'Действие — в Диадоке. Вернитесь и нажмите «Проверить статусы»; подписанные файлы в систему не загружаются'}
         </span>
         <button style={btn(false)} disabled={busy} onClick={onClose}>Закрыть</button>
-        <button style={{ ...btn(false), borderColor: 'var(--warning-border)', color: 'var(--warning-fg)' }} disabled={busy || !!pending} onClick={() => send('only')}>Просто аннулировать</button>
-        <button style={{ ...btn(true), opacity: busy || pending ? 0.6 : 1 }} disabled={busy || !!pending} onClick={() => send('return_1c')}>Аннулировать и вернуть в 1С</button>
+        <button style={{ ...btn(true), opacity: busy || pending ? 0.6 : 1 }} disabled={busy || !!pending} onClick={() => send('return_agree')}>Аннулировать и вернуть в согласование</button>
+        <button style={{ ...btn(false), borderColor: 'var(--warning-border)', color: 'var(--warning-fg)' }} disabled={busy || !!pending} onClick={() => send('return_1c')}>В 1С</button>
       </>}>
       {!!err && <div style={{ marginBottom: 10, fontSize: 12, color: 'var(--danger-fg)' }}>⚠ {err}</div>}
       {!data && !err && <div style={{ padding: 18, color: 'var(--text-faint)' }}>Загрузка документов…</div>}
       {!!data && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {!!data.preflight?.reason && !pending && (
+            <div style={{ padding: '8px 10px', borderRadius: 8, background: 'var(--bg-card)', border: '1px solid var(--border-card)', fontSize: 11.5, color: 'var(--text-muted)' }}>
+              Возврат в согласование: {data.preflight.reason}
+            </div>
+          )}
           {!!pending && (
             <div style={{ padding: '9px 10px', borderRadius: 8, background: 'var(--warning-tint)', color: 'var(--warning-fg)', fontSize: 12, lineHeight: 1.45 }}>
-              <b>Заявка на аннулирование №{pending.id} уже создана</b> и ждёт подписи XML. Пока она активна, повторно выбрать документы нельзя.
+              <b>Заявка на аннулирование №{pending.id} уже создана</b> и ждёт действия в Диадоке. Пока она активна, повторно выбрать документы нельзя.
               <button style={{ ...btnSm(false), marginTop: 7 }} disabled={busy} onClick={cancelPending}>Отменить заявку и выбрать заново</button>
             </div>
           )}

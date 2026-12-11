@@ -667,6 +667,14 @@ def master_edo_annul_options(code: str, db: Session = Depends(get_db), user: Use
     return AN.options(db, m)
 
 
+@router.get("/{code}/edo/annul/preflight")
+def master_edo_annul_preflight(code: str, db: Session = Depends(get_db), user: User = Depends(MD_VIEW)):
+    """Почему возврат в согласование можно/нельзя сделать сейчас."""
+    from app.edo import annulment as AN
+    m = _master(db, code, user)
+    return AN.preflight(db, m)
+
+
 @router.post("/{code}/edo/annul/{annulment_id}/cancel")
 def master_edo_annul_cancel(code: str, annulment_id: int, db: Session = Depends(get_db),
                             user: User = Depends(MD_REVERT)):
@@ -680,25 +688,6 @@ def master_edo_annul_cancel(code: str, annulment_id: int, db: Session = Depends(
         db.rollback()
         raise HTTPException(409, str(e))
     return _done(db, user, m, "master_deal_edo_annul_cancel", f"заявка на аннулирование отменена: {out['id']}")
-
-
-@router.post("/{code}/edo/annul/{document_id}/patch")
-def master_edo_annul_patch(code: str, document_id: int, payload: dict, db: Session = Depends(get_db),
-                           user: User = Depends(MD_REVERT)):
-    """Отправить подписанный XML аннулирования (подпись получена вне системы)."""
-    from app.edo import service as EDO
-    m = _master_rw(db, code, user)
-    try:
-        EDO.send_revocation(db, m, document_id, (payload or {}).get("content"),
-                            (payload or {}).get("signature"), user)
-        db.commit()
-    except EDO.EdoBuildError as e:
-        db.rollback()
-        raise HTTPException(409, "; ".join(e.errors))
-    except Exception as e:  # noqa: BLE001
-        db.rollback()
-        raise HTTPException(502, f"Диадок не принял аннулирование: {e}")
-    return _done(db, user, m, "master_deal_edo_annul_patch", "предложение об аннулировании отправлено")
 
 
 @router.post("/{code}/edo/reissue-ds")
@@ -722,25 +711,11 @@ def master_edo_annul(code: str, payload: dict, db: Session = Depends(get_db), us
     try:
         out = EDO.request_annul(db, m, user, (payload or {}).get("reason"), bool((payload or {}).get("agreement")),
                                 document_ids=(payload or {}).get("documents"),
-                                mode=(payload or {}).get("mode") or "only")
+                                mode=(payload or {}).get("mode") or "return_agree")
     except EDO.EdoBuildError as e:
         db.rollback()
         raise HTTPException(409, "; ".join(e.errors))
     return _done(db, user, m, "master_deal_edo_annul", f"заявка на аннулирование №{out['id']}", annul=out)
-
-
-@router.get("/{code}/edo/annul/{document_id}/xml")
-def master_edo_annul_xml(code: str, document_id: int, db: Session = Depends(get_db), user: User = Depends(MD_REVERT)):
-    """XML предложения об аннулировании: подписывает и отправляет человек в Диадоке."""
-    from fastapi.responses import Response
-    from app.edo import service as EDO
-    m = _master_rw(db, code, user)
-    try:
-        name, data = EDO.revocation_xml(db, m, document_id, user)
-    except EDO.EdoBuildError as e:
-        raise HTTPException(409, "; ".join(e.errors))
-    return Response(data, media_type="application/xml",
-                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.post("/{code}/edo/send")

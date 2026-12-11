@@ -12,7 +12,6 @@ import { MONO } from '@/components/salesTableKit'
 import { detailText } from '@/lib/loadError'
 import { useDialogs } from '@/components/dialogs'
 import { Cube } from '@/components/LogoLoader'
-import AnnulModal from '@/components/master/registry/AnnulModal'
 import { ST } from '@/lib/statusModel'
 
 const TONE = {
@@ -44,7 +43,6 @@ export default function StepBar({ m, canEdit, onDone, setErr }) {
   const [syncBusy, setSyncBusy] = useState(false)
   const [syncMsg, setSyncMsg] = useState('')
   const [annulBusy, setAnnulBusy] = useState(false)
-  const [annulOpen, setAnnulOpen] = useState(false)
   const draft = m.edo_draft
   const sent = m.edo_sent
   const edo = m.issue?.channel === 'ЭДО' && !m.issue?.paper
@@ -75,7 +73,6 @@ export default function StepBar({ m, canEdit, onDone, setErr }) {
         } else throw e
       }
       await reload()
-      setAnnulOpen(true)
     }
     catch (e) { setErr(detailText(e, 'Заявка на аннулирование не создана')) } finally { setAnnulBusy(false) }
   }
@@ -200,7 +197,6 @@ export default function StepBar({ m, canEdit, onDone, setErr }) {
           </button>
         )}
       </span>
-      {annulOpen && <AnnulModal m={m} onClose={() => setAnnulOpen(false)} onDone={reload} />}
     </div>
   )
 }

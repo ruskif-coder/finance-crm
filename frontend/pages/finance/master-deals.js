@@ -91,6 +91,11 @@ export default function MasterDealsRegistry() {
     try { await api.post(`/edo/requests/${id}/cancel`, {}, auth()); await load() }
     catch (e) { setErr(detailText(e, 'Заявка не отменена')) }
   }, [load])
+  const syncEdo = useCallback(async () => {
+    setErr('')
+    try { await api.post('/edo/sync', {}, auth()); await load() }
+    catch (e) { setErr(detailText(e, 'Проверка статусов не прошла')) }
+  }, [load])
   useEffect(() => { if (access === 'ok') load() }, [access, load])
   useRefreshOnReturn(load, { enabled: access === 'ok' && !asking })
   useEffect(() => {
@@ -249,6 +254,26 @@ export default function MasterDealsRegistry() {
           </div>
         </div>
         {!!err && <div style={{ fontSize: 13, color: 'var(--danger-fg)' }}>{err}</div>}
+
+        {signView && sorted.some(r => (r.requests || []).length) && (
+          <div style={{ background: 'var(--warning-tint)', border: '1px solid var(--warning-border)', borderRadius: 14, padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {sorted.flatMap(r => (r.requests || []).map(x => (
+              <div key={`${r.code}-${x.id}`} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12.5 }}>
+                <Link href={`/accounts/master/${r.code}?from=registry`} style={{ fontFamily: MONO, fontWeight: 700, color: 'var(--accent)' }}>{r.code}</Link>
+                <span style={{ color: 'var(--text-secondary)' }}>{r.status}</span>
+                <span style={{ fontWeight: 700 }}>{x.document_kind || (x.kind === 'аннулировать' ? 'ДС/УПД' : 'конверт')}{x.number ? ` №${x.number}` : ''}</span>
+                <span style={{ fontFamily: MONO, fontSize: 10.5, color: 'var(--warning-fg)' }}>{x.state}</span>
+                <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 8, flexWrap: 'wrap' }}>
+                  <a href={x.web_link || 'https://diadok.kontur.ru/'} target="_blank" rel="noreferrer" style={{ color: 'var(--accent-fg)', fontWeight: 700 }}>Открыть в Диадоке</a>
+                  <button type="button" onClick={syncEdo} style={{ border: 0, background: 'transparent', color: 'var(--accent-fg)', cursor: 'pointer', fontWeight: 700 }}>Проверить статусы</button>
+                  {rights.signEdit && (
+                    <button type="button" onClick={() => cancelRequest(x.id)} style={{ border: 0, background: 'transparent', color: 'var(--danger-fg)', cursor: 'pointer', fontWeight: 700 }}>Отменить</button>
+                  )}
+                </span>
+              </div>
+            )))}
+          </div>
+        )}
 
         <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border-card)', boxShadow: 'var(--shadow-card)', borderRadius: 18, padding: '6px 0 0' }}>
           <div style={{ overflowX: 'auto' }}>

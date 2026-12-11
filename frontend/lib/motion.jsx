@@ -17,7 +17,7 @@ export function Collapse({ children, style }) {
   return (
     <div onAnimationEnd={e => { if (e.target === e.currentTarget) setDone(true) }}
       style={{ display: 'grid', animation: done ? 'none' : 'm-expand var(--dur-slow) var(--ease-out) both', ...style }}>
-      <div style={{ minHeight: 0, overflow: done ? 'visible' : 'hidden' }}>{children}</div>
+      <div style={{ minHeight: 0, minWidth: 0, overflow: done ? 'visible' : 'hidden' }}>{children}</div>
     </div>
   )
 }

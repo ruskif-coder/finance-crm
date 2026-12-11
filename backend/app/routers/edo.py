@@ -34,7 +34,10 @@ def sync_box(db: Session = Depends(get_db), user: User = Depends(get_current_use
 
 _SQL = text("""
     SELECT r.id, r.kind, r.state, r.reason, r.created_at,
+           r.master_deal_id, r.document_id, r.annulment_id,
            m.code AS package, m.status AS package_status,
+           d.kind AS document_kind, d.entity_id, d.web_link,
+           em.message_id AS remote_message_id,
            a.number AS annex_number, k.upd_no,
            coalesce(u.name, u.email) AS created_by
       FROM edo_requests r
@@ -43,37 +46,48 @@ _SQL = text("""
       LEFT JOIN sales_annexes a ON a.id = d.annex_id
       LEFT JOIN master_deal_upds k ON k.id = d.upd_id
       LEFT JOIN users u ON u.id = r.created_by
+     WHERE r.state IN ('ждёт подписи', 'подписано, ждём подтверждения')
      ORDER BY r.created_at DESC, r.id DESC""")
 
 
 @router.get("/requests")
 def requests_list(db: Session = Depends(get_db), user: User = Depends(get_current_user),
                   _=Depends(VIEW)):
-    rows = [dict(x) for x in db.execute(_SQL).mappings().all()]
+    """Только живые заявки; у каждой — документ, EntityId и прямая ссылка в кабинет."""
+    rows = []
+    from app.edo.links import web_link
+    for x in db.execute(_SQL).mappings().all():
+        row = dict(x)
+        row["web_link"] = row.get("web_link") or web_link(row.get("remote_message_id"), row.get("entity_id"))
+        row["preflight_url"] = f"/master-deals/{row['package']}/edo/annul/preflight"
+        rows.append(row)
     return {"rows": rows, "count": len(rows)}
 
 
 @router.post("/requests/{request_id}/cancel")
 def request_cancel(request_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user),
                    _=Depends(EDIT)):
-    """Передумали: заявка закрывается, документы не трогаем."""
-    row = db.execute(text("SELECT id, state FROM edo_requests WHERE id = :i FOR UPDATE"), {"i": request_id}).mappings().first()
-    if not row:
-        raise HTTPException(404, "Заявка не найдена")
-    if row["state"] not in ("ждёт подписи", "подписано, ждём подтверждения"):
-        raise HTTPException(409, f"Заявка уже «{row['state']}»")
-    db.execute(text("UPDATE edo_requests SET state='отклонена', closed_at=now(), closed_by=:u WHERE id=:i"),
-               {"u": getattr(user, "id", None), "i": request_id})
-    db.commit()
-    return {"ok": True, "id": request_id}
+    """Передумали: закрываем заявку и, если это аннулирование, снимаем документы/замок."""
+    from app.edo import annulment as AN
+    try:
+        out = AN.cancel_request(db, request_id, user)
+        db.commit()
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(409, str(e))
+    return {"ok": True, "id": request_id, **out}
 
 
 @router.get("/requests/count")
 def requests_count(db: Session = Depends(get_db), user: User = Depends(get_current_user),
                    _=Depends(VIEW)):
     n = db.execute(text("""
-        SELECT count(*) FROM edo_requests
-         WHERE state IN ('ждёт подписи', 'подписано, ждём подтверждения')""")).scalar() or 0
+        SELECT count(*) FROM edo_requests r
+          JOIN edo_messages em ON em.id = r.message_id
+          LEFT JOIN edo_annulments an ON an.id = r.annulment_id
+         WHERE r.state IN ('ждёт подписи', 'подписано, ждём подтверждения')
+           AND (r.kind = 'аннулировать' AND an.state IN ('ждёт подписи', 'ждёт аннулирования')
+                OR r.kind = 'отправить' AND em.state = 'черновик')""")).scalar() or 0
     return {"count": n}
 
 

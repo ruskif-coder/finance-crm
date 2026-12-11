@@ -202,6 +202,22 @@ def banks_out(db: Session, active_only: bool = False) -> list:
         Counterparty.id.in_([a.own_company_id for a in accounts if a.own_company_id] or [0])).all()
     own = {r[0]: r[1] for r in own_rows}
     inns = {r[0]: r[2] for r in own_rows}
+    # Кредитные линии — отдельный контур: они не входят в остаток счёта (остаток =
+    # стартовый + оплаченные поступления − оплаченные списания), но банк должен видеть
+    # лимит и «выбрано» рядом со счетами. Иначе кредит выглядит потерянным.
+    from app.models import CreditLine
+    from app.credit_lines import used_of
+    credits = (db.query(CreditLine).filter(CreditLine.bank_id.in_(ids or [0]),
+                                           CreditLine.is_active.is_(True)).all())
+    credit_used = used_of(db, credits) if credits else {}
+    credit_by = {}
+    for c in credits:
+        used = float(credit_used.get(c.id, 0) or 0)
+        credit_by.setdefault(c.bank_id, []).append({
+            "id": c.id, "limit_amount": float(c.limit_amount or 0),
+            "used_amount": used, "free": float(c.limit_amount or 0) - used,
+            "as_of": c.as_of.isoformat() if c.as_of else None, "note": c.note,
+        })
     by = {}
     for a in accounts:
         by.setdefault(a.bank_id, []).append(_account_out(db, a, turnover, own, inns))
@@ -221,6 +237,7 @@ def banks_out(db: Session, active_only: bool = False) -> list:
             "id": b.id, "name": b.name, "kind": b.kind, "color": b.color,
             "sort_order": b.sort_order, "is_active": bool(b.is_active),
             "accounts": accs,
+            "credit_lines": credit_by.get(b.id, []),
             # Старые поля — в рублях; валюты не складываем, полные суммы — в totals.
             "opening_balance": totals["opening_balance"].get("RUB", 0),
             "income": totals["income"].get("RUB", 0),

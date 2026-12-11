@@ -36,6 +36,7 @@ class EdoDocument(Base):
     markup = Column(JSONB, nullable=False, default=dict)   # тип/номер/дата/сумма/договор для Диадока
     custom_id = Column(String(200))                        # CustomDocumentId, который мы послали
     entity_id = Column(String(80))                         # EntityId Диадока после PostMessage
+    web_link = Column(Text)                                # прямая ссылка на документ в кабинете Диадока
     state = Column(String(24), nullable=False, default="в сообщении")
     sent_at = Column(DateTime)
     signed_at = Column(DateTime)
@@ -62,7 +63,10 @@ class EdoAnnulment(Base):
     agreement = Column(Boolean, nullable=False, default=False)
     created_by = Column(Integer, ForeignKey("users.id"))
     created_at = Column(DateTime, nullable=False, server_default=func.now())
+    updated_at = Column(DateTime, nullable=False, server_default=func.now())
     confirmed_at = Column(DateTime)
+    confirmed_by = Column(Integer, ForeignKey("users.id"))
+    closed_at = Column(DateTime)
     error = Column(Text)
 
 
@@ -95,6 +99,7 @@ class EdoRequest(Base):
     master_deal_id = Column(Integer, ForeignKey("master_deals.id", ondelete="CASCADE"), nullable=False)
     message_id = Column(Integer, ForeignKey("edo_messages.id", ondelete="CASCADE"))
     document_id = Column(Integer, ForeignKey("edo_documents.id", ondelete="CASCADE"))
+    annulment_id = Column(Integer, ForeignKey("edo_annulments.id", ondelete="SET NULL"))
     reason = Column(Text)
     state = Column(String(40), nullable=False, default="ждёт подписи")
     created_by = Column(Integer, ForeignKey("users.id"))
