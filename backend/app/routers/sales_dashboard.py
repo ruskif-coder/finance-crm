@@ -29,7 +29,7 @@ from fastapi.responses import FileResponse
 
 from app.files_safe import existing_upload_path, remove_upload
 from app.database import get_db
-from app.models import User, Counterparty, AuditLog
+from app.models import User, Counterparty, AuditLog, Role
 from app import own_company
 from app.final_recon import flow as _flow
 from app.permissions import require_permission, require_any_permission
@@ -631,9 +631,20 @@ def list_reps(role: str = "sales", db: Session = Depends(get_db),
     (_apply_own_scope), и селектор чужого её не обходит."""
     field = SalesDeal.account_manager_id if role == "account" else SalesDeal.sales_rep_id
     seen = {r[0] for r in db.query(field).filter(field.isnot(None)).distinct().all()}
+    active_sellers = set()
+    if role == "sales":
+        # Новый продавец без сделок — всё ещё продавец: без него селектор
+        # «смотреть чужого» не даёт назначить первую сделку (Влад Дяченко, 11.12.2026).
+        active_sellers = {r[0] for r in (
+            db.query(SalesRep.id)
+            .join(User, User.id == SalesRep.user_id)
+            .join(Role, Role.id == User.role_id)
+            .filter(SalesRep.is_active.is_(True), User.is_active == 1,
+                    Role.staff_group == "seller")
+            .all())}
     rows = db.query(SalesRep).order_by(SalesRep.name).all()
     keep = (lambda r: r.id in seen) if role == "account" else \
-           (lambda r: r.is_sales_head or r.id in seen)
+           (lambda r: r.is_sales_head or r.id in seen or r.id in active_sellers)
     mine = db.query(SalesRep.id).filter(SalesRep.user_id == current_user.id).first()
     return {"items": [{"id": r.id, "name": r.name, "linked": r.user_id is not None,
                        "is_head": r.is_sales_head}

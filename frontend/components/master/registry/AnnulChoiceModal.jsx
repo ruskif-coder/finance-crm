@@ -29,6 +29,16 @@ export default function AnnulChoiceModal({ code, onClose, onDone }) {
   const ids = Object.keys(picked).filter(k => picked[k]).map(Number)
   const selected = docs.filter(d => ids.includes(d.id))
   const signed = selected.some(d => d.signed)
+  const pending = data?.pending
+  const cancelPending = async () => {
+    if (!pending || !window.confirm('Отменить заявку на аннулирование? Документы снова можно будет выбрать.')) return
+    setBusy(true); setErr('')
+    try {
+      await api.post(`/master-deals/${code}/edo/annul/${pending.id}/cancel`, {}, auth())
+      setDone('Заявка отменена — выберите документы заново')
+      await Promise.resolve(onDone?.())
+    } catch (e) { setErr(detailText(e, 'Заявка не отменена')) } finally { setBusy(false) }
+  }
   const send = async (mode) => {
     if (!ids.length) { setErr('Выберите хотя бы один документ'); return }
     if (!reason.trim()) { setErr('Нужна причина аннулирования'); return }
@@ -50,13 +60,19 @@ export default function AnnulChoiceModal({ code, onClose, onDone }) {
           {done || 'Подпись XML — в Диадоке, после этого старые документы перестанут быть действующими'}
         </span>
         <button style={btn(false)} disabled={busy} onClick={onClose}>Закрыть</button>
-        <button style={{ ...btn(false), borderColor: 'var(--warning-border)', color: 'var(--warning-fg)' }} disabled={busy} onClick={() => send('only')}>Просто аннулировать</button>
-        <button style={{ ...btn(true), opacity: busy ? 0.6 : 1 }} disabled={busy} onClick={() => send('return_1c')}>Аннулировать и вернуть в 1С</button>
+        <button style={{ ...btn(false), borderColor: 'var(--warning-border)', color: 'var(--warning-fg)' }} disabled={busy || !!pending} onClick={() => send('only')}>Просто аннулировать</button>
+        <button style={{ ...btn(true), opacity: busy || pending ? 0.6 : 1 }} disabled={busy || !!pending} onClick={() => send('return_1c')}>Аннулировать и вернуть в 1С</button>
       </>}>
       {!!err && <div style={{ marginBottom: 10, fontSize: 12, color: 'var(--danger-fg)' }}>⚠ {err}</div>}
       {!data && !err && <div style={{ padding: 18, color: 'var(--text-faint)' }}>Загрузка документов…</div>}
       {!!data && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {!!pending && (
+            <div style={{ padding: '9px 10px', borderRadius: 8, background: 'var(--warning-tint)', color: 'var(--warning-fg)', fontSize: 12, lineHeight: 1.45 }}>
+              <b>Заявка на аннулирование №{pending.id} уже создана</b> и ждёт подписи XML. Пока она активна, повторно выбрать документы нельзя.
+              <button style={{ ...btnSm(false), marginTop: 7 }} disabled={busy} onClick={cancelPending}>Отменить заявку и выбрать заново</button>
+            </div>
+          )}
           {data.draft && <div style={{ fontSize: 12.5, color: 'var(--warning-fg)' }}>В пакете есть черновик — его нельзя аннулировать, только удалить.</div>}
           {!docs.length && <div style={{ fontSize: 12.5, color: 'var(--text-faint)' }}>В пакете нет ДС/УПД для аннулирования.</div>}
           {!!docs.length && <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, fontWeight: 700 }}>

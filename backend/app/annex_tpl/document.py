@@ -81,14 +81,23 @@ def edits_of(annex) -> dict:
 
 def previous_defaults(db: Session, annex, contract, limit: int = 30) -> dict:
     """Тексты по умолчанию из ПРОШЛЫХ ДС этого договора: {ключ: {text, from}}. Берётся самая свежая правка каждого ключа (пункт зоны аккаунта или
-    `closing_basis`); явный сброс «по шаблону» (None) обрывает наследование — старее него не смотрим. Привязка по id пункта шаблона."""
+    `closing_basis`); явный сброс «по шаблону» (None) обрывает наследование — старее него не смотрим. Привязка по id пункта шаблона.
+
+    ПРАВКА ДРУГОГО БРЕНДА НЕ НАСЛЕДУЕТСЯ (11.12.2026). Договор один на несколько брендов, и правка
+    предыдущего ДС уезжала в следующий: у M-0063 (KRKA / Налгезин) пункт 1 и основание закрывающих
+    печатали «Септолете Тотал» — бренд был вписан в текст руками, а подстановка уже нечего менять.
+    Сверяем бренд исходного ДС с текущим по зафиксированным значениям; не совпал — правку пропускаем.
+    """
     aid = getattr(annex, "id", None)
     if aid is None:
         return {}
     out, stop = {}, set()
+    want = _brand_of(annex)
     rows = (db.query(SalesAnnex).filter(SalesAnnex.contract_id == contract.id, SalesAnnex.id < aid)
             .order_by(SalesAnnex.id.desc()).limit(limit).all())
     for a in rows:
+        if want and _brand_of(a) and _brand_of(a) != want:
+            continue                      # правка сделана под другой бренд — в этом ДС она была бы чужой
         for k, v in edits_of(a).items():
             if k in out or k in stop:
                 continue
@@ -97,6 +106,16 @@ def previous_defaults(db: Session, annex, contract, limit: int = 30) -> dict:
             elif isinstance(v, str) and v.strip():
                 out[k] = {"text": v, "from": a.number or f"черновик #{a.id}"}
     return out
+
+
+def _brand_of(annex) -> str:
+    """Бренд ДС по зафиксированным значениям модели (пусто у черновика без модели)."""
+    if not isinstance(annex.blocks, dict):
+        return ""
+    values = annex.blocks.get("values")
+    if not isinstance(values, dict):
+        values = annex.blocks            # черновик: блоков модели нет, бренда в них тоже
+    return str(values.get("бренд") or "").strip() if isinstance(values, dict) else ""
 
 
 def live(db: Session, contract, version, annex, deal_ids) -> dict:

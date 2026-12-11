@@ -73,6 +73,29 @@ def options(db: Session, m) -> dict:
 
 
 
+def cancel(db: Session, m, annulment_id: int) -> dict:
+    """Отменить ещё не подписанную заявку и вернуть документы в выбор.
+
+    Заявка «ждёт подписи» — это только намерение: XML ещё не ушёл в Диадок.
+    После отправки подписи состояние станет «ждёт аннулирования», и отменять
+    её здесь уже нельзя.
+    """
+    row = (db.query(EdoAnnulment)
+           .filter(EdoAnnulment.id == annulment_id, EdoAnnulment.master_deal_id == m.id)
+           .first())
+    if row is None:
+        raise ValueError("заявка не найдена")
+    if row.state != PENDING[0]:
+        raise ValueError("заявка уже отправлена в Диадок — отменить нельзя")
+    for d in _docs(db, m, row.document_ids or []):
+        if d.state == S.DOC_ANNUL_WAIT:
+            d.annul_state = None
+            d.annul_initiator = None
+    row.state = "отменено"
+    db.flush()
+    return {"id": row.id, "state": row.state}
+
+
 def create(db: Session, m, user, document_ids: list, mode: str, reason: str,
            agreement: bool = False) -> dict:
     docs = _docs(db, m, list(document_ids or []))

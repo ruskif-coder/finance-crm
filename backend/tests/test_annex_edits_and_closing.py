@@ -240,3 +240,67 @@ def test_edited_text_with_a_literal_date_is_not_rewritten(db, stub_plan):  # noq
                         basis_text="Размещение по бренду «Ново-пассит», период с 05.10.2026 по 31.10.2026, ДС №32.")
     out = TD.upd_closing(m, k, rows=[_row("Teva / Ново-пассит", "2026-10-08")], db=None)
     assert "с 05.10.2026 по 31.10.2026" in out["text"] and "08.10.2026" not in out["text"]
+
+
+# ── правка другого бренда не наследуется (11.12.2026) ─────────────────────
+#
+# M-0063 (KRKA / Налгезин) печатал в пункте 1 и в основании закрывающих «Септолете Тотал»:
+# правку сделали на ДС соседнего бренда, бренд вписали в текст руками, и наследование
+# по договору перенесло её в следующий документ. Теперь наследование сверяет бренд.
+
+class _Q:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def filter(self, *a, **k):
+        return self
+
+    def order_by(self, *a):
+        return self
+
+    def limit(self, n):
+        return self
+
+    def all(self):
+        return self.rows
+
+
+class _Db:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def query(self, *a, **k):
+        return _Q(self.rows)
+
+
+def _annex(aid, brand, edits=None):
+    return SimpleNamespace(id=aid, number=f"№{aid}", blocks={"values": {"бренд": brand}, "edits": edits or {}})
+
+
+def test_edits_of_another_brand_are_not_inherited():
+    from app.annex_tpl import document as D
+
+    contract = SimpleNamespace(id=1)
+    prev = _annex(117, "KRKA / Септолете", {"p1": "бренда: «Септолете Тотал»", "closing_basis": "бренда «Септолете Тотал»"})
+    cur = _annex(118, "KRKA / Налгезин")
+    assert D.previous_defaults(_Db([prev]), cur, contract) == {}
+
+
+def test_edits_of_the_same_brand_are_inherited():
+    from app.annex_tpl import document as D
+
+    contract = SimpleNamespace(id=1)
+    prev = _annex(117, "KRKA / Септолете", {"p1": "свой текст"})
+    cur = _annex(118, "KRKA / Септолете")
+    got = D.previous_defaults(_Db([prev]), cur, contract)
+    assert got["p1"]["text"] == "свой текст" and got["p1"]["from"] == "№117"
+
+
+def test_annex_without_brand_still_inherits():
+    """Черновик без модели бренда не знает — прежнее поведение, наследование работает."""
+    from app.annex_tpl import document as D
+
+    contract = SimpleNamespace(id=1)
+    prev = _annex(117, "KRKA / Септолете", {"p1": "свой текст"})
+    cur = SimpleNamespace(id=118, number="№118", blocks={"edits": {}})
+    assert D.previous_defaults(_Db([prev]), cur, contract)["p1"]["text"] == "свой текст"

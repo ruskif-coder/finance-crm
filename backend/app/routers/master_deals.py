@@ -667,6 +667,21 @@ def master_edo_annul_options(code: str, db: Session = Depends(get_db), user: Use
     return AN.options(db, m)
 
 
+@router.post("/{code}/edo/annul/{annulment_id}/cancel")
+def master_edo_annul_cancel(code: str, annulment_id: int, db: Session = Depends(get_db),
+                            user: User = Depends(MD_REVERT)):
+    """Отменить ещё не подписанную заявку на аннулирование."""
+    from app.edo import annulment as AN
+    m = _master_rw(db, code, user)
+    try:
+        out = AN.cancel(db, m, annulment_id)
+        db.commit()
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(409, str(e))
+    return _done(db, user, m, "master_deal_edo_annul_cancel", f"заявка на аннулирование отменена: {out['id']}")
+
+
 @router.post("/{code}/edo/annul/{document_id}/patch")
 def master_edo_annul_patch(code: str, document_id: int, payload: dict, db: Session = Depends(get_db),
                            user: User = Depends(MD_REVERT)):

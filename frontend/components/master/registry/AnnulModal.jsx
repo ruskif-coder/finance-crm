@@ -2,7 +2,7 @@
  * Аннулирование по API: скачать XML предложения, подписать его вне системы и отправить
  * подписанный XML + .sig через PostMessagePatch. Подпись в систему не попадает надолго.
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Modal, btn, btnSm, MONO } from '@/components/salesTableKit'
 import { downloadFile } from '@/lib/download'
 import api, { auth } from '@/lib/api'
@@ -16,12 +16,26 @@ const readB64 = (file) => new Promise((resolve, reject) => {
 })
 
 export default function AnnulModal({ m, onClose, onDone }) {
-  const docs = (m.edo_docs || []).filter(d => d.entity_id)
-  const [docId, setDocId] = useState(docs[0]?.id || '')
+  const [docs, setDocs] = useState([])
+  const [docId, setDocId] = useState('')
+  const [loading, setLoading] = useState(true)
   const [xml, setXml] = useState(null)
   const [sig, setSig] = useState(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+
+  useEffect(() => {
+    // В реестре `m` — строка списка, а не полная карточка: `edo_docs` в ней нет.
+    // Документы с EntityId берём тем же запросом, что и модалка выбора.
+    api.get(`/master-deals/${m.code}/edo/annul/options`, auth())
+      .then(r => {
+        const ds = (r.data.documents || []).filter(d => d.entity_id)
+        setDocs(ds)
+        setDocId(ds[0]?.id || '')
+        setLoading(false)
+      })
+      .catch(e => { setErr(detailText(e, 'Не удалось получить документы пакета')); setLoading(false) })
+  }, [m.code])
 
   const download = () => {
     if (!docId) return
@@ -48,7 +62,8 @@ export default function AnnulModal({ m, onClose, onDone }) {
           {busy ? 'Отправляю…' : 'Отправить в Диадок'}
         </button>
       </>}>
-      {!docs.length && <div style={{ padding: 18, color: 'var(--text-faint)' }}>В сообщении нет документов с EntityId</div>}
+      {loading && <div style={{ padding: 18, color: 'var(--text-faint)' }}>Загружаем документы пакета…</div>}
+      {!loading && !docs.length && <div style={{ padding: 18, color: 'var(--text-faint)' }}>В сообщении нет документов с EntityId</div>}
       {!!docs.length && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Документ
