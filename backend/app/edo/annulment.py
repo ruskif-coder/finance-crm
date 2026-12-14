@@ -140,7 +140,7 @@ def preflight(db: Session, m) -> dict:
     """Почему возврат в согласование возможен/невозможен — одним объектом для UI."""
     from app.edo import locks
     live = live_documents(db, m)
-    remaining = [d for d in live if d.state != S.DOC_ANNULLED]
+    remaining = [d for d in live if d.state not in (S.DOC_ANNULLED, S.DOC_REJECTED)]
     drafts = [d for d in live if d.message_id and
               (db.get(EdoMessage, d.message_id).state == S.MESSAGE_DRAFT)]
     active = pending(db, m)
@@ -226,8 +226,9 @@ def active_for_document(db: Session, m, doc):
 
 
 def _full_live_annulled(db: Session, m) -> list:
-    """Живые ДС/УПД, которые ещё не аннулированы. Пусто — можно возвращать."""
-    return [d for d in live_documents(db, m) if d.state != S.DOC_ANNULLED]
+    """Живые ДС/УПД, которые ещё не аннулированы и не отклонены. Пусто — можно возвращать."""
+    return [d for d in live_documents(db, m)
+            if d.state not in (S.DOC_ANNULLED, S.DOC_REJECTED)]
 
 
 def _finish(db: Session, m, row, user=None) -> None:

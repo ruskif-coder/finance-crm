@@ -325,5 +325,11 @@ def redo_kit(db: Session, m, k, user, reason: str) -> dict:
         m.status, m.updated_at = ST.WAIT_1C, datetime.utcnow()
         db.flush()
         deals = _deals_back(db, m, was, user)
+    elif was == ST.WAIT_CONTRACTOR:
+        # После ухода документов клиенту переделка возвращает пакет аккаунту
+        # на согласование: он заново проверяет/отправляет ДС в 1С.
+        m.status, m.updated_at = ST.AGREE, datetime.utcnow()
+        db.flush()
+        deals = _deals_back(db, m, was, user)
     db.flush()
     return {"was": was, "kits": 1, "in_1c": 1, "ds": 0, "deals": deals}

@@ -143,17 +143,22 @@ def desk_redo(kit_id: int, payload: RedoIn, db: Session = Depends(get_db),
         db.rollback()
         raise HTTPException(409, "Сначала дождитесь подтверждения аннулирования предыдущих документов")
     if EL.package_locked(db, m):
-        if EL.kit_annulled(db, k):
-            pass
-        else:
-            try:
-                EDO.request_annul(db, m, user, payload.reason.strip(), mode="return_1c")
-            except EDO.EdoBuildError as e:
-                db.rollback()
-                raise HTTPException(409, "; ".join(e.errors))
-            card = _done(db, user, m, k, "onec_desk_redo", "помечено на аннулирование в ЭДО; выгрузка заблокирована")
-            card["pending_annulment"] = True
-            return card
+        from app.master_deal import status as ST
+        # После ухода документов клиенту переделка должна вернуть пакет в
+        # «согласование»: аккаунт заново проверяет/отправляет ДС в 1С на
+        # подготовку документов. В «ждём 1С» его возвращает только режим
+        # ошибок 1С (return_1c), сюда он не подходит.
+        mode = ("return_agree"
+                if m.status in (ST.WAIT_CONTRACTOR, ST.WAIT_PAY, ST.WAIT_SCANS, ST.ARCHIVE)
+                else "return_1c")
+        try:
+            EDO.request_annul(db, m, user, payload.reason.strip(), mode=mode)
+        except EDO.EdoBuildError as e:
+            db.rollback()
+            raise HTTPException(409, "; ".join(e.errors))
+        card = _done(db, user, m, k, "onec_desk_redo", "помечено на аннулирование в ЭДО; выгрузка заблокирована")
+        card["pending_annulment"] = True
+        return card
     try:
         out = RV.redo_kit(db, m, k, user, payload.reason)
     except RV.RevertError as e:

@@ -164,6 +164,18 @@ def apply_message(db: Session, data: dict, user=None) -> dict:
             custom = info.get("CustomDocumentId")
             row = (db.query(EdoDocument).filter(EdoDocument.message_id == msg.id,
                                                 EdoDocument.custom_id == custom).first())
+        if row is None and msg is not None:
+            # CustomDocumentId мог измениться при перевыпуске (M-0063: локально
+            # «M-0063/ds-redraft-1», в Диадоке «M-0063/ДС-1»). Тогда ищем документ
+            # этого же сообщения по номеру из разметки — иначе EntityId не
+            # привязывается, статус «отклонён» не приходит, а пакет остаётся
+            # заблокированным навсегда.
+            number = str(info.get("DocumentNumber") or "").strip()
+            if number:
+                same = [d for d in db.query(EdoDocument).filter(EdoDocument.message_id == msg.id).all()
+                        if str((d.markup or {}).get("number") or "").strip() == number]
+                if len(same) == 1:
+                    row = same[0]
         if row is None:
             continue
         rows += 1

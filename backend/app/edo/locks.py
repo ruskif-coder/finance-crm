@@ -45,7 +45,7 @@ def sent_locked(db: Session, m):
     rows = (db.query(EdoDocument).join(EdoMessage, EdoMessage.id == EdoDocument.message_id)
             .filter(EdoMessage.master_deal_id == m.id, EdoMessage.state == S.MESSAGE_SENT)
             .all())
-    return next((row for row in rows if row.state != S.DOC_ANNULLED), None)
+    return next((row for row in rows if row.state not in (S.DOC_ANNULLED, S.DOC_REJECTED)), None)
 
 
 def kit_annulled(db: Session, k) -> bool:
@@ -54,11 +54,16 @@ def kit_annulled(db: Session, k) -> bool:
         return False
     return bool(db.query(EdoDocument).join(EdoMessage, EdoMessage.id == EdoDocument.message_id)
                 .filter(EdoMessage.master_deal_id == k.master_deal_id, EdoDocument.upd_id == k.id,
+                        EdoDocument.kind == S.DOC_UPD,
                         EdoDocument.state == S.DOC_ANNULLED).first())
 
 
 def package_locked(db: Session, m):
-    """Живой конверт пакета, в котором есть хотя бы один не аннулированный документ."""
+    """Живой конверт пакета, в котором есть хотя бы один не аннулированный и не отклонённый документ.
+
+    Отклонённый контрагентом документ — терминальный исход старого конверта; он не должен
+    держать пакет после возврата на переделку (M-0063, 14.12.2026).
+    """
     if db is None or m is None or getattr(m, "id", None) is None:
         return None
     rows = (db.query(EdoDocument)
@@ -67,7 +72,7 @@ def package_locked(db: Session, m):
                     EdoMessage.state.in_((S.MESSAGE_DRAFT, S.MESSAGE_SENT)))
             .all())
     for row in rows:
-        if row.state != S.DOC_ANNULLED:
+        if row.state not in (S.DOC_ANNULLED, S.DOC_REJECTED):
             return row
     return None
 
