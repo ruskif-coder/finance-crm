@@ -147,12 +147,31 @@ def deal_plan(db: Session, deal_id: int) -> dict:
     calc = db.execute(text(
         "SELECT s.calc_form FROM sales_deals d JOIN sales_services s ON s.id = d.service_id "
         "WHERE d.id = :d"), {"d": deal_id}).scalar()
+    unit = unit_for(calc)
+    # Бонусный трафик — не строка МП (решение 15.10.2026), но план РК для трафика
+    # должен быть полным: базовый объём + бонус. Иначе РК молча остаётся на старом
+    # лимите, хотя аккаунт уже обещал клиенту дополнительные показы (JA3V84).
+    bonus = 0.0
+    deal_bonus = db.execute(text(
+        "SELECT bonus_traffic_mode, bonus_traffic_value FROM sales_deals WHERE id = :d"),
+        {"d": deal_id}).mappings().first()
+    if deal_bonus and deal_bonus["bonus_traffic_mode"]:
+        from app.final_recon.closing import bonus_shows
+        bonus = bonus_shows(deal_bonus["bonus_traffic_mode"], deal_bonus["bonus_traffic_value"],
+                            shows, budget)
+    plan_show, plan_click = shows, clicks
+    if bonus:
+        if unit == "click":
+            plan_click += bonus
+        else:
+            plan_show += bonus
     return {"services": sorted(services), "surfaces": sorted(surfaces),
-            "plan_show": shows or None, "plan_click": clicks or None,
+            "plan_show": plan_show or None, "plan_click": plan_click or None,
+            "plan_show_base": shows or None, "plan_click_base": clicks or None,
             "plan_budget": budget or None,
             # частота флайта — наибольшая по строкам, как «Итого по МП» в карточке (17.11.2026: потолок частоты в отчёте клиенту)
             "freq": freq or None,
-            "unit": unit_for(calc),
+            "unit": unit,
             "has_plan": bool(rows)}
 
 

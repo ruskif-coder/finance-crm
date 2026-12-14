@@ -216,6 +216,7 @@ def _fill_header(ws, rep: Report):
     from app.routers.media_plans import _find_token_cell, _insert_logo, _sub_cell
     h, t = rep.head, rep.totals
     adv, brand = h.get("advertiser") or "—", h.get("brand")
+    reach = reach_total(rep)
     mapping = {
         "mp_title": f"Отчёт о размещении · {adv}" + (f" | {brand}" if brand else "")
                     + (f" · группа «{h['group']}»" if h.get("group") else ""),
@@ -236,6 +237,22 @@ def _fill_header(ws, rep: Report):
         for cell in row:
             if isinstance(cell.value, str) and "{{" in cell.value:
                 _sub_cell(cell, mapping)
+    # Результат за период: владелец 14.12.2026 — сначала план, потом факт,
+    # последняя строка — охват со второго листа (не дата).
+    value_styles = {r: copy(ws.cell(r, RESULT_V)._style) for r in range(11, 17)}
+    result = (
+        ("План показов РК", mapping["t.plan"], value_styles[14]),
+        ("Показы", mapping["t.shows"], value_styles[11]),
+        ("Клики", mapping["t.clicks"], value_styles[12]),
+        ("CTR, %", mapping["t.ctr"], value_styles[13]),
+        ("Выполнение плана, %", mapping["t.done_pct"], value_styles[15]),
+        ("Охват", "—" if reach is None else reach, value_styles[14]),
+    )
+    for i, (label, value, style) in enumerate(result):
+        ws.cell(11 + i, RESULT_L).value = label
+        v = ws.cell(11 + i, RESULT_V)
+        v.value = value
+        v._style = style
     _insert_logo(ws, logo)
     return coordinate_to_tuple(chart_at) if chart_at else None
 
@@ -435,6 +452,25 @@ def weeks_of(d1: date, d2: date, last: date | None) -> list:
     return out
 
 
+def _reach_for_days(site_days: dict, h: dict, d_from, d_to) -> float:
+    """Охват таблицы за дни [d_from, d_to] — тот же расчёт, что на листе «По неделям»."""
+    from app.ad.report_coef import week_reach, week_freq
+    cells = [v for days in site_days.values() for d, v in days.items() if d_from <= d <= d_to]
+    return week_reach(sum((v[3] if len(v) > 3 else 0) or 0 for v in cells), sum(v[0] or 0 for v in cells),
+                      week_freq(h.get("day_mp_freq") or {}, d_from, d_to, h.get("mp_freq")))
+
+
+def reach_total(rep: Report) -> Optional[int]:
+    """Итог по охвату для шапки отчёта: сумма недель со второго листа (как в «ИТОГО»)."""
+    h = rep.head
+    if not rep.site_days or h.get("group"):
+        return None
+    d2 = h.get("days_to") or h["period_to"]
+    weeks = weeks_of(h["period_from"], max(d2, h["period_from"]), h.get("last_data"))
+    total = sum(_reach_for_days(rep.site_days, h, w["from"], w["to"]) for w in weeks if not w["future"])
+    return int(round(total)) if total else None
+
+
 def _weeks_sheet(wb, rep: Report, s: _Samples, title: str = WEEKS_SHEET) -> None:
     """Лист «По неделям» (вид — по примеру аккаунтов 05.10.2026): площадки строками, у каждой
     календарной недели и у «ИТОГО» по три колонки — показы, клики, CTR. Над неделями всей РК — строка «Охват» (владелец
@@ -468,10 +504,7 @@ def _weeks_sheet(wb, rep: Report, s: _Samples, title: str = WEEKS_SHEET) -> None
 
         Частота берётся **зафиксированная на дату** — средняя по дням периода (07.12.2026); текущая частота МП
         подставляется только для дней, посчитанных до этой правки (`week_freq`, `fallback`)."""
-        from app.ad.report_coef import week_reach, week_freq
-        cells = [v for days in site_days.values() for d, v in days.items() if d_from <= d <= d_to]
-        return week_reach(sum((v[3] if len(v) > 3 else 0) or 0 for v in cells), sum(v[0] or 0 for v in cells),
-                          week_freq(h.get("day_mp_freq") or {}, d_from, d_to, h.get("mp_freq")))
+        return _reach_for_days(site_days, h, d_from, d_to)
 
     def triple(rr, col, sh, ck, num, fmt_num=NUM):
         put(rr, col, sh, num, fmt_num)

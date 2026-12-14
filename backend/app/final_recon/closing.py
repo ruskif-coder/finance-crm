@@ -131,7 +131,16 @@ def _facts(db: Session, deal) -> tuple:
     f = td._facts(db, [camp.id]).get(camp.id) or {}
     shows = f.get("shows")
     clicks = f.get("clicks")
-    return float(camp.plan_show or 0), (float(shows) if shows is not None else None), (float(clicks) if clicks is not None else None)
+    plan_show = float(camp.plan_show or 0)
+    # В плане РК бонус уже сложен с базой (нужен трафику). Итоговая сверка
+    # по-прежнему показывает план МП и бонус отдельной строкой — иначе бонус
+    # посчитался бы дважды.
+    if getattr(deal, "bonus_traffic_mode", None):
+        from app.ad.build import deal_plan
+        base = deal_plan(db, deal.id).get("plan_show_base")
+        if base is not None:
+            plan_show = float(base)
+    return plan_show, (float(shows) if shows is not None else None), (float(clicks) if clicks is not None else None)
 
 
 # Что вводит аккаунт — по МОДЕЛИ строки МП, не по названию услуги (макет «Закрытие по услугам» 14.10, владелец 19.10.2026):

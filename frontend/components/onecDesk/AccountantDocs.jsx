@@ -47,6 +47,7 @@ export default function AccountantDocs({ data, onUpload, onParseXml, onCheckNumb
   const [tab, setTab] = useState('wait');
   const [group, setGroup] = useState('buyer');
   const [q, setQ] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
   const [status, setStatus] = useState({});                // локальные переходы до перезагрузки данных: code → 'done' | 'returned'
   const [forms, setForms] = useState(() => Object.fromEntries(data.requests.filter(r => r.draft).map(r => [r.code, { ...EMPTY_FORM, ...r.draft }])));
   const [seen, setSeen] = useState(() => Object.fromEntries(data.requests.map(r => [r.code, r.seen])));
@@ -181,20 +182,21 @@ export default function AccountantDocs({ data, onUpload, onParseXml, onCheckNumb
       <div style={{ width: '100%', maxWidth: 2500, display: 'flex', flexDirection: 'column', gap: 14 }}>
 
         {/* шапка */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', animation: AD_RISE }}>
-          <span style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-            <span style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-0.02em' }}>Закрывающие документы</span>
-            <span style={{ fontFamily: MONO, fontSize: 11.5, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>счёт и УПД по мастер-сделкам · сейчас {msk(nowMs).dm} · ожидание — в рабочих часах</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'nowrap', minWidth: 0, animation: AD_RISE }}>
+          <span style={{ display: 'flex', flexDirection: 'column', gap: 3, flex: '0 1 auto', minWidth: 0 }}>
+            <span style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-0.02em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Закрывающие документы</span>
+            <span style={{ fontFamily: MONO, fontSize: 11.5, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>счёт и УПД по мастер-сделкам · сейчас {msk(nowMs).dm} · ожидание — в рабочих часах</span>
           </span>
-          <span role="tablist" style={{ display: 'inline-flex', gap: 6, marginLeft: 18, flex: '1 1 0%', minWidth: 0, overflowX: 'auto', overflowY: 'hidden', paddingBottom: 2 }}>
+          <span role="tablist" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: 18, flex: '1 1 0%', minWidth: 0, overflowX: 'auto', overflowY: 'hidden', paddingBottom: 2, whiteSpace: 'nowrap' }}>
             {TABS.map(([k, label, dot]) => { const on = !searching && tab === k, n = k === 'attention' ? attention.length
               : k === 'all' ? reqs.length
                 : reqs.filter(x => inTab(x, k) && !attentionCodes.has(x.code)).length;
               return <span key={k} role="tab" aria-selected={on} tabIndex={0} onClick={() => { setTab(k); setQ(''); }} onKeyDown={e => e.key === 'Enter' && (setTab(k), setQ(''))}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 36, boxSizing: 'border-box', padding: '0 14px', borderRadius: 12, fontSize: 13, fontWeight: on ? 700 : 600, cursor: 'pointer', background: on ? 'var(--accent-tint)' : 'var(--bg-card)', color: on ? 'var(--accent-fg)' : 'var(--text-secondary)', border: `1px solid ${on ? 'var(--accent-border)' : 'var(--border-card)'}` }}>
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 36, boxSizing: 'border-box', padding: '0 14px', flex: '0 0 auto', whiteSpace: 'nowrap', lineHeight: 1, borderRadius: 12, fontSize: 13, fontWeight: on ? 700 : 600, cursor: 'pointer', background: on ? 'var(--accent-tint)' : 'var(--bg-card)', color: on ? 'var(--accent-fg)' : 'var(--text-secondary)', border: `1px solid ${on ? 'var(--accent-border)' : 'var(--border-card)'}` }}>
                 {dot && <Dot c={dot} s={7} />}{label}<span key={flash && flash.tab === k ? 'f' + (flash.at || 0) : 'n'} style={{ fontFamily: MONO, fontSize: 12, fontWeight: 700, color: on ? 'var(--accent-fg)' : 'var(--text-muted)', padding: '0 4px', borderRadius: 6, animation: flash && flash.tab === k ? 'm-flash 2s var(--ease-out) both' : undefined }}>{k === 'archive' && !archiveLoaded ? '…' : n}</span></span>; })}
           </span>
-          <span style={{ marginLeft: 'auto', width: 'clamp(220px, 30vw, 420px)', flex: '0 1 420px', minWidth: 0 }}><Input value={q} onChange={e => setQ(e.target.value)} placeholder={archiveLoaded ? '⌕  Поиск по всем и архиву: покупатель, ИНН, № ДС, код' : '⌕  Поиск по всем: покупатель, ИНН, № ДС, код'} aria-label="Поиск по всем заявкам" /></span>
+          <span onFocus={() => setSearchOpen(true)} onBlur={() => setSearchOpen(false)}
+            style={{ marginLeft: 'auto', width: searchOpen ? 380 : 220, flex: '0 0 auto', minWidth: 0, transition: 'width var(--dur-base) var(--ease-out)' }}><Input value={q} onChange={e => setQ(e.target.value)} placeholder={archiveLoaded ? '⌕  Поиск по всем и архиву: покупатель, ИНН, № ДС, код' : '⌕  Поиск по всем: покупатель, ИНН, № ДС, код'} aria-label="Поиск по всем заявкам" /></span>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '640px minmax(0,1fr)', gap: 14, alignItems: 'stretch', flex: '1 1 auto', animation: AD_RISE, animationDelay: '0.07s' }}>

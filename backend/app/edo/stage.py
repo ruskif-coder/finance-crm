@@ -36,10 +36,27 @@ TONES = {
 def _docs(db: Session, m, kit=None) -> list:
     from app.edo.models import EdoDocument, EdoMessage
     q = (db.query(EdoDocument).join(EdoMessage, EdoMessage.id == EdoDocument.message_id)
-         .filter(EdoMessage.master_deal_id == m.id))
+         .filter(EdoMessage.master_deal_id == m.id,
+                 EdoMessage.state.in_(("черновик", "отправлен"))))
     if kit is not None:
         q = q.filter((EdoDocument.upd_id == kit.id) | (EdoDocument.annex_id == kit.annex_id))
     return q.order_by(EdoDocument.id).all()
+
+
+def _historical_rejection(db: Session, d) -> bool:
+    """Отказ старого ДС/УПД после перевыпуска: документ анкеты уже не отклонён."""
+    if d is None or d.state != S.DOC_REJECTED:
+        return False
+    from app.master_deal import doc_sign as DSG
+    if d.kind == S.DOC_DS and d.annex_id:
+        from app.sales.models import SalesAnnex
+        a = db.get(SalesAnnex, d.annex_id)
+        return a is not None and a.sign_state != DSG.REJECTED
+    if d.kind in (S.DOC_UPD, S.DOC_INVOICE) and d.upd_id:
+        from app.master_deal.models import MasterDealUpd
+        k = db.get(MasterDealUpd, d.upd_id)
+        return k is not None and k.sign_state != DSG.REJECTED
+    return False
 
 
 def for_package(db: Session, m, kit=None) -> str:
@@ -58,7 +75,10 @@ def for_package(db: Session, m, kit=None) -> str:
         docs = _docs(db, m)
     if not docs:
         return WAIT_ISSUE
+    docs = [d for d in docs if not _historical_rejection(db, d)]
     states = [d.state for d in docs if d.kind in (S.DOC_DS, S.DOC_UPD)]
+    if not states:
+        return WAIT_ISSUE
     if any(s == S.DOC_REJECTED for s in states):
         return REJECTED
     if any(s == S.DOC_ANNUL_WAIT for s in states):

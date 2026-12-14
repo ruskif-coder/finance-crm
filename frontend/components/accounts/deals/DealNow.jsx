@@ -95,8 +95,10 @@ function Docs({ d, now, links }) {
           <span onClick={() => downloadDealCreatives(d.id)} style={ACT} title="Архив со всеми креативами">↓</span>
         </div>)}
       {(now?.slot === 'live' || now?.slot === 'recon') && (
-        <ReportActions dealId={d.id} ready={d.report_ready} from={d.report_from}
-          groups={d.report_groups || []} />
+        <div style={ROW_BOX}>
+          <ReportActions dealId={d.id} ready={d.report_ready} from={d.report_from}
+            groups={d.report_groups || []} box={false} />
+        </div>
       )}
       {(now?.slot === 'recon' || d.master_docs?.master) && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>

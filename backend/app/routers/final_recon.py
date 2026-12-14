@@ -219,8 +219,13 @@ def set_bonus_traffic(deal_id: int, payload: BonusIn, db: Session = Depends(get_
         raise HTTPException(400, "Бонус в процентах — не больше 100")
     was = (d.bonus_traffic_mode, d.bonus_traffic_value)
     d.bonus_traffic_mode, d.bonus_traffic_value = mode, (payload.value if mode else None)
+    db.flush()
+    # Бонус меняет план РК для трафика сразу, а не после ночного прогона.
+    from app.ad import build as AB
+    AB.replan_deal(db, d.id, commit=False)
     db.commit()
     log_action(db, user, "deal_bonus_traffic", "sales_deal", d.id, f"{d.code}: бонусный трафик {was[0] or '—'} {was[1] or ''} → {mode or '—'} {d.bonus_traffic_value or ''}")
+    AB.sync_deal_quietly(db, d.id)
     return {"mode": d.bonus_traffic_mode, "value": d.bonus_traffic_value}
 
 

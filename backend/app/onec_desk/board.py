@@ -212,8 +212,14 @@ def attention_ids(db: Session) -> set:
           JOIN edo_messages em ON em.id = ed.message_id
           JOIN master_deals m ON m.id = em.master_deal_id
           JOIN master_deal_upds k ON k.master_deal_id = m.id
-         WHERE (ed.state = 'отклонён'
-                OR (ed.state = 'аннулирован' AND ed.annul_initiator = 'контрагент'))
+          LEFT JOIN sales_annexes sa ON sa.id = ed.annex_id
+          LEFT JOIN master_deal_upds ku ON ku.id = ed.upd_id
+         WHERE (
+                (ed.state = 'отклонён'
+                 AND ((ed.kind = 'ДС' AND sa.sign_state = 'отклонён')
+                      OR (ed.kind IN ('УПД', 'счёт') AND ku.sign_state = 'отклонён')))
+                OR (ed.state = 'аннулирован' AND ed.annul_initiator = 'контрагент')
+               )
            AND em.state <> 'удалён'
            AND m.status <> :archive
            AND ((m.status = ANY(:open) AND k.onec_state IS NULL)
