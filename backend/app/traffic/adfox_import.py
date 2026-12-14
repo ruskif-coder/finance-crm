@@ -150,13 +150,26 @@ def _creatives_of(db: Session, deals: Iterable[str], allowed: Optional[set]) -> 
     return [r for r in rows if allowed is None or r["campaign_id"] in allowed]
 
 
-def resolve(db: Session, rows: List[dict], allowed: Optional[set] = None) -> List[dict]:
+def _today_msk() -> date:
+    """Сегодня по Москве: даты строк отчёта — московские сутки."""
+    from zoneinfo import ZoneInfo
+    return datetime.now(ZoneInfo("Europe/Moscow")).date()
+
+
+def resolve(db: Session, rows: List[dict], allowed: Optional[set] = None,
+            today: Optional[date] = None) -> List[dict]:
     """Каждой строке — статус сопоставления и креатив либо варианты.
 
     `matched`   — ровно один креатив с той же сделкой, площадкой и номером;
     `ambiguous` — сделка нашлась, но креатив не однозначен (номер не тот, у площадки web и
                   app, площадки нет в РК): варианты, самые подходящие сверху;
-    `unmatched` — имя не разбирается или сделки нет (или она вне области видимости)."""
+    `unmatched` — имя не разбирается или сделки нет (или она вне области видимости).
+
+    Нулевые показы на сегодня и будущие даты не пишем (владелец 14.12.2026): отчёт за целый
+    месяц содержит ещё не наступившие дни с нулями, и они ложились в факт нулевыми строками —
+    такие строки становились «сегодняшним боевым фактом» и сдвигали дату среза на сегодня.
+    """
+    today = today or _today_msk()
     parsed = {}
     for r in rows:
         m = NAME_RE.match(r["name"])
@@ -172,6 +185,11 @@ def resolve(db: Session, rows: List[dict], allowed: Optional[set] = None) -> Lis
         res = dict(r)
         if r["name"].lower() in SERVICE_NAMES:
             res.update(status=SKIPPED, reason="служебная строка Adfox — не наша РК", candidates=[])
+            out.append(res)
+            continue
+        if r["shows"] == 0 and r["day"] >= today:
+            res.update(status=SKIPPED, reason="нулевые показы на сегодня или будущую дату — не пишем",
+                       candidates=[])
             out.append(res)
             continue
         if not m:

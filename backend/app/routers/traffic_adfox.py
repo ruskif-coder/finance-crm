@@ -124,6 +124,9 @@ def _bind(db: Session, user: User, rows: List[PickRow]) -> List[dict]:
                                      "уже имеет её факт — отчёт Adfox на него не пишется")
         if min(r.shows, r.clicks, r.uniques or 0) < 0:
             raise HTTPException(400, f"строка {r.line}: отрицательное число")
+        if r.shows == 0 and r.day >= ai._today_msk():
+            raise HTTPException(400, f"строка {r.line}: нулевые показы на сегодня или будущую дату — "
+                                     "не пишем")
         out.append({**r.dict(), "placement_id": c["placement_id"], "campaign_id": c["campaign_id"]})
     return out
 

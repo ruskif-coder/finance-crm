@@ -185,6 +185,22 @@ def test_adfox_default_campaign_is_skipped_not_an_error(monkeypatch):
     assert r["status"] == ai.SKIPPED
 
 
+def test_zero_shows_on_today_and_future_are_skipped(monkeypatch):
+    """14.12.2026 (владелец): месячный отчёт Adfox содержит ещё не наступившие дни с нулями;
+    такие строки ложились в факт, становились «сегодняшним боевым фактом» и сдвигали дату
+    среза на сегодня — кабинет трафика показывал 14 число вместо последней даты с аналитикой."""
+    _pool(monkeypatch, [_c(1, "AAAAAA", "MXV", 1)])
+    rows = [{"line": n, "day": d, "name": "AAAAAA-MXV-cr1-01_AK", "shows": s,
+             "clicks": 0, "uniques": 0}
+            for n, d, s in [(2, date(2026, 12, 14), 0),     # сегодня, ноль
+                            (3, date(2026, 12, 20), 0),     # будущее, ноль
+                            (4, date(2026, 12, 14), 50),    # сегодня с показами — пишем
+                            (5, date(2026, 12, 13), 0)]]    # вчера с нулём — как было
+    got = {r["line"]: r for r in ai.resolve(None, rows, today=date(2026, 12, 14))}
+    assert got[2]["status"] == ai.SKIPPED and got[3]["status"] == ai.SKIPPED
+    assert got[4]["status"] == ai.MATCHED and got[5]["status"] == ai.MATCHED
+
+
 @pytest.fixture
 def two_creatives():
     """Размещение, у которого два креатива, — для разбивки по креативам (05.10.2026)."""

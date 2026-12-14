@@ -308,6 +308,10 @@ def test_weeks_sheet_has_estimated_reach_row():
     assert [ws.cell(reach_row, c0 + 3 * k).value for k in range(3)] == [120, 81, 201]   # 4×30; 2×30+20,6; сумма недель
     row_a = next(r for r in range(hdr.row + 1, hdr.row + 5) if ws.cell(r, 2).value == "a.ru")
     assert [ws.cell(row_a, c0 + k).value for k in range(3)] == [400, 8, 0.02]
+    # Тот же итог охвата — в шапке первого листа (владелец 14.12.2026).
+    ws1 = X.render(rep)["Отчёт"]
+    hdr1 = next(c for row in ws1.iter_rows(min_row=11, max_row=16) for c in row if c.value == "Охват")
+    assert ws1.cell(hdr1.row, hdr1.column + 3).value == 201
 
 
 def test_day_reach_is_uniques_without_repeats_and_overlap():
@@ -383,8 +387,10 @@ def test_header_right_edge_follows_total_column(d_from, d_to, tc):
     merged = {str(m) for m in ws.merged_cells.ranges}
     assert f"M3:{tc}4" in merged and f"M5:{tc}5" in merged
     assert f"{L(t - 3)}9:{tc}10" in merged and ws.cell(9, t - 3).value == "РЕЗУЛЬТАТ ЗА ПЕРИОД"
-    assert f"{L(t - 3)}11:{L(t - 1)}11" in merged and ws.cell(11, t - 3).value == "Показы"
-    assert ws.cell(11, t).value == 638874 and ws.cell(14, t).value == 1515152
+    assert f"{L(t - 3)}11:{L(t - 1)}11" in merged and ws.cell(11, t - 3).value == "План показов РК"
+    assert [ws.cell(r, t - 3).value for r in range(11, 17)] == [
+        "План показов РК", "Показы", "Клики", "CTR, %", "Выполнение плана, %", "Охват"]
+    assert ws.cell(11, t).value == 1515152 and ws.cell(12, t).value == 638874
     assert f"E9:{L(t - 6)}10" in merged and f"E11:{L(t - 5)}16" in merged
     assert not [c for c in ws[11] if c.column > t and c.value not in (None, "")], "справа от «ИТОГО» в шапке ничего нет"
     assert round(ws.column_dimensions[tc].width, 2) == 17.44 and round(ws.column_dimensions[L(t + 1)].width, 2) == 3.11

@@ -38,6 +38,24 @@ def test_as_of_without_combat_falls_to_own_then_yesterday():
     assert ss.fact_as_of(_Db(None, None), t) == date(2026, 10, 1)
 
 
+def test_as_of_is_last_closed_day_with_shows():
+    """14.12.2026 (владелец): нулевые строки импорта Adfox на сегодня и будущие дни
+    делали датой среза сегодняшний день — кабинет трафика показывал «14 число» вместо
+    последнего дня с аналитикой (13). Дата среза — только закрытые сутки (date < сегодня)
+    и только с показами."""
+    class _Q:
+        def __init__(self):
+            self.sql = []
+
+        def execute(self, q, *a, **k):
+            self.sql.append(str(q))
+            return SimpleNamespace(scalar=lambda: None)
+
+    db = _Q()
+    assert ss.fact_as_of(db, date(2026, 12, 14)) == date(2026, 12, 13)
+    assert db.sql and "date < :t" in db.sql[0] and "shows" in db.sql[0]
+
+
 def test_comparable_skips_placements_outside_our_fact():
     """Площадка вне DSP (прямой тег у аптеки) мерится только Weborama — сверять не с чем."""
     assert ss.comparable(1000, {1: 1000, 2: 0}, {"shows": 6000, "by_placement": {1: 1100, 2: 5000}}) \

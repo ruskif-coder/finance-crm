@@ -100,7 +100,11 @@ def fact_as_of(db, today=None):
     from datetime import date as _date, timedelta
     from sqlalchemy import text
     today = today or _date.today()
-    q = text("SELECT max(date) FROM ad_campaign_stat WHERE source = ANY(:s) AND date <= :t")
+    # Владелец 14.12.2026: «должно последнее с аналитикой» — дата среза это последние ЗАКРЫТЫЕ
+    # сутки с показами. Сегодня не берём (сутки не закрыты), а нулевые строки (импорт Adfox
+    # на сегодня и будущие дни) датой среза не становятся.
+    q = text("SELECT max(date) FROM ad_campaign_stat WHERE source = ANY(:s) "
+             "AND date < :t AND coalesce(shows, 0) > 0")
     for group in (COMBAT, OWN):
         d = db.execute(q, {"s": list(group), "t": today}).scalar()
         if d:
