@@ -160,6 +160,11 @@ def apply_message(db: Session, data: dict, user=None) -> dict:
         info = entity.get("DocumentInfo") or {}
         status = ((info.get("DocflowStatus") or {}).get("PrimaryStatus") or {}).get("StatusText") or ""
         row = _find_doc(db, {"DocumentId": {"EntityId": entity.get("EntityId")}, "DocumentInfo": info})
+        # CustomDocumentId не уникален между сообщениями: у M-0063 такой же
+        # идентификатор есть у старого ДС из сообщения 18. Не переносим EntityId
+        # чужого/старого сообщения — ищем документ строго этого сообщения.
+        if row is not None and msg is not None and row.message_id != msg.id:
+            row = None
         if row is None and msg is not None:
             custom = info.get("CustomDocumentId")
             row = (db.query(EdoDocument).filter(EdoDocument.message_id == msg.id,
