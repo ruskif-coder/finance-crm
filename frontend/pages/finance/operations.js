@@ -464,6 +464,27 @@ export default function Operations2() {
 
   const [dateFrom, setDateFrom] = useState(''); const [dateTo, setDateTo] = useState('')
   const [fStatus, setFStatus] = useState([]); const [fBank, setFBank] = useState([]); const [fArticle, setFArticle] = useState([]); const [fCp, setFCp] = useState([]); const [fPeriod, setFPeriod] = useState([]); const [fOpType, setFOpType] = useState([]); const [fGaps, setFGaps] = useState([])
+  // Быстрый поиск: контрагент, статья, описание, даты. Ввод уходит на сервер с задержкой,
+  // подсказки по справочникам — из уже загруженных списков. Стоит до выбора периода.
+  const [searchQ, setSearchQ] = useState('')
+  const [searchApplied, setSearchApplied] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchFocused, setSearchFocused] = useState(false)
+  const searchRef = useRef(null)
+  useEffect(() => {
+    const t = setTimeout(() => setSearchApplied(searchQ.trim()), 250)
+    return () => clearTimeout(t)
+  }, [searchQ])
+  useEffect(() => {
+    const h = (e) => {
+      if (searchRef.current && !searchRef.current.contains(e.target)) {
+        setSearchOpen(false)
+        setSearchFocused(false)
+      }
+    }
+    document.addEventListener('mousedown', h)
+    return () => document.removeEventListener('mousedown', h)
+  }, [])
 
   const [createOpen, setCreateOpen] = useState(false)
   const [createForm, setCreateForm] = useState(emptyForm())
@@ -583,6 +604,7 @@ export default function Operations2() {
       fArticle.forEach(id => params.append('article_id', id)); fCp.forEach(id => params.append('counterparty_id', id))
       fPeriod.forEach(p => params.append('period', p)); fGaps.forEach(g => params.append('gaps', g))
       if (dateFrom) params.append('date_from', dateFrom); if (dateTo) params.append('date_to', dateTo)
+      if (searchApplied) params.append('q', searchApplied)
       // ?op=<id> — точечная ссылка на операцию (из импорта документов Диадока).
       // Пока она в адресе, остальные фильтры не важны: показывается ровно эта строка.
       if (focusOp) params.append('ids', focusOp)
@@ -610,7 +632,7 @@ export default function Operations2() {
   // делал только фильтр «Незаполненные»: на третьей странице выбранный статус с сорока
   // строками запрашивал skip=600 и показывал пустую таблицу при «40 записей», а
   // выделение переживало фильтр и «Удалить» задевало невидимые строки (6.M1, 6.M2).
-  const filtersKey = JSON.stringify([fStatus, fBank, fArticle, fCp, fPeriod, fOpType, fGaps, dateFrom, dateTo, planF && [planF.kind, planF.value], quick])
+  const filtersKey = JSON.stringify([fStatus, fBank, fArticle, fCp, fPeriod, fOpType, fGaps, dateFrom, dateTo, searchApplied, planF && [planF.kind, planF.value], quick])
   const lastFilters = useRef(filtersKey)
   useEffect(() => {
     if (!tok()) return
@@ -651,7 +673,7 @@ export default function Operations2() {
   const panelAt = rows.findIndex(o => o.id === panelId)
 
   const onSort = (k) => { if (!k) return; if (sortCol === k) setSortDir(d => d === 'desc' ? 'asc' : 'desc'); else { setSortCol(k); setSortDir('desc') }; setPage(0) }
-  const resetFilters = () => { setDateFrom(''); setDateTo(''); setFStatus([]); setFBank([]); setFArticle([]); setFCp([]); setFPeriod([]); setFOpType([]); setFGaps([]); setQuick(null); setPage(0) }
+  const resetFilters = () => { setDateFrom(''); setDateTo(''); setFStatus([]); setFBank([]); setFArticle([]); setFCp([]); setFPeriod([]); setFOpType([]); setFGaps([]); setQuick(null); setSearchQ(''); setSearchApplied(''); setSearchOpen(false); setPage(0) }
 
   // Приведение формы к типам бэкенда: пустые строки в id/датах → null, иначе
   // pydantic (Optional[int]/Optional[date]) отвергает '' → 422 «ошибка сохранения».
@@ -731,6 +753,7 @@ export default function Operations2() {
       fPeriod.forEach(p => params.append('period', p)); fGaps.forEach(g => params.append('gaps', g))
       fOpType.forEach(t => params.append('op_type', t))
       if (dateFrom) params.append('date_from', dateFrom); if (dateTo) params.append('date_to', dateTo)
+      if (searchApplied) params.append('q', searchApplied)
       if (payPlan) params.append('pay_plan', 'true')
       if (quick) params.append('quick', quick)            // плитка итогов — файл совпадает с экраном
       const res = await api(tok()).get(`/operations/export?${params}`, { responseType: 'blob' })
@@ -954,6 +977,22 @@ export default function Operations2() {
     </div>
   )
 
+  const searchTerm = searchQ.trim()
+  const searchLower = searchTerm.toLowerCase()
+  const cpMatches = searchLower ? counterparties.filter(c => String(c.name || '').toLowerCase().includes(searchLower)).slice(0, 6) : []
+  const artMatches = searchLower ? articles.filter(a => String(a.name || '').toLowerCase().includes(searchLower)).slice(0, 6) : []
+  const applyQuickSearch = (value = searchTerm) => {
+    const v = String(value || '').trim()
+    setSearchQ(v)
+    setSearchApplied(v)
+    setSearchOpen(false)
+    setSearchFocused(false)
+  }
+  const clearQuickSearch = () => { setSearchQ(''); setSearchApplied(''); setSearchOpen(false); setSearchFocused(false) }
+  const pickQuickCp = (id) => { setFCp([id]); clearQuickSearch() }
+  const pickQuickArticle = (id) => { setFArticle([id]); clearQuickSearch() }
+  const searchExpanded = searchFocused || !!searchQ
+
   // Отказ рисуем ДО загрузки И ДО ветки мобилки: пустая таблица читается как «ничего
   // не нашлось». Порядок был обратный, и с телефона гард не срабатывал вовсе — человек
   // без права видел мобильный реестр с надписью «Нет операций по фильтрам», то есть
@@ -1044,7 +1083,7 @@ export default function Operations2() {
               canParse={!!createParseSource} parseTitle={parseTitle(createParseSource)}
               onAttach={list => setNewFiles(prev => [...prev, ...list])}
               onRemoveFile={(fl, i) => setNewFiles(prev => prev.filter((_, k) => k !== i))} /></div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '16px 24px', background: 'var(--bg-subtle)', borderTop: '1px solid var(--border-inner)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '16px 24px', background: 'var(--bg-subtle)', borderTop: '1px solid var(--border-inner)', borderBottomLeftRadius: 17, borderBottomRightRadius: 17 }}>
               <button onClick={saveCreate} disabled={saving} style={{ ...primaryBtn, ...HEAD_BTN }}>Добавить операцию</button>
               <button onClick={() => setCreateOpen(false)} style={{ ...btn(false), ...HEAD_BTN }}>Отмена</button>
               <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--text-faint)' }}>обязательны статус, период, статья и контрагент · у «Оплачено» — ещё дата и банк · НДС считается по ставке</span>
@@ -1056,6 +1095,38 @@ export default function Operations2() {
         <div style={{ ...CARD, padding: '18px 24px 14px', display: 'flex', flexDirection: 'column', gap: 4 }}>
           {/* строка фильтров */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            {/* Быстрый поиск: компактный в самом начале строки, при фокусе/вводе расширяется. */}
+            <div ref={searchRef} style={{ position: 'relative', flex: '0 0 auto', width: searchExpanded ? 300 : 150, transition: 'width var(--dur-base) var(--ease-out)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, border: `1px solid ${searchApplied ? 'var(--accent-border)' : 'var(--border-card)'}`, borderRadius: 10, padding: '6px 9px', background: 'var(--bg-card)' }}>
+                <svg width="14" height="14" viewBox="0 0 24 24" style={{ ...IcoStroke, flex: '0 0 auto', color: 'var(--text-faint)' }} aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-4-4" /></svg>
+                <input value={searchQ} onChange={e => { setSearchQ(e.target.value); setSearchOpen(true) }}
+                  onFocus={() => { setSearchFocused(true); setSearchOpen(true) }}
+                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); applyQuickSearch() } else if (e.key === 'Escape') { setSearchOpen(false); setSearchFocused(false); e.currentTarget.blur() } }}
+                  aria-label="Быстрый поиск по операциям" title="Быстрый поиск: контрагент, статья, описание, даты"
+                  placeholder={searchFocused ? 'Контрагент, статья, описание или дата…' : 'Поиск…'}
+                  style={{ flex: 1, minWidth: 0, border: 'none', outline: 'none', background: 'transparent', fontSize: 12.5, color: 'var(--text-primary)', fontFamily: UI }} />
+                {!!searchQ && <button type="button" onClick={clearQuickSearch} title="Очистить быстрый поиск"
+                  style={{ flex: '0 0 auto', border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', padding: '2px 4px', fontSize: 14, lineHeight: 1 }}>✕</button>}
+              </div>
+              {searchOpen && !!searchTerm && (
+                <div style={{ position: 'absolute', top: 'calc(100% + 4px)', left: 0, width: 420, maxWidth: '80vw', zIndex: Z.dropdown, background: 'var(--bg-card)', border: '1px solid var(--border-card)', borderRadius: 12, boxShadow: 'var(--shadow-card)', padding: 6, maxHeight: 380, overflowY: 'auto' }}>
+                  {!!cpMatches.length && <div style={{ padding: '5px 8px 3px', fontFamily: MONO, fontSize: 9.5, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--text-cap)' }}>Контрагенты</div>}
+                  {cpMatches.map(c => (
+                    <button key={`cp-${c.id}`} type="button" onClick={() => pickQuickCp(c.id)}
+                      style={{ display: 'block', width: '100%', textAlign: 'left', border: 'none', background: 'transparent', padding: '6px 8px', borderRadius: 7, cursor: 'pointer', fontSize: 12.5, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</button>
+                  ))}
+                  {!!artMatches.length && <div style={{ padding: '5px 8px 3px', fontFamily: MONO, fontSize: 9.5, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--text-cap)' }}>Статьи</div>}
+                  {artMatches.map(a => (
+                    <button key={`art-${a.id}`} type="button" onClick={() => pickQuickArticle(a.id)}
+                      style={{ display: 'block', width: '100%', textAlign: 'left', border: 'none', background: 'transparent', padding: '6px 8px', borderRadius: 7, cursor: 'pointer', fontSize: 12.5, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</button>
+                  ))}
+                  <button type="button" onClick={() => applyQuickSearch()}
+                    style={{ display: 'block', width: '100%', textAlign: 'left', border: 'none', borderTop: (cpMatches.length || artMatches.length) ? '1px solid var(--border-inner)' : 'none', background: 'transparent', padding: '7px 8px 6px', marginTop: (cpMatches.length || artMatches.length) ? 4 : 0, borderRadius: 7, cursor: 'pointer', fontSize: 12.5, color: 'var(--accent)' }}>
+                    Искать «{searchTerm}» в описании и датах
+                  </button>
+                </div>
+              )}
+            </div>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid var(--border-card)', borderRadius: 10, padding: '7px 10px', fontFamily: MONO, fontSize: 11, color: 'var(--text-muted)' }}>
               <MonthInput clearable value={dateFrom.slice(0, 7)} onChange={e => setDateFrom(e.target.value ? e.target.value + '-01' : '')} style={{ border: 'none', outline: 'none', fontFamily: MONO, fontSize: 11, width: 92, background: 'transparent' }} />
               <span style={{ color: 'var(--text-disabled)' }}>—</span>

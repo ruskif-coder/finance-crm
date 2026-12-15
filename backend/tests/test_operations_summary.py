@@ -78,3 +78,64 @@ def test_export_follows_the_tile(client):
     ws = load_workbook(BytesIO(r.content)).active
     rows = [row for row in ws.iter_rows(min_row=2, values_only=True) if any(v not in (None, "") for v in row)]
     assert len(rows) == total
+
+
+def _searchable_operation():
+    """Операция, у которой заполнены все поля быстрого поиска, — для проверки каждого поля."""
+    db = SessionLocal()
+    try:
+        rows = (db.query(Operation)
+                .filter(Operation.counterparty_id.isnot(None), Operation.article_id.isnot(None),
+                        Operation.date.isnot(None), Operation.description.isnot(None),
+                        Operation.description != "")
+                .order_by(Operation.id.desc()).all())
+        for op in rows:
+            if str(op.description).strip() and op.counterparty and op.article:
+                return {"id": op.id, "cp": op.counterparty.name, "article": op.article.name,
+                        "description": str(op.description).strip(),
+                        "date": op.date.strftime("%d.%m.%Y")}
+        return None
+    finally:
+        db.close()
+
+
+def test_quick_search_finds_counterparty_article_description_and_date(client):
+    """Строка быстрого поиска ищет по контрагенту, статье, описанию и датам (15.12.2026)."""
+    op = _searchable_operation()
+    if not op:
+        pytest.skip("на стенде нет операции со всеми полями для поиска")
+    for label, q in (("контрагент", op["cp"]), ("статья", op["article"]),
+                     ("описание", op["description"]), ("дата", op["date"]),
+                     ("мультисловный", f"{op['cp'].split()[0]} {op['date']}")):
+        r = client.get("/api/operations/", params={"q": q, "limit": 500})
+        assert r.status_code == 200, (label, r.text)
+        data = r.json()
+        assert data["total"] >= 1, f"поиск не нашёл операцию по полю «{label}»: {q!r}"
+        assert any(i["id"] == op["id"] for i in data["items"]) or data["total"] > len(data["items"]), \
+            f"операция #{op['id']} не попала в выдачу по полю «{label}»"
+    # Все слова обязаны совпасть: чужое слово обнуляет выдачу.
+    assert client.get("/api/operations/", params={"q": f"{op['cp']} zzznope", "limit": 1}).json()["total"] == 0
+
+
+def test_quick_search_follows_summary_and_export(client):
+    """Итоги и выгрузка считаются по тому же `q`, что и таблица."""
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+    op = _searchable_operation()
+    if not op:
+        pytest.skip("на стенде нет операции со всеми полями для поиска")
+    q = op["description"]
+    data = client.get("/api/operations/", params={"q": q, "limit": 500}).json()
+    total, items = data["total"], data["items"]
+    if total <= 500:
+        paid = [i for i in items if i["status"] == "ОПЛАЧЕНО"]
+        s = client.get("/api/operations/summary", params={"q": q}).json()
+        assert s["income_fact"] == pytest.approx(sum(i["income"] or 0 for i in paid), abs=0.01)
+        assert s["expense_fact"] == pytest.approx(sum(i["expense"] or 0 for i in paid), abs=0.01)
+    if total:
+        r = client.get("/api/operations/export", params={"q": q})
+        assert r.status_code == 200
+        ws = load_workbook(BytesIO(r.content)).active
+        rows = [row for row in ws.iter_rows(min_row=2, values_only=True) if any(v not in (None, "") for v in row)]
+        assert len(rows) == total

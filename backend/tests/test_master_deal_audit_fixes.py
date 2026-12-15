@@ -64,3 +64,31 @@ def test_autostop_isolates_each_placement():
     src = inspect.getsource(AS.run)
     assert "begin_nested" in src or src.count("try:") >= 1 and "_deal_of" in src.split("try:")[1], \
         "сбой одной площадки (нет сделки, сверка упала) не роняет прогон"
+
+
+def test_package_view_returns_full_event_log(monkeypatch):
+    """Журнал пакета в карточке/расхлопе — не обрезан до 3/10 записей (15.12.2026, M-0073: 35 событий)."""
+    from sqlalchemy import text
+    from app.database import SessionLocal
+    from app.master_deal import status as ST
+    from app.master_deal.models import MasterDeal
+    from app.models import User
+    from app.routers import master_deals as R
+    monkeypatch.setattr(ST, "channel_of", lambda db, m: "ЭДО")
+    db = SessionLocal()
+    try:
+        m = db.query(MasterDeal).order_by(MasterDeal.id).first()
+        admin = db.query(User).filter(User.is_active == 1).order_by(User.id).first()
+        if m is None or admin is None:
+            pytest.skip("на стенде нет мастер-сделки/пользователя")
+        for i in range(15):
+            db.execute(text("""INSERT INTO audit_log (action, entity_type, entity_id, details, user_name)
+                               VALUES ('test_event', 'master_deal', :m, :d, 'Тест')"""),
+                       {"m": m.id, "d": f"{m.code}: тестовое событие {i + 1}"})
+        db.flush()
+        events = R._view(db, m, admin)["events"]
+        assert len(events) >= 15, "журнал пакета обрезан — расхлоп/карточка не увидят все события"
+        assert events[0]["what"] == "тестовое событие 15", "журнал должен идти от новых к старым"
+    finally:
+        db.rollback()
+        db.close()

@@ -21,14 +21,14 @@ const SECTIONS = [
   // adminOnly, а не своё право: экран показывает инфраструктуру, как «Пользователи» и
   // «Роли», и секцию в конструкторе ролей можно выдать по неосторожности.
   { id: 'system', label: 'Статус', href: '/settings/system', adminOnly: true },
+  { id: 'audit', label: 'Журнал', href: '/settings/audit', perm: 'settings_audit' },
+  // Рядом с «Журналом» намеренно: журнал — «что сделали», бэклог — «что может выстрелить».
+  { id: 'backlog', label: 'Бэклог отладки', href: '/settings/backlog', perm: 'settings_backlog' },
   { id: 'balances', label: 'Банки и счета', href: '/settings/balances', perm: 'settings_balances' },
   { id: 'articles', label: 'Статьи', href: '/settings/articles', perm: 'settings_articles' },
   { id: 'pipelines', label: 'Воронки', href: '/settings/pipelines', perm: 'settings_pipelines' },
   { id: 'stages', label: 'Стадии', href: '/settings/stages', perm: 'settings_pipelines' },
   { id: 'services', label: 'Услуги', href: '/settings/services', perm: 'settings_services' },
-  { id: 'audit', label: 'Журнал', href: '/settings/audit', perm: 'settings_audit' },
-  // Рядом с «Журналом» намеренно: журнал — «что сделали», бэклог — «что может выстрелить».
-  { id: 'backlog', label: 'Бэклог отладки', href: '/settings/backlog', perm: 'settings_backlog' },
   { id: 'bugs', label: 'Заявки о сбоях', href: '/settings/bugs', perm: 'settings_bugs' },
   // Профили уведомлений — политика на всю компанию, поэтому вкладка админская.
   // Личная часть той же страницы открывается всем из меню профиля («Мои уведомления»).

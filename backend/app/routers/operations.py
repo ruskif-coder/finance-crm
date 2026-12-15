@@ -417,8 +417,38 @@ def _apply_pay_plan(query, pay_plan: bool):
     return query.filter(Operation.pay_plan_at.isnot(None), Operation.status != operation_chains.PAID)
 
 
+SEARCH_DATE_FORMATS = ("DD.MM.YYYY", "DD.MM.YY", "YYYY-MM-DD", "DD.MM", "MM.YYYY")
+
+
+def _apply_search(query, q):
+    """Быстрый поиск по реестру: контрагент, статья, описание, номера и даты.
+
+    Каждое слово запроса обязано найтись хотя бы в одном поле (AND между словами):
+    «альфа 15.12» найдёт операции Альфы за 15 декабря. Даты сравниваются и в
+    привычных форматах (`15.12.2026`, `15.12.26`, `15.12`, `12.2026`), и в ISO
+    (`2026-12-15`, `2026-12`); период (`2026-12`, `Q4 2026`) ищется как текст.
+    """
+    terms = [t.strip() for t in str(q or "").split() if t.strip()]
+    if not terms:
+        return query
+    for term in terms:
+        like = f"%{term}%"
+        fields = [
+            Operation.description.ilike(like),
+            Operation.period.ilike(like),
+            Operation.invoice.ilike(like),
+            Operation.ds_num.ilike(like),
+            Counterparty.name.ilike(like),
+            Article.name.ilike(like),
+        ]
+        for col in (Operation.date, Operation.invoice_date):
+            fields.extend(func.to_char(col, fmt).ilike(like) for fmt in SEARCH_DATE_FORMATS)
+        query = query.filter(or_(*fields))
+    return query
+
+
 def _filtered(db, *, status=None, bank=None, date_from=None, date_to=None, article_id=None, counterparty_id=None,
-              period=None, op_type=None, gaps=None, ids=None, pay_plan=False):
+              period=None, op_type=None, gaps=None, ids=None, pay_plan=False, q=None):
     """Операции под фильтры реестра (с присоединёнными статьёй и контрагентом) — одна функция для списка и итогов,
     чтобы плитки считались ровно по тому, что видно в таблице."""
     query = db.query(Operation)
@@ -438,8 +468,9 @@ def _filtered(db, *, status=None, bank=None, date_from=None, date_to=None, artic
     if period:
         query = query.filter(Operation.period.in_(period))
     query = _apply_gaps(query, gaps)
-    return query.outerjoin(Article, Operation.article_id == Article.id)\
-                .outerjoin(Counterparty, Operation.counterparty_id == Counterparty.id)
+    query = query.outerjoin(Article, Operation.article_id == Article.id)\
+                 .outerjoin(Counterparty, Operation.counterparty_id == Counterparty.id)
+    return _apply_search(query, q)
 
 
 @router.get("/summary")
@@ -453,19 +484,21 @@ def operations_summary(
     period: Optional[List[str]] = Query(None),
     op_type: Optional[List[str]] = Query(None),
     gaps: Optional[List[str]] = Query(None),
+    q: Optional[str] = None,
     pay_plan: bool = False,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("operations", "view"))
 ):
     """Полоса итогов над таблицей (хендофф «Операции · NAVY», 17.11.2026): по ВСЕМ операциям текущего фильтра, а не по
     странице. Плитка-фильтр (`quick`) сюда не входит — числа плиток не прыгают, когда одна из них нажата."""
-    q = _filtered(db, status=status, bank=bank, date_from=date_from, date_to=date_to, article_id=article_id,
-                  counterparty_id=counterparty_id, period=period, op_type=op_type, gaps=gaps, pay_plan=pay_plan)
+    query = _filtered(db, status=status, bank=bank, date_from=date_from, date_to=date_to, article_id=article_id,
+                      counterparty_id=counterparty_id, period=period, op_type=op_type, gaps=gaps, pay_plan=pay_plan,
+                      q=q)
     paid = Operation.status == operation_chains.PAID
     dz = _sort_map()['dz']
     over = _overdue_cond()
     zero = func.coalesce
-    row = q.with_entities(
+    row = query.with_entities(
         zero(func.sum(case((paid, Operation.income), else_=0)), 0),
         zero(func.sum(case((~paid, Operation.income), else_=0)), 0),
         zero(func.sum(case((paid, Operation.expense), else_=0)), 0),
@@ -497,6 +530,7 @@ def get_operations(
     period: Optional[List[str]] = Query(None),
     op_type: Optional[List[str]] = Query(None),
     gaps: Optional[List[str]] = Query(None),
+    q: Optional[str] = None,
     # Точечный показ конкретных операций по id. Нужен для ссылок «открыть операцию»
     # из импорта документов Диадока: без него на операцию нельзя сослаться никак,
     # у реестра нет ни карточки, ни адреса строки.
@@ -509,7 +543,8 @@ def get_operations(
     current_user: User = Depends(require_permission("operations", "view"))
 ):
     query = _filtered(db, status=status, bank=bank, date_from=date_from, date_to=date_to, article_id=article_id,
-                      counterparty_id=counterparty_id, period=period, op_type=op_type, gaps=gaps, ids=ids, pay_plan=pay_plan)
+                      counterparty_id=counterparty_id, period=period, op_type=op_type, gaps=gaps, ids=ids,
+                      pay_plan=pay_plan, q=q)
     if quick in QUICK:
         query = query.filter(QUICK[quick]())
 
@@ -653,6 +688,7 @@ def export_operations(
     period: Optional[List[str]] = Query(None),
     op_type: Optional[List[str]] = Query(None),
     gaps: Optional[List[str]] = Query(None),
+    q: Optional[str] = None,
     sort_col: Optional[str] = 'date',
     sort_dir: Optional[str] = 'desc',
     pay_plan: bool = False,
@@ -667,7 +703,8 @@ def export_operations(
     на фронтенде выгружала ровно то, что выбрано текущими фильтрами."""
     # Фильтры — та же функция, что у списка и итогов (17.11.2026: до того здесь была своя копия цепочки)
     query = _filtered(db, status=status, bank=bank, date_from=date_from, date_to=date_to, article_id=article_id,
-                      counterparty_id=counterparty_id, period=period, op_type=op_type, gaps=gaps, pay_plan=pay_plan)
+                      counterparty_id=counterparty_id, period=period, op_type=op_type, gaps=gaps, pay_plan=pay_plan,
+                      q=q)
     if quick in QUICK:
         query = query.filter(QUICK[quick]())
 

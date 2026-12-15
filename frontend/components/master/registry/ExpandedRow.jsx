@@ -27,23 +27,27 @@ const COL = { display: 'flex', flexDirection: 'column', minWidth: 0, padding: '1
 
 function Deals({ deals, tone }) {
   return (
-    <div data-tone={tone} style={{ ...COL, gap: 6, ...(tone ? { background: 'var(--bg-card)' } : {}) }}>
-      <span style={HEAD}>Сделки пакета · {deals.length}</span>
-      <div style={{ display: 'flex', flexDirection: 'column', maxHeight: 360, overflowY: 'auto' }}>
-        {deals.map(d => (
-          <span key={d.id} style={{ display: 'grid', gridTemplateColumns: '78px minmax(0,1.5fr) minmax(0,1fr) 22px 150px', gap: 8, alignItems: 'center', padding: '6px 0', borderTop: '1px solid var(--border-row)', minWidth: 0 }}>
-            <Link href={`/sales/deals/${d.code}`} style={{ fontFamily: MONO, fontSize: 11.5, fontWeight: 700, whiteSpace: 'nowrap', color: 'var(--accent)' }}>{d.code}</Link>
-            <span title={d.brand || ''} style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.brand || '—'}</span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0, fontSize: 11.5, color: 'var(--text-secondary)' }}>
-              <span aria-hidden style={{ width: 5, height: 5, borderRadius: 1, background: SVC_DOT[d.service] || 'var(--text-disabled)', flex: '0 0 5px' }} />
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.service || '—'}</span>
+    <div data-tone={tone} style={{ position: 'relative', minWidth: 0, ...(tone ? { background: 'var(--bg-card)' } : {}) }}>
+      {/* Высота задаётся центральным блоком; колонка — absolute внутри неё, поэтому
+          длинный список сделок листается только при превышении высоты центра. */}
+      <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', gap: 6, padding: '14px 18px', minWidth: 0 }}>
+        <span style={HEAD}>Сделки пакета · {deals.length}</span>
+        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 4 }}>
+          {deals.map(d => (
+            <span key={d.id} style={{ display: 'grid', gridTemplateColumns: '78px minmax(0,1.5fr) minmax(0,1fr) 22px 150px', gap: 8, alignItems: 'center', padding: '6px 0', borderTop: '1px solid var(--border-row)', minWidth: 0 }}>
+              <Link href={`/sales/deals/${d.code}`} style={{ fontFamily: MONO, fontSize: 11.5, fontWeight: 700, whiteSpace: 'nowrap', color: 'var(--accent)' }}>{d.code}</Link>
+              <span title={d.brand || ''} style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.brand || '—'}</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0, fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                <span aria-hidden style={{ width: 5, height: 5, borderRadius: 1, background: SVC_DOT[d.service] || 'var(--text-disabled)', flex: '0 0 5px' }} />
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.service || '—'}</span>
+              </span>
+              <span title={d.status} style={{ display: 'inline-flex', justifyContent: 'center' }}>
+                <span aria-hidden style={{ width: 8, height: 8, borderRadius: 2, background: d.state === 'done' ? 'var(--income)' : 'var(--warning)' }} />
+              </span>
+              <Money net={d.total_net} gross={d.total_gross} />
             </span>
-            <span title={d.status} style={{ display: 'inline-flex', justifyContent: 'center' }}>
-              <span aria-hidden style={{ width: 8, height: 8, borderRadius: 2, background: d.state === 'done' ? 'var(--income)' : 'var(--warning)' }} />
-            </span>
-            <Money net={d.total_net} gross={d.total_gross} />
-          </span>
-        ))}
+          ))}
+        </div>
       </div>
     </div>
   )
@@ -51,23 +55,26 @@ function Deals({ deals, tone }) {
 
 function Events({ code, events, tone }) {
   return (
-    <div data-tone={tone} style={{ ...COL, gap: 6, borderLeft: '1px solid var(--border-inner)', background: tone ? 'var(--bg-card)' : 'var(--bg-tint)' }}>
-      <span style={HEAD}>Последнее</span>
-      <div style={{ display: 'flex', flexDirection: 'column' }}>
-        {events.slice(0, 3).map((e, i) => (
-          <span key={i} style={{ display: 'flex', gap: 9, padding: '5px 0', minWidth: 0 }}>
-            <span aria-hidden style={{ width: 6, height: 6, borderRadius: 2, background: i === 0 ? 'var(--accent)' : 'var(--text-disabled)', flex: '0 0 6px', marginTop: 5 }} />
-            <span style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
-              <span title={e.what} style={{ fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.what}</span>
-              <span style={{ fontFamily: MONO, fontSize: 9.5, color: 'var(--text-faint)', whiteSpace: 'nowrap' }}>{e.who} · {fmtDateTimeShort(e.at)}</span>
+    <div data-tone={tone} style={{ position: 'relative', minWidth: 0, ...(tone ? { background: 'var(--bg-card)' } : {}) }}>
+      {/* Журнал пакета: все записи, скролл внутри высоты центрального блока. */}
+      <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', gap: 6, padding: '14px 18px', borderLeft: '1px solid var(--border-inner)', background: tone ? 'var(--bg-card)' : 'var(--bg-tint)', minWidth: 0 }}>
+        <span style={HEAD}>Журнал{events.length ? ` · ${events.length}` : ''}</span>
+        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 4 }}>
+          {events.map((e, i) => (
+            <span key={`${e.at || ''}-${i}`} style={{ display: 'flex', gap: 9, padding: '5px 0', minWidth: 0 }}>
+              <span aria-hidden style={{ width: 6, height: 6, borderRadius: 2, background: i === 0 ? 'var(--accent)' : 'var(--text-disabled)', flex: '0 0 6px', marginTop: 5 }} />
+              <span style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+                <span title={e.what} style={{ fontSize: 12, fontWeight: 600, lineHeight: 1.35, overflowWrap: 'anywhere' }}>{e.what}</span>
+                <span style={{ fontFamily: MONO, fontSize: 9.5, color: 'var(--text-faint)', whiteSpace: 'nowrap' }}>{e.who} · {fmtDateTimeShort(e.at)}</span>
+              </span>
             </span>
-          </span>
-        ))}
-        {!events.length && <span style={{ fontSize: 12, color: 'var(--text-faint)' }}>событий нет</span>}
+          ))}
+          {!events.length && <span style={{ fontSize: 12, color: 'var(--text-faint)' }}>событий нет</span>}
+        </div>
+        <Link href={`/accounts/master/${code}`} data-act=""
+          style={{ marginTop: 'auto', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', height: 32, border: '1px solid var(--accent-border)', borderRadius: 9,
+            background: 'var(--bg-card)', color: 'var(--accent)', fontSize: 12, fontWeight: 700, textDecoration: 'none', whiteSpace: 'nowrap', flex: '0 0 auto' }}>Открыть карточку пакета →</Link>
       </div>
-      <Link href={`/accounts/master/${code}`} data-act=""
-        style={{ marginTop: 'auto', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', height: 32, border: '1px solid var(--accent-border)', borderRadius: 9,
-          background: 'var(--bg-card)', color: 'var(--accent)', fontSize: 12, fontWeight: 700, textDecoration: 'none', whiteSpace: 'nowrap' }}>Открыть карточку пакета →</Link>
     </div>
   )
 }

@@ -505,10 +505,17 @@ def upload_draft(db: Session, m, user=None, require_reports: bool = False) -> di
 def sync_package(db: Session, m, user=None) -> dict:
     """Сверить сообщения пакета (в том числе несколько конвертов при разбивке)."""
     from app.edo import sync as SY
+    from app.edo import locks
     from app.edo.models import EdoMessage
-    msgs = (db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id, EdoMessage.message_id.isnot(None),
-                                        EdoMessage.state != MESSAGE_DELETED)
-            .order_by(EdoMessage.id).all())
+    raw = (db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id, EdoMessage.message_id.isnot(None),
+                                       EdoMessage.state != MESSAGE_DELETED)
+           .order_by(EdoMessage.id).all())
+    # Старые полностью терминальные конверты — история: не гоняем их по кнопке
+    # «Проверить статусы», иначе повторное событие старого отказа перетирает новый
+    # конверт (M-0063, 15.12.2026). Если живых/черновых нет — проверяем как раньше
+    # (guard `_superseded` всё равно не даст испортить актуальный документ).
+    live = [msg for msg in raw if msg.state == MESSAGE_DRAFT or locks.message_has_live_docs(db, msg)]
+    msgs = live or raw
     if not msgs:
         raise EdoBuildError(["у пакета нет выгруженного черновика"])
     out = []

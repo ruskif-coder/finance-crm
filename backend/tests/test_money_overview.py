@@ -82,3 +82,26 @@ def test_every_plan_has_a_date_and_undated_payments_are_counted_apart(db):
                                          Operation.expense > 0).count()
     assert data['undated_out']['count'] == undated
     assert all(p['kind'] == 'in' for p in data['plans'] if p['delay'])   # задержка — только у поступлений
+
+
+def test_manual_credit_line_does_not_add_to_dds_loan_debt(db):
+    """Кредитная линия задаёт лимит; долг в ДДС — только операции статьи «Тело кредита».
+
+    15.12.2026 ручная линия Т-Банка (used_amount=7 млн) прибавлялась к телу кредита,
+    уже записанному операцией, и плашка «из них заёмных» показывала 17,5 млн вместо 10,5 млн.
+    """
+    from sqlalchemy import text
+    from app.models import CreditLine
+    body = db.execute(text("""SELECT coalesce(sum(o.income - o.expense), 0)
+                                FROM operations o JOIN articles a ON a.id = o.article_id
+                               WHERE a.pl_line = 'loan_body'""")).scalar()
+    expected = max(float(body or 0), 0.0)
+    manual = CreditLine(bank="Тест-кредит", limit_amount=1_000_000, used_amount=500_000, is_active=True)
+    db.add(manual)
+    try:
+        db.flush()
+        dds = get_dds_summary(db=db, current_user=None)
+        assert dds["loan_debt"] == pytest.approx(expected, abs=0.01), \
+            "ручная кредитная линия не должна прибавляться к долгу по статье «Тело кредита»"
+    finally:
+        db.rollback()

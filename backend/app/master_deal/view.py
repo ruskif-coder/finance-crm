@@ -182,7 +182,9 @@ def card(db: Session, m, user, deals: list) -> dict:
         "gate": {"ok": True, "wait": []} if start else MS.gate(db, m),
         "annexes": TA.annexes_of(db, m), "upds": TA.upds_of(db, m), "primary": None if start else PR.info(db, m, lay["total_gross"]),
         "to_annex_why": TA.ready(db, m) if m.status == MST.DRAFT else [],
-        "issue": issue(db, m), "docs": MDOC.build(db, m), "events": MDOC.events(db, m),
+        # Журнал пакета — целиком (до 200 записей): в расхлопе реестра он листается
+        # внутри высоты центрального блока, а не обрезается до трёх строк (15.12.2026).
+        "issue": issue(db, m), "docs": MDOC.build(db, m), "events": MDOC.events(db, m, limit=200),
         "edo_draft": _edo_draft(db, m), "edo_sent": _edo_sent(db, m), "edo_docs": _edo_docs(db, m), "edo_configured": _edo_configured(),
         "sequence": list(MST.sequence(db, m)), "step": MST.row_step(db, m), "status_label": MST.label(db, m),
         "todo": MST.todo(db, m), "status_actions": MST.actions(db, m, user), "statuses": list(MST.STATUSES),

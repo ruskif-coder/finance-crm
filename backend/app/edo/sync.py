@@ -79,8 +79,36 @@ def rejection_reason(info: dict) -> str:
     return "причина не указана"
 
 
+def _superseded(db: Session, row: EdoDocument) -> bool:
+    """Документ уже перевыпущен более новым сообщением.
+
+    У старого и нового конвертов один и тот же `annex_id`/`upd_id` (и `kind`):
+    повторное событие старого сообщения не должно перетирать `sign_state`
+    актуального ДС/УПД (M-0063, 15.12.2026: старое 169 перезаписало новый 187
+    «отклонён»). Удалённые черновики (115/142) более новыми не считаем.
+    """
+    if row.message_id is None:
+        return False
+    if row.annex_id:
+        cond = (EdoDocument.annex_id == row.annex_id)
+    elif row.upd_id:
+        cond = (EdoDocument.upd_id == row.upd_id)
+    else:
+        return False
+    return (db.query(EdoDocument.id)
+            .join(EdoMessage, EdoMessage.id == EdoDocument.message_id)
+            .filter(cond, EdoDocument.kind == row.kind, EdoDocument.id > row.id,
+                    EdoDocument.message_id != row.message_id,
+                    EdoMessage.state != S.MESSAGE_DELETED)
+            .first()) is not None
+
+
 def _mark_doc(db: Session, row: EdoDocument, status_text: str, user=None, info: dict | None = None) -> bool:
     target = state_for(status_text)
+    # Событие из старого конверта — только история: актуальный ДС/УПД уже в более
+    # новом сообщении, его подпись ведёт новое событие.
+    if _superseded(db, row):
+        return False
     # Счёт не подписывается контрагентом и не определяет статус пакета: фиксируем только доставку/
     # аннулирование, а ДС и УПД ведут подпись как раньше.
     if row.kind == S.DOC_INVOICE:

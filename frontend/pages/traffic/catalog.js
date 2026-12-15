@@ -484,34 +484,33 @@ export default function TrafficCatalog() {
                 {surface && (
                   <div style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-card)', borderTop: 'none', padding: '14px 18px' }}>
                     {surface.kind === 'app' ? (
-                      <div style={{ display: 'grid', gap: 10 }}>
+                      // Одна строка на широком экране: Android/iOS ID и Block SIMB, ставка и сохранение.
+                      // display:contents у групп сохраняет data-platform-row для e2e, но поля
+                      // участвуют в общем flex-ряду и переносятся только при нехватке ширины.
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
                         {PLATFORMS.map((pk) => {
                           const pl = (surface.platforms || {})[pk] || {}
                           return (
-                            <div key={pk} data-platform-row={pk} style={{ display: 'grid', gridTemplateColumns: '76px minmax(0, 1fr) minmax(0, 1fr)', gap: 12, alignItems: 'end' }}>
-                              <div style={{ ...CAP, marginBottom: 0, paddingBottom: 9 }}>{SURFACE_LABEL[pk]}</div>
-                              <label style={{ fontSize: 12 }}>
-                                <div style={{ ...CAP, marginBottom: 4 }}>ID паблишера в МС</div>
+                            <div key={pk} data-platform-row={pk} style={{ display: 'contents' }}>
+                              <label style={{ flex: '1 1 160px', minWidth: 0, fontSize: 12 }}>
+                                <div style={{ ...CAP, marginBottom: 4 }}>{SURFACE_LABEL[pk]} · ID паблишера в МС</div>
                                 <input data-surface-field="ms_publisher_id" style={{ ...inp, width: '100%', fontFamily: MONO }} disabled={!mayEdit}
                                   value={pl.ms_publisher_id || ''} onChange={(e) => patchPlatform(pk, { ms_publisher_id: e.target.value })} />
                               </label>
-                              <label style={{ fontSize: 12 }}>
-                                <div style={{ ...CAP, marginBottom: 4 }}>Блок по умолчанию · «Block SIMB»</div>
+                              <label style={{ flex: '1 1 180px', minWidth: 0, fontSize: 12 }}>
+                                <div style={{ ...CAP, marginBottom: 4 }}>{SURFACE_LABEL[pk]} · Block SIMB</div>
                                 <input data-surface-field="default_ms_block_id" style={{ ...inp, width: '100%', fontFamily: MONO }} disabled={!mayEdit}
                                   value={pl.default_ms_block_id || ''} onChange={(e) => patchPlatform(pk, { default_ms_block_id: e.target.value })} />
                               </label>
                             </div>
                           )
                         })}
-                        <div style={{ display: 'grid', gridTemplateColumns: '76px 160px auto 1fr', gap: 12, alignItems: 'end' }}>
-                          <div />
-                          <label style={{ fontSize: 12 }}>
-                            <div style={{ ...CAP, marginBottom: 4 }}>Базовая ставка</div>
-                            <input data-surface-field="base_bid" style={{ ...inp, width: '100%', fontFamily: MONO, textAlign: 'right' }} disabled={!mayEdit} inputMode="decimal"
-                              value={surface.base_bid ?? ''} onChange={(e) => patchSurface({ base_bid: e.target.value })} placeholder="100" />
-                          </label>
-                          {mayEdit && <button data-surface-save="1" style={btn(true)} disabled={saving} onClick={saveSurface}>Сохранить</button>}
-                        </div>
+                        <label style={{ flex: '0 0 100px', minWidth: 90, fontSize: 12 }}>
+                          <div style={{ ...CAP, marginBottom: 4 }}>Базовая ставка</div>
+                          <input data-surface-field="base_bid" style={{ ...inp, width: '100%', fontFamily: MONO, textAlign: 'right' }} disabled={!mayEdit} inputMode="decimal"
+                            value={surface.base_bid ?? ''} onChange={(e) => patchSurface({ base_bid: e.target.value })} placeholder="100" />
+                        </label>
+                        {mayEdit && <button data-surface-save="1" style={{ ...btn(true), flex: '0 0 auto' }} disabled={saving} onClick={saveSurface}>Сохранить</button>}
                       </div>
                     ) : (
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 160px auto', gap: 16, alignItems: 'end' }}>
