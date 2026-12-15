@@ -12,7 +12,8 @@ from typing import Optional
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.edo.state import DOC_DS, DOC_INVOICE, DOC_UPD, KIND_PACKAGE, KIND_START, MESSAGE_DELETED
+from app.edo.state import (DOC_DS, DOC_INVOICE, DOC_UPD, KIND_PACKAGE, KIND_START,
+                           MESSAGE_DELETED, MESSAGE_DRAFT)
 from app.master_deal import status as ST
 from app.master_deal import to_annex as TA
 
@@ -395,9 +396,12 @@ def redraft_blocked(db: Session, m) -> str:
 def send_split(db: Session, m, user=None, require_reports: bool = False) -> dict:
     """Отправить пакет несколькими конвертами, если он больше лимита сообщения."""
     from app.edo.client import DiadokClient
+    from app.edo import locks
     from app.edo.models import EdoDocument, EdoMessage
     from app.edo.payload import message_payload
-    if db.query(EdoMessage.id).filter(EdoMessage.master_deal_id == m.id).first():
+    old = db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id).all()
+    if any(old_msg.state == MESSAGE_DRAFT or locks.message_has_live_docs(db, old_msg)
+           for old_msg in old):
         raise EdoBuildError(["у пакета уже есть сообщения ЭДО — сначала удалите/аннулируйте их"])
     docs = message_docs(db, m, require_reports=require_reports)
     parts = split_docs(docs)

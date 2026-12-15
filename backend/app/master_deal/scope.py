@@ -7,9 +7,10 @@ from sqlalchemy.orm import Session
 
 def package_owners(db: Session, m) -> list:
     """(продавец, аккаунт) каждой сделки пакета — для проверки области «свои»."""
-    return db.execute(text(
+    from app import read_memo as RM
+    return RM.once(db, ("pkg_owners", m.id), lambda: db.execute(text(
         "SELECT d.sales_rep_id, d.account_manager_id FROM master_deal_items i "
-        "JOIN sales_deals d ON d.id = i.deal_id WHERE i.master_deal_id = :m"), {"m": m.id}).all()
+        "JOIN sales_deals d ON d.id = i.deal_id WHERE i.master_deal_id = :m"), {"m": m.id}).all())
 
 
 def own_reps(db: Session, user):

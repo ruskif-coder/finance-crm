@@ -17,8 +17,10 @@ import { allowedSections, allowedItems, findByPath, firstAllowedHref, resolveLeg
 import BugReport from './BugReport'
 import { useMaintenance, MaintenanceBar, MaintenanceStub } from './Maintenance'
 import { applyTheme, DEFAULT_THEME, readTheme, saveTheme, THEME_ON, THEMES } from '@/lib/theme'
+import { readSnowPref, useSnow, writeSnowPref } from '@/lib/snow'
 import NavBar from './nav/NavBar'
 import { sumBadge } from '@/lib/navModel.mjs'
+import { Toggle } from './settings/status/HeaderActions'
 
 /* Сброс дефолтов <button>: вся навигация — настоящие кнопки (фокус с клавиатуры,
    Enter/Space, роль для скринридера), но выглядят ровно как в макете. */
@@ -424,6 +426,7 @@ const menuItem = color => ({
 
 function Profile({ onGoto, canSettings, compact = false }) {
   const { name, role, roleLabel } = useSession()
+  const snow = useSnow()
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
   useEffect(() => {
@@ -432,7 +435,14 @@ function Profile({ onGoto, canSettings, compact = false }) {
     return () => document.removeEventListener('mousedown', h)
   }, [])
   // Тема — настройка браузера, а не сессии: «Выйти» её не сбрасывает.
-  const logout = () => { const t = readTheme(); localStorage.clear(); applyTheme(t); onGoto?.('/login') }
+  const logout = () => {
+    const t = readTheme()
+    const sn = readSnowPref()
+    localStorage.clear()
+    applyTheme(t)
+    writeSnowPref(sn)
+    onGoto?.('/login')
+  }
   const [theme, setTheme] = useState(DEFAULT_THEME)
   useEffect(() => { setTheme(readTheme()) }, [])
   // Тема — у пользователя (users.theme): ходит за ним на любое устройство. Браузер держит копию для первого кадра.
@@ -492,6 +502,18 @@ function Profile({ onGoto, canSettings, compact = false }) {
               ))}
             </span>
           )}
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 14px',
+            borderTop: THEME_ON ? 'none' : `1px solid ${T.inner}`, borderBottom: `1px solid ${T.inner}` }}>
+            <span style={{ fontSize: 12, fontWeight: 500, color: T.t2 }}>Снег на экранах</span>
+            <button type="button" onClick={() => snow.setPrefOn(!snow.prefOn)} disabled={!snow.globalOn || !snow.ready}
+              aria-label="Снег на экранах" aria-pressed={snow.globalOn && snow.prefOn}
+              title={!snow.ready ? 'Загружаю…' : snow.globalOn ? (snow.prefOn ? 'Скрыть снег в этом браузере' : 'Показать снег в этом браузере')
+                : 'Новогодний снег сейчас выключен'}
+              style={{ ...btnReset, marginLeft: 'auto', display: 'inline-flex', alignItems: 'center',
+                opacity: snow.globalOn ? 1 : 0.45 }}>
+              <Toggle on={snow.globalOn && snow.prefOn} />
+            </button>
+          </span>
           <button onClick={logout} style={menuItem(T.danger)}>Выйти</button>
           {role === 'admin' && (
             <span style={{ padding: '8px 14px', borderTop: `1px solid ${T.inner}`, fontFamily: T.mono, fontSize: 10, letterSpacing: '.04em', color: T.t4 }}>
@@ -512,7 +534,7 @@ function Profile({ onGoto, canSettings, compact = false }) {
 /* ══════════════════════════════════════════════════════════════════════
    МОБИЛЬНЫЙ (< 1024px)
    ══════════════════════════════════════════════════════════════════════ */
-export function NavMobile({ sections, active, perms, isAdmin, onNavigate, bell, bug, canSettings, onSearch, onLogo, logo = '/logo.png', children }) {
+export function NavMobile({ sections, active, perms, isAdmin, onNavigate, bell, bug, canSettings, onSearch, onLogo, children }) {
   const [menu, setMenu] = useState(false)
   const curKey = active?.section?.key || null       // null — активного контура нет
   const [exp, setExp] = useState(curKey)            // раскрытый в аккордеоне раздел; null — все свёрнуты
@@ -556,7 +578,7 @@ export function NavMobile({ sections, active, perms, isAdmin, onNavigate, bell, 
           </svg>
         </button>
         <button type="button" onClick={onLogo} aria-label="На главную" style={{ ...btnReset, display: 'block' }}>
-          <img src={logo} alt="Simb-AD" onError={e => { e.target.style.display = 'none' }} style={{ height: 18, width: 'auto', display: 'block' }} />
+          <span aria-hidden="true" style={{ display: 'block', width: 149, height: 24, background: 'var(--logo) left center / contain no-repeat' }} />
         </button>
         <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 10 }}>
           {onSearch && (

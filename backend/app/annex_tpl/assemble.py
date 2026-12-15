@@ -83,6 +83,11 @@ def _brands_only(db: Session, deal_ids) -> str:
     ids = [i for i in (deal_ids or []) if i]
     if not ids:
         return ""
+    from app import read_memo as RM
+    return RM.once(db, ("brands_only", tuple(sorted(ids))), lambda: _brands_only_calc(db, ids))
+
+
+def _brands_only_calc(db: Session, ids: list) -> str:
     rows = db.execute(sa_text("""
         SELECT DISTINCT b.name FROM sales_deals d JOIN sales_brands b ON b.id = d.brand_id WHERE d.id = ANY(:d)
     """), {"d": ids}).scalars().all()
@@ -278,6 +283,11 @@ def closing_template_for(rows) -> str:
 
 
 def _addon_phrases(db: Session) -> dict:
+    from app import read_memo as RM
+    return RM.once(db, "addon_phrases", lambda: _addon_phrases_calc(db))
+
+
+def _addon_phrases_calc(db: Session) -> dict:
     rows = db.execute(sa_text("SELECT name, doc_phrase FROM sales_addon_services")).all()
     return {n: (p or "").strip() for n, p in rows if (p or "").strip()}
 

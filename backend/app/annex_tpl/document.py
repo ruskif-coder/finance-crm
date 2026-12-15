@@ -31,8 +31,9 @@ def brand_ids(db: Session, annex) -> list:
     aid = getattr(annex, "id", None)
     if aid is None:
         return []
-    return sorted({b for (b,) in db.query(SalesDeal.brand_id).join(SalesDealAnnexAllocation, SalesDealAnnexAllocation.deal_id == SalesDeal.id)
-                   .filter(SalesDealAnnexAllocation.annex_id == aid, SalesDeal.brand_id.isnot(None)).all()})
+    from app import read_memo as RM
+    return RM.once(db, ("annex_brand_ids", aid), lambda: sorted({b for (b,) in db.query(SalesDeal.brand_id).join(SalesDealAnnexAllocation, SalesDealAnnexAllocation.deal_id == SalesDeal.id)
+                   .filter(SalesDealAnnexAllocation.annex_id == aid, SalesDeal.brand_id.isnot(None)).all()}))
 
 
 def pick(db: Session, contract, annex=None) -> dict:
@@ -49,6 +50,14 @@ def pick(db: Session, contract, annex=None) -> dict:
 
 
 def resolve(db: Session, contract, annex=None) -> tuple:
+    from app import read_memo as RM
+    aid = getattr(annex, "id", None)
+    if aid is None:
+        return _resolve(db, contract, annex)
+    return RM.once(db, ("tpl_resolve", aid), lambda: _resolve(db, contract, annex))
+
+
+def _resolve(db: Session, contract, annex=None) -> tuple:
     """(текущая версия шаблона, причина отказа) — шаблона, который собирает это приложение (`pick`)."""
     r = pick(db, contract, annex)
     if r["template"] is None:
@@ -180,20 +189,20 @@ def upgrade_frozen(db: Session, annex, contract, deal_ids) -> dict:
     return m
 
 
-def model_of(db: Session, annex, contract, deal_ids) -> dict:
+def model_of(db: Session, annex, contract, deal_ids, with_choice: bool = True) -> dict:
     """Что показать на экране: {model, frozen, legacy, reason, template_state, choice}. `choice` у черновика — выбор шаблона сборки, у
     замороженного — шаблон для «Пересоздать» (владелец 02.11.2026), текущим — тот, по которому документ заморожен."""
     if is_frozen(annex):
         model = jsonable_encoder(upgrade_frozen(db, annex, contract, deal_ids))
         model = rebrand_model(model, DK.resolve(model.get("kind") or getattr(annex, "doc_kind", None), None,
                                                 is_master=bool(getattr(annex, "master_deal_id", None))))
-        frozen_choice = {**choice(db, contract, annex), "current_id": (model.get("template") or {}).get("template_id"),
-                         "why": "в документе"}
+        frozen_choice = ({**choice(db, contract, annex), "current_id": (model.get("template") or {}).get("template_id"),
+                          "why": "в документе"} if with_choice else None)
         return {"model": model, "frozen": True, "legacy": False, "reason": None,
                 "template_state": None, "choice": frozen_choice}
     if annex.no is not None:                                   # подтверждено до конструктора
         return {"model": None, "frozen": False, "legacy": True, "reason": LEGACY_REASON, "template_state": None, "choice": None}
-    pick_ = choice(db, contract, annex)
+    pick_ = choice(db, contract, annex) if with_choice else None
     version, reason = resolve(db, contract, annex)
     if version is None:
         return {"model": None, "frozen": False, "legacy": False, "reason": reason, "template_state": None, "choice": pick_}
@@ -206,7 +215,7 @@ def basis_model(db: Session, annex, contract, deal_ids) -> dict:
     чужой файл), и основание собирается по ближайшему шаблону той же цепочкой, что в конструкторе: память бренда → основной
     договора → базовый формата; правленое основание прошлых ДС договора наследуется (владелец 05.11.2026: «генерим по шаблону
     наиболее близкому — если есть прикреплённый к бренду — или исторически который был»). Шаблона нет — пусто."""
-    model = (model_of(db, annex, contract, deal_ids) or {}).get("model") or {}
+    model = (model_of(db, annex, contract, deal_ids, with_choice=False) or {}).get("model") or {}
     if model or getattr(annex, "origin", None) != "загружен":
         return model
     version, _ = resolve(db, contract, annex)
@@ -396,17 +405,19 @@ def _upd_own(db, k, rows, values: dict) -> list:
         if getattr(k, "brand", None):
             values["бренд_название"] = k.brand.split(" / ")[-1].strip()      # «Grindeks / Милдронат» → «Милдронат»
         return rows
+    from app import read_memo as RM
     from app.annex_tpl.assemble import _brands_only, service_text
     from app.master_deal.models import MasterDeal
-    from app.sales.annex import deal_brand
+    from app.sales.annex import deal_brands
     m = db.get(MasterDeal, k.master_deal_id)
     from app.sales.models import SalesDeal, SalesService
     ids = [i for i in dict.fromkeys(r.get("deal_id") for r in rows or []) if i]
-    brand_of = {i: deal_brand(db, [i]) for i in ids}
+    brand_of = deal_brands(db, ids)     # одним запросом на все сделки УПД (15.12.2026)
     service_of = {}
     for i in ids:                       # через get, как бренд: тесты зовут с поддельной базой без query
-        d = db.get(SalesDeal, i)
-        sv = db.get(SalesService, d.service_id) if d is not None and getattr(d, "service_id", None) else None
+        d = RM.once(db, ("upd_deal", i), lambda i=i: db.get(SalesDeal, i))
+        sid = getattr(d, "service_id", None) if d is not None else None
+        sv = RM.once(db, ("upd_service", sid), lambda sid=sid: db.get(SalesService, sid)) if sid else None
         service_of[i] = getattr(sv, "name", None)
     own = upd_rows(rows, brand_of, k.brand, k.service, by_service=bool(getattr(m, "upd_by_service", False)), service_of=service_of)
     values["услуга"] = service_text(db, None, own)

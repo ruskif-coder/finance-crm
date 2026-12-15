@@ -19,6 +19,7 @@ import api, { auth } from '@/lib/http'
 import { isAdmin } from '@/lib/auth'
 import { detailText } from '@/lib/loadError'
 import { fmtTime } from '@/lib/dates'
+import { useSnow } from '@/lib/snow'
 import useRefreshOnReturn from '@/lib/useRefreshOnReturn'
 import { TONE_DOT, buildView, plural, verdictOf } from '@/components/settings/status/statusModel'
 import StatusTable from '@/components/settings/status/StatusTable'
@@ -41,6 +42,7 @@ const Num = ({ n }) => <span style={{ fontFamily: MONO, fontSize: 10, color: 'va
 
 export default function SettingsSystem() {
   const router = useRouter()
+  const snow = useSnow()
   const [data, setData] = useState(null)
   const [maint, setMaint] = useState(null)
   const [error, setError] = useState('')
@@ -50,6 +52,7 @@ export default function SettingsSystem() {
   const [confirm, setConfirm] = useState('')
   const [auto, setAuto] = useState(true)
   const [checking, setChecking] = useState(false)
+  const [snowBusy, setSnowBusy] = useState(false)
   const [justChecked, setJustChecked] = useState(false)
   const autoRef = useRef(auto)
   autoRef.current = auto
@@ -80,6 +83,16 @@ export default function SettingsSystem() {
       .catch(e => setError(detailText(e, 'Прогон проверок не удался')))
       .finally(() => setChecking(false))
   }, [])
+  // «нг вкл» — общий флаг: снег появляется у всех, кому он не скрыт лично. Себя при включении
+  // тоже показываем (личный тумблер мог быть выключен), иначе кнопка выглядела бы нерабочей.
+  const toggleSnow = () => {
+    const next = !snow.globalOn
+    setSnowBusy(true)
+    snow.setGlobalOn(next)
+      .then(on => { if (on) snow.setPrefOn(true) })
+      .catch(e => setError(detailText(e, 'Новогодний снег не переключился')))
+      .finally(() => setSnowBusy(false))
+  }
   // Кнопка «Проверить» из оповещения об отказе (колокольчик и Телеграм ведут на ?check=1, 18.11.2026): открыли — сразу прогон,
   // один раз; параметр убираем из адреса, чтобы обновление страницы не запускало проверку снова.
   const autoChecked = useRef(false)
@@ -138,6 +151,12 @@ export default function SettingsSystem() {
           <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <span style={{ fontFamily: MONO, fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
               {checking ? 'проверяю…' : justChecked ? 'проверено только что' : data ? `проверено в ${fmtTime(data.checked_at)}` : ''}</span>
+            <button type="button" onClick={toggleSnow} disabled={snowBusy || !snow.ready} className="st-head"
+              title={snow.globalOn ? 'Выключить новогодний снег на всех экранах для всех' : 'Включить новогодний снег на всех экранах для всех'}
+              style={{ ...headBtn, ...(snow.globalOn ? { color: 'var(--accent-fg)', borderColor: 'var(--accent-border)' } : null),
+                opacity: snowBusy || !snow.ready ? 0.6 : 1 }}>
+              {snowBusy ? 'нг…' : snow.globalOn ? 'нг выкл' : 'нг вкл'}
+            </button>
             <button type="button" onClick={() => setAuto(a => !a)} className="st-head" title="Автообновление каждые 30 секунд"
               style={{ ...headBtn, gap: 8, padding: '0 12px 0 10px', color: auto ? 'var(--text-primary)' : 'var(--text-muted)' }}>
               <Toggle on={auto} />авто · 30 с</button>

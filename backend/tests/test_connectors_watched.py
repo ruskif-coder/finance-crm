@@ -107,3 +107,27 @@ def test_every_watched_connector_names_its_credentials():
     silent = [c["key"] for c in check_external_config()
               if not c.get("value")]
     assert not silent, f"Эти связи не говорят о своём состоянии ничего: {silent}"
+
+
+def test_edo_status_uses_client_config_not_old_login_password(monkeypatch):
+    """Диадок подключён по CLIENT_ID/SECRET/REFRESH_TOKEN — «Статус» обязан это видеть (15.12.2026).
+
+    Старая проверка требовала DIADOC_LOGIN/PASSWORD, которых клиент не читает, и держала
+    предупреждение после подключения.
+    """
+    for name in ("DIADOC_CLIENT_ID", "DIADOC_CLIENT_SECRET", "DIADOC_REFRESH_TOKEN", "DIADOC_BOX_ID"):
+        monkeypatch.setenv(name, "checked")
+    monkeypatch.setenv("DIADOC_REFRESH_FILE", "/tmp/no-such-refresh-token-for-check")
+    for name in ("DIADOC_LOGIN", "DIADOC_PASSWORD"):
+        monkeypatch.delenv(name, raising=False)
+    row = next(c for c in check_external_config() if c["key"] == "ext_edo")
+    assert row["tone"] == "ok" and row["value"] == "настроено", row
+    assert not row.get("keys"), "настроенный Диадок не должен показывать недостающие ключи"
+
+    # Старые имена сами по себе ничего не настраивают.
+    for name in ("DIADOC_CLIENT_ID", "DIADOC_CLIENT_SECRET", "DIADOC_REFRESH_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("DIADOC_LOGIN", "DIADOC_PASSWORD"):
+        monkeypatch.setenv(name, "old")
+    bad = next(c for c in check_external_config() if c["key"] == "ext_edo")
+    assert bad["tone"] == "warn" and "DIADOC_LOGIN" not in (bad.get("keys") or []), bad

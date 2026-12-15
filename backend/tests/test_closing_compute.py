@@ -131,3 +131,30 @@ def test_adfox_freshness(dates, end, yesterday, stale):
     assert (r is not None) == stale
     if r:
         assert r["adfox_as_of"] == dates["adfox"].isoformat()
+
+
+# ── массовая предзагрузка реестра (15.12.2026): расчёт тот же, что по одной сделке ──
+def test_bulk_gives_same_result_as_single():
+    """`CL.bulk` — только ускорение: сверка в реестре обязана совпасть с расчётом по одной сделке."""
+    from sqlalchemy import text
+    from app.database import SessionLocal
+    from app.sales.models import SalesDeal
+    db = SessionLocal()
+    try:
+        ids = [r[0] for r in db.execute(text(
+            "SELECT DISTINCT i.deal_id FROM master_deal_items i ORDER BY i.deal_id LIMIT 6")).all()]
+        if not ids:
+            pytest.skip("на стенде нет пакетов со сделками")
+        deals = [db.get(SalesDeal, i) for i in ids]
+        alone = {d.id: CL.compute(db, d) for d in deals}
+        with CL.bulk(db, ids):
+            together = {d.id: CL.compute(db, d) for d in deals}
+        assert set(alone) == set(together)
+        for i in ids:
+            a, b = dict(alone[i]), dict(together[i])
+            a.pop("calculated_at", None)
+            b.pop("calculated_at", None)
+            assert a == b, f"сделка {i}: массовый расчёт разошёлся с одиночным"
+    finally:
+        db.rollback()
+        db.close()

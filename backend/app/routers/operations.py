@@ -12,10 +12,11 @@ from app.banks.models import Bank, BankAccount
 from app import own_company
 from app import ds_label
 from app.audit import log_action
-from app.permissions import require_permission
+from app.permissions import require_permission, require_any_permission
+from app.vat import FORM_PCTS
 from app.receivables import (_due_date, _aging_bucket, _term_days_for_counterparty,
                              DEFAULT_TERM_DAYS)
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional, List
 from datetime import date, datetime
 from app.import_dates import parse_cell_date
@@ -1501,7 +1502,7 @@ async def download_import_template(
         )
 
     # НДС — список ставок должен совпадать с VAT_OPTIONS на фронте (frontend/pages/finance/operations.js).
-    vat_options = [0, 5, 7, 10, 20, 22]
+    vat_options = list(FORM_PCTS)
     status_dv = _strict_list_dv('"ОПЛАЧЕНО,ПЛАН ОПЛАТ,ПЛАН ПОСТУПЛЕНИЙ"')
     bank_names = bank_service.bank_names(db)
     bank_dv = _strict_list_dv('"' + ",".join(bank_names) + '"')
@@ -2223,6 +2224,68 @@ def preview_1c(payload: Preview1CRequest, db: Session = Depends(get_db),
             "ready_amount": round(sum(r["amount"] for r in rows if r["ready"]), 2)}
 
 
+class DocumentPreviewIn(BaseModel):
+    url: str = Field(min_length=10, max_length=4000)
+
+
+_PARSEABLE_DOC_EXT = (".pdf", ".xml")
+
+
+def _is_parseable_doc(name: str) -> bool:
+    return str(name or "").lower().endswith(_PARSEABLE_DOC_EXT)
+
+
+def _document_preview_result(build):
+    """Единый разбор ошибок preview-ручек: документ-ошибки → 4xx/5xx, не 500."""
+    import httpx
+    from app.edo.client import EdoError
+
+    try:
+        return build()
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except EdoError as e:
+        if e.status == 503:
+            raise HTTPException(503, "Диадок не настроен — разбор счёта сейчас недоступен")
+        if e.status in (401, 403, 404):
+            raise HTTPException(400, "Диадок не дал доступ к документу — проверь ссылку и что документ не удалён")
+        raise HTTPException(502, "Диадок не ответил — попробуй ещё раз")
+    except httpx.HTTPError:
+        raise HTTPException(502, "Диадок не ответил — попробуй ещё раз")
+
+
+@router.post("/document-preview")
+@router.post("/edo-preview", include_in_schema=False)     # старый путь — для совместимости
+def document_preview(payload: DocumentPreviewIn, db: Session = Depends(get_db),
+                     current_user: User = Depends(require_any_permission((("operations", "create"),
+                                                                          ("operations", "edit"))))):
+    """Разобрать документ по ссылке Диадока для формы операции.
+
+    Операцию, пакет и документ не создаёт — форма показывает результат и ждёт подтверждения.
+    """
+    from app.docparse.operation_preview import build_preview
+
+    return _document_preview_result(lambda: build_preview(db, payload.url))
+
+
+@router.post("/document-preview-file")
+async def document_preview_file(file: UploadFile = File(...), db: Session = Depends(get_db),
+                                current_user: User = Depends(require_any_permission((("operations", "create"),
+                                                                                     ("operations", "edit"))))):
+    """Разобрать приложенный PDF/XML до сохранения операции (без Диадока)."""
+    from app.docparse.operation_preview import build_preview_from_bytes
+
+    name = file.filename or "документ.pdf"
+    if not _is_parseable_doc(name):
+        raise HTTPException(415, "Разобрать можно только PDF или XML")
+    content = await file.read()
+    if len(content) > OP_FILE_MAX_BYTES:
+        raise HTTPException(413, f"Файл слишком большой (максимум {OP_FILE_MAX_BYTES // 1024 // 1024} МБ)")
+    if not content:
+        raise HTTPException(400, "Файл пустой")
+    return _document_preview_result(lambda: build_preview_from_bytes(db, name, content))
+
+
 @router.post("/export/1c")
 def export_1c(
     payload: Export1CRequest,
@@ -2530,7 +2593,7 @@ def remove_scans(paths) -> None:
         remove_upload(p, subdir=OP_FILES_SUBDIR)
 OP_FILE_MAX_BYTES = 20 * 1024 * 1024
 OP_FILE_EXTENSIONS = {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".jpg", ".jpeg",
-                      ".png", ".tif", ".tiff", ".heic", ".zip"}
+                      ".png", ".tif", ".tiff", ".heic", ".zip", ".xml"}
 
 
 def _op_file_out(f):
@@ -2638,6 +2701,36 @@ def download_operation_file(
 
     return FileResponse(full, filename=row.original_name,
                         media_type="application/octet-stream")
+
+
+@router.post("/{op_id}/files/{file_id}/preview")
+def preview_operation_file(
+    op_id: int,
+    file_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_any_permission((("operations", "create"),
+                                                         ("operations", "edit")))),
+):
+    """Разобрать уже приложенный к операции файл (правка операции, без Диадока)."""
+    from app.docparse.operation_preview import build_preview_from_bytes
+    from app.models import OperationFile
+
+    row = (db.query(OperationFile)
+           .filter(OperationFile.id == file_id, OperationFile.operation_id == op_id)
+           .first())
+    if not row:
+        raise HTTPException(status_code=404, detail="Файл не найден")
+    if not _is_parseable_doc(row.original_name):
+        raise HTTPException(status_code=415, detail="Разобрать можно только PDF или XML")
+    full = existing_upload_path(row.path, subdir=OP_FILES_SUBDIR)
+    try:
+        with open(full, "rb") as fh:
+            content = fh.read()
+    except OSError:
+        raise HTTPException(status_code=404, detail="Файл не найден на сервере")
+    if len(content) > OP_FILE_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="Файл слишком большой")
+    return _document_preview_result(lambda: build_preview_from_bytes(db, row.original_name, content))
 
 
 @router.delete("/{op_id}/files/{file_id}")

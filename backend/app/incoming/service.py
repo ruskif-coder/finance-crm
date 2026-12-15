@@ -17,9 +17,10 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, selectinload
 
 from app.diadoc_models import DiadocDocument, OperationDocument
+from app.docparse.diadoc import fetch_link
+from app.docparse.parser import parse_document
 from app.final_recon.money import r2
 from app.incoming.models import IncomingDocumentItem, IncomingPackage, IncomingSyncState
-from app.incoming.parser import parse_document
 from app.models import Counterparty, Operation
 
 UPLOAD_DIR = Path(os.getenv("INCOMING_UPLOAD_DIR", "/app/uploads/incoming"))
@@ -29,38 +30,12 @@ PACKAGE_STATUSES = ("получен", "разбирается", "ждём счё
 
 def ingest_link(db: Session, url: str, *, user_id: Optional[int] = None) -> IncomingPackage:
     """Забрать конкретный документ по ссылке Диадока (ручной вход в реестр)."""
-    import httpx
-    from urllib.parse import parse_qs, urlparse
-    from app.edo.client import DiadokClient
-
-    q = parse_qs(urlparse(url).query)
-    letter = (q.get("letterId") or [""])[0]
-    entity = (q.get("documentId") or [""])[0]
-    if not letter or not entity:
-        raise ValueError("В ссылке нет letterId/documentId")
-    client = DiadokClient()
-    msg = client.get_message(letter, entity)
-    info = {}
-    for e in msg.get("Entities") or []:
-        if e.get("EntityId") == entity:
-            info = e.get("DocumentInfo") or {}
-            break
-    token = client._headers()["Authorization"]
-    box = client.resolve_box()
-    with httpx.Client(timeout=60) as h:
-        r = h.get(f"{client.url}/GetEntityContent",
-                  params={"boxId": box, "messageId": letter, "entityId": entity},
-                  headers={"Authorization": token})
-        r.raise_for_status()
-        data = r.content
-    if len(data) > 20 * 1024 * 1024:
-        raise ValueError("Документ больше 20 МБ")
-    filename = info.get("FileName") or f"{entity}.pdf"
-    existing = db.query(IncomingPackage).filter(IncomingPackage.message_id == letter).first()
-    return ingest_file(db, filename, data, user_id=user_id, source="diadoc",
-                       metadata={"EntityId": entity, "MessageId": letter, "DocumentInfo": info},
-                       package_id=existing.id if existing else None, letter_id=letter,
-                       box_id=box, link=url, document_id=entity)
+    doc = fetch_link(url)
+    existing = db.query(IncomingPackage).filter(IncomingPackage.message_id == doc["message_id"]).first()
+    return ingest_file(db, doc["filename"], doc["data"], user_id=user_id, source="diadoc",
+                       metadata=doc["metadata"], package_id=existing.id if existing else None,
+                       letter_id=doc["message_id"], box_id=doc["box_id"],
+                       link=doc["url"], document_id=doc["entity_id"])
 
 
 def D(v):

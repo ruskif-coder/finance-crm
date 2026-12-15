@@ -276,3 +276,31 @@ def test_changing_head_text_in_a_template_needs_the_approve_right(monkeypatch):
         rights.assert_head_place_unchanged_or_allowed(None, None, old, new)
     assert e.value.status_code == 403
     rights.assert_head_place_unchanged_or_allowed(None, None, old, [dict(b) for b in SAMPLE])     # без изменений — можно
+
+
+def test_basis_model_ignores_choice():
+    """Основанию УПД выбор шаблона не нужен (`with_choice=False`): модель та же, выбор — пустой."""
+    from sqlalchemy import text
+    from app.database import SessionLocal
+    from app.annex_tpl import document as D
+    from app.models import Contract
+    from app.sales.models import SalesAnnex
+    db = SessionLocal()
+    try:
+        rows = db.execute(text("""SELECT a.id, m.contract_id FROM sales_annexes a
+                                    JOIN master_deals m ON m.id = a.master_deal_id
+                                   ORDER BY a.id LIMIT 6""")).all()
+        if not rows:
+            pytest.skip("на стенде нет ДС мастер-сделок")
+        for aid, cid in rows:
+            a = db.get(SalesAnnex, aid)
+            c = db.get(Contract, cid)
+            deals = [r[0] for r in db.execute(text(
+                "SELECT deal_id FROM sales_deal_annex_allocation WHERE annex_id = :a"), {"a": aid})]
+            full = D.model_of(db, a, c, deals)
+            quick = D.model_of(db, a, c, deals, with_choice=False)
+            assert quick["model"] == full["model"], f"ДС {aid}: модель разошлась"
+            assert quick["choice"] is None
+    finally:
+        db.rollback()
+        db.close()

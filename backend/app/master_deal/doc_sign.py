@@ -193,6 +193,11 @@ def summary(docs: list) -> dict:
 
 def pack_docs(db: Session, m) -> list:
     """Документы пакета, которые уходят клиенту: подтверждённые ДС и все комплекты УПД."""
+    from app import read_memo as RM
+    return RM.once(db, ("pack_docs", m.id), lambda: _pack_docs(db, m))
+
+
+def _pack_docs(db: Session, m) -> list:
     from app.master_deal.models import MasterDealUpd
     from app.sales.models import SalesAnnex
     ds = (db.query(SalesAnnex).filter(SalesAnnex.master_deal_id == m.id, SalesAnnex.no.isnot(None))

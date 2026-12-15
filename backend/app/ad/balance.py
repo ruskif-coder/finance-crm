@@ -23,8 +23,9 @@ Swtraffic = SW visits × PpV × (100 − BR) / 100. Коэффициенты k �
 
 Площадки в статусе «АРХИВ» игнорируются (решение владельца 02.09.2026) — ни строк, ни пересчёта.
 Поверхность попадает в балансировщик, если заведена во вкладке «Настройка блоков» (есть
-`ms_publisher_id` или хотя бы один блок) — либо ведётся вне нашей DSP и мы с ней работаем:
-у таких блоков нет по определению, а индекс им нужен (30.09.2026, как `build.candidates`).
+`ms_publisher_id` — у web на поверхности, у app на платформах — или хотя бы один блок) —
+либо ведётся вне нашей DSP и мы с ней работаем: у таких блоков нет по определению, а индекс
+им нужен (30.09.2026, как `build.candidates`).
 
 Замеры трафика читаются и пишутся в `sales_publisher_traffic` — те же данные, что в карточке
 площадки (правится и там, и здесь). Запросы кода — на поверхность
@@ -207,12 +208,14 @@ def compute_index(requests, sw, volume, scope: str, k: dict) -> dict:
 # ── строки балансировщика ─────────────────────────────────────────────────
 
 _SURFACES_SQL = """
-    SELECT s.publisher_id, s.kind, s.ms_publisher_id, s.we_work, s.placement_channel,
+    SELECT s.id AS surface_id, s.publisher_id, s.kind, s.ms_publisher_id, s.we_work, s.placement_channel,
            p.code, p.name, p.domain, p.has_dsp
     FROM sales_publisher_surfaces s
     JOIN sales_publishers p ON p.id = s.publisher_id
     WHERE p.is_active AND p.status <> :arch AND (
           s.ms_publisher_id IS NOT NULL
+          OR EXISTS (SELECT 1 FROM sales_publisher_surface_platforms sp
+                      WHERE sp.surface_id = s.id AND sp.ms_publisher_id IS NOT NULL)
           OR EXISTS (SELECT 1 FROM publisher_block b WHERE b.surface_id = s.id)
           OR (s.we_work AND s.placement_channel = ANY(:ext)))
     ORDER BY lower(p.name), s.kind
@@ -224,17 +227,32 @@ def _raw_rows(db: Session) -> list:
     from app.launch_prep.pub_rules import EXTERNAL_CHANNELS
     surfaces = db.execute(text(_SURFACES_SQL), {
         "arch": PUBLISHER_ARCHIVE_STATUS, "ext": list(EXTERNAL_CHANNELS)}).mappings().all()
+    # id паблишера в МС у приложения свой на платформу: app_android берёт android, app_ios — ios.
+    platform_ms = {}
+    surface_ids = [s["surface_id"] for s in surfaces]
+    if surface_ids:
+        for r in db.execute(text("""
+            SELECT surface_id, kind, ms_publisher_id
+              FROM sales_publisher_surface_platforms
+             WHERE surface_id = ANY(:ids) AND coalesce(ms_publisher_id, '') <> ''
+        """), {"ids": surface_ids}).mappings().all():
+            platform_ms[(r["surface_id"], r["kind"])] = r["ms_publisher_id"]
     meas = latest_measurements(db)
     out = []
     for s in surfaces:
         pid = s["publisher_id"]
         for scope in [sc for sc in SCOPES if SCOPE_SURFACE[sc] == s["kind"]]:
+            ms_id = s["ms_publisher_id"]
+            if s["kind"] == "app":
+                pk = "android" if scope == "app_android" else "ios"
+                ms_id = platform_ms.get((s["surface_id"], pk)) or ms_id
             m = meas.get((pid, scope)) or {}
             req = meas.get((pid, REQ_SCOPE[scope])) or {}
             if not req and scope == "web":
                 req = meas.get((pid, LEGACY_REQ_SCOPE)) or {}   # унаследованный общий замер
             sw = {k: (meas.get((pid, sc)) or {}).get("value") for k, sc in SW_SCOPES.items()}                 if scope == "web" else {k: None for k in SW_SCOPES}
             out.append({"surface": dict(s), "publisher_id": pid, "scope": scope,
+                        "ms_publisher_id": ms_id,
                         "volume": m.get("value"), "depth": m.get("depth"),
                         "measured_at": m.get("measured_at"), "requests": req.get("value"),
                         "sw_visits": sw["visits"], "sw_ppv": sw["ppv"], "sw_br": sw["br"],
@@ -267,7 +285,8 @@ def rows(db: Session, raw: Optional[list] = None) -> list:
         out.append({
             "publisher_id": pid, "scope": scope, "scope_label": SCOPE_LABEL[scope],
             "code": s["code"], "name": s["name"], "domain": s["domain"],
-            "ms_publisher_id": s["ms_publisher_id"], "we_work": bool(s["we_work"]),
+            "ms_publisher_id": r.get("ms_publisher_id", s["ms_publisher_id"]),
+            "we_work": bool(s["we_work"]),
             "has_dsp": bool(s["has_dsp"]), "channel": s["placement_channel"],
             "services": services.get((pid, s["kind"]), []),
             "volume": r["volume"], "depth": r["depth"],

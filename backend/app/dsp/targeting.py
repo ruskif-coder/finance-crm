@@ -181,8 +181,9 @@ def _media_plan(db: Session, deal_id: int) -> tuple:
 
 def _blocks(db: Session, publisher_ids) -> Dict[tuple, tuple]:
     """(площадка, поверхность) → (id блоков DSP, базовая ставка поверхности): активные блоки реестра и блок по умолчанию
-    поверхности («Block SIMB» — DSP цепляет его к креативу сам; выпади он из белого списка, креатив перестал бы
-    показываться и там)."""
+    поверхности/платформы («Block SIMB» — DSP цепляет его к креативу сам; выпади он из белого списка, креатив перестал бы
+    показываться и там). У app блок по умолчанию свой у Android и iOS (15.12.2026); в таргетинг
+    одной app-пары входят оба — пока пара не различает платформу."""
     ids = list(publisher_ids)
     if not ids:
         return {}
@@ -197,6 +198,11 @@ def _blocks(db: Session, publisher_ids) -> Dict[tuple, tuple]:
         SELECT s.publisher_id, s.kind, s.default_ms_block_id, s.base_bid
           FROM sales_publisher_surfaces s
          WHERE s.publisher_id = ANY(:p) AND coalesce(s.default_ms_block_id, '') <> ''
+         UNION
+        SELECT s.publisher_id, s.kind, sp.default_ms_block_id, s.base_bid
+          FROM sales_publisher_surface_platforms sp
+          JOIN sales_publisher_surfaces s ON s.id = sp.surface_id
+         WHERE s.publisher_id = ANY(:p) AND coalesce(sp.default_ms_block_id, '') <> ''
     """), {"p": ids}).all():
         out.setdefault((pid, kind), []).append(str(bid))
         bids[(pid, kind)] = float(base) if base is not None else None

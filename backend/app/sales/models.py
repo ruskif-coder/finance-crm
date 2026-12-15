@@ -1208,7 +1208,8 @@ class SalesPublisherSurface(Base):
                              default="HTML", server_default="HTML")
     # МС-реквизиты DSP на поверхность (миграция 2026-09-01_traffic_catalog.sql): id паблишера
     # в DSP и блок по умолчанию «Block SIMB» (авто-цепляется к креативу, скрыт из
-    # статистики кабинета). На каждую web/app — свои; ios/android (платформы) — на будущее.
+    # статистики кабинета). У web — здесь; у app с 15.12.2026 свои значения на платформах
+    # (`sales_publisher_surface_platforms`), а эти поля остаются для web/старых данных.
     ms_publisher_id = Column(String)
     default_ms_block_id = Column(String)
     # Базовая ставка площадки в DSP (миграция 2026-11-16_surface_base_bid.sql, владелец 16.11.2026: всем 100, Куперу 161).
@@ -1239,6 +1240,10 @@ class SalesPublisherSurfacePlatform(Base):
     integration_status = Column(String, nullable=False, default="НЕТ")
     is_active = Column(Boolean, nullable=False, default=False)
     note = Column(Text)
+    # МС-реквизиты приложения — свои у Android и iOS (миграция 2026-12-15_surface_platform_ms.sql):
+    # id паблишера в DSP и «Block SIMB»; у web их нет, там они на поверхности.
+    ms_publisher_id = Column(String)
+    default_ms_block_id = Column(String)
     surface = relationship("SalesPublisherSurface", back_populates="platforms")
 
 

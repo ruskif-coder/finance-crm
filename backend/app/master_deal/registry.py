@@ -56,18 +56,29 @@ def _iso(v, **kw):
 
 def _edo_stage(db: Session, m) -> str:
     """Стадия ЭДО для строки реестра и массовой выгрузки: new | draft | sent."""
+    from app.edo import locks
     from app.edo.models import EdoMessage
-    msg = (db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id,
-                                       EdoMessage.state.in_(("черновик", "отправлен")))
-           .order_by(EdoMessage.id.desc()).first())
-    return "draft" if msg is not None and msg.state == "черновик" else "sent" if msg is not None else "new"
+    msgs = (db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id,
+                                        EdoMessage.state.in_(("черновик", "отправлен")))
+            .order_by(EdoMessage.id.desc()).all())
+    for msg in msgs:
+        if msg.state == "черновик":
+            return "draft"
+        if locks.message_has_live_docs(db, msg):
+            return "sent"
+    return "new"
 
 
 def rows(db: Session, user) -> list:
-    """Строки реестра. Сверка сделки — один раз за запрос (`CL.memo`, аудит 21.10.2026)."""
+    """Строки реестра. Сверка сделки — один раз за запрос (`CL.memo`, аудит 21.10.2026); пакетные
+    расчёты (документы, канал, ДС, область «свои») — памятка чтения на запрос (владелец 15.12.2026)."""
+    from app import read_memo as RM
     from app.final_recon import closing as CL
-    with CL.memo(db):
-        return _rows(db, user)
+    with CL.memo(db), RM.memo(db):
+        # сделки всех пакетов — для массовой предзагрузки плана/факта/РК/входов (15.12.2026)
+        ids = [r[0] for r in db.execute(text("SELECT DISTINCT deal_id FROM master_deal_items")).all()]
+        with CL.bulk(db, ids):
+            return _rows(db, user)
 
 
 def _rows(db: Session, user) -> list:
@@ -125,8 +136,12 @@ def _rows(db: Session, user) -> list:
              GROUP BY k.master_deal_id""")).all():
         paid[mid] = (int(total), int(ok))
     out = []
-    for r in db.execute(_ROWS).all():
-        m = db.get(MasterDeal, r[0])
+    reg_rows = db.execute(_ROWS).all()
+    # Пакеты — одним запросом на весь реестр, а не db.get в цикле (15.12.2026).
+    mds = {md.id: md for md in db.query(MasterDeal).filter(
+        MasterDeal.id.in_([r[0] for r in reg_rows] or [0])).all()}
+    for r in reg_rows:
+        m = mds.get(r[0])
         if not SC.all_in_scope(db, m, own):            # как карточка: суммы и эффективность всего пакета (аудит 21.10.2026)
             continue
         closing = m.status in (MST.WAIT_CONTRACTOR, MST.WAIT_SCANS, MST.WAIT_PAY)

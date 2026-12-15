@@ -92,8 +92,12 @@ def _edo_draft(db: Session, m):
 def _edo_sent(db: Session, m):
     """Последнее отправленное сообщение: после нашей подписи ждём подпись контрагента."""
     from app.edo.models import EdoDocument, EdoMessage
-    msg = (db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id, EdoMessage.state == "отправлен")
-           .order_by(EdoMessage.id.desc()).first())
+    from app.edo import locks
+    # Полностью аннулированные/отклонённые сообщения — история: после перевыпуска
+    # они не должны блокировать повторную выгрузку и показывать «ждём контрагента».
+    msgs = (db.query(EdoMessage).filter(EdoMessage.master_deal_id == m.id, EdoMessage.state == "отправлен")
+            .order_by(EdoMessage.id.desc()).all())
+    msg = next((x for x in msgs if locks.message_has_live_docs(db, x)), None)
     if msg is None:
         return None
     docs = db.query(EdoDocument).filter(EdoDocument.message_id == msg.id).all()

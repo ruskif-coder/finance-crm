@@ -299,11 +299,20 @@ def balancer_import(file: UploadFile = File(...), db: Session = Depends(get_db),
 @router.get("/blocks/export")
 def blocks_export(db: Session = Depends(get_db), user: User = Depends(VIEW)):
     rows = db.execute(text("""
-        SELECT p.name AS publisher, p.code, s.kind AS surface, b.platform, s.ms_publisher_id,
+        SELECT p.name AS publisher, p.code, s.kind AS surface, b.platform,
+               -- Android-id — только для легаси-блока app без платформы. Пустой iOS-id
+               -- не подменяем чужим: иначе iOS-блоки уезжают в Excel с Android-паблишером.
+               COALESCE(sp.ms_publisher_id,
+                        CASE WHEN b.platform IS NULL THEN sp_a.ms_publisher_id END,
+                        s.ms_publisher_id) AS ms_publisher_id,
                b.ms_block_id, b.name, b.page_type, b.network, b.is_active
         FROM publisher_block b
         JOIN sales_publisher_surfaces s ON s.id = b.surface_id
         JOIN sales_publishers p ON p.id = b.publisher_id
+        LEFT JOIN sales_publisher_surface_platforms sp
+               ON sp.surface_id = b.surface_id AND sp.kind = b.platform
+        LEFT JOIN sales_publisher_surface_platforms sp_a
+               ON sp_a.surface_id = b.surface_id AND sp_a.kind = 'android'
         WHERE p.status <> :arch
         ORDER BY lower(p.name), s.kind, b.platform NULLS LAST, b.page_type, b.ms_block_id
     """), {"arch": PUBLISHER_ARCHIVE_STATUS}).mappings().all()

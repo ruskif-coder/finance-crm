@@ -43,7 +43,7 @@ def test_kit_rows_by_brand_and_service_skip_zero_bonus():
 
 
 def _basis(monkeypatch, brand, service):
-    monkeypatch.setattr("app.sales.annex.deal_brand", lambda db, ids: BRANDS[ids[0]])
+    monkeypatch.setattr("app.sales.annex.deal_brands", lambda db, ids: {i: BRANDS[i] for i in ids})
     monkeypatch.setattr(AS, "_addon_phrases", lambda db: PHRASES)
     monkeypatch.setattr(AS, "_brands_only", lambda db, ids: ", ".join(sorted(BRANDS[i].split(" / ")[-1] for i in ids)))
     db = SimpleNamespace(get=lambda cls, i: SimpleNamespace(upd_by_service=True))
@@ -66,7 +66,7 @@ def test_addon_upd_says_only_its_paid_addon(monkeypatch):
 def test_edited_template_keeps_text_but_service_is_the_upds_own(monkeypatch):
     """Основание, поправленное в конструкторе, остаётся текстом аккаунта; {услуга} в нём — услуги своей УПД."""
     model = {**MODEL, "closing_basis": {"template": "Услуги: {услуга}.", "edited": True, "inherited_from": None}}
-    monkeypatch.setattr("app.sales.annex.deal_brand", lambda db, ids: BRANDS[ids[0]])
+    monkeypatch.setattr("app.sales.annex.deal_brands", lambda db, ids: {i: BRANDS[i] for i in ids})
     monkeypatch.setattr(AS, "_addon_phrases", lambda db: PHRASES)
     monkeypatch.setattr(AS, "_brands_only", lambda db, ids: "Налгезин")
     db = SimpleNamespace(get=lambda cls, i: SimpleNamespace(upd_by_service=True))
@@ -80,7 +80,7 @@ def test_basis_is_one_clean_line_for_1c(monkeypatch):
     Поломка: шаблон с переводами строк («Кл. Заказчик», «Бренд», «РК» с новой строки) уходит в 1С многострочным."""
     model = {**MODEL, "closing_basis": {"template": "Услуги: {услуга}.\nКл. Заказчик: ООО «Тест».\n\nБренд: «Тест»​, ДС N°1",
                                         "edited": True, "inherited_from": None}}
-    monkeypatch.setattr("app.sales.annex.deal_brand", lambda db, ids: BRANDS[ids[0]])
+    monkeypatch.setattr("app.sales.annex.deal_brands", lambda db, ids: {i: BRANDS[i] for i in ids})
     monkeypatch.setattr(AS, "_addon_phrases", lambda db: PHRASES)
     monkeypatch.setattr(AS, "_brands_only", lambda db, ids: "Налгезин")
     db = SimpleNamespace(get=lambda cls, i: SimpleNamespace(upd_by_service=True))
@@ -94,7 +94,7 @@ NAMES = {1: "Эспумизан (взрослый) / Espumisan (adults)", 2: "Р
 
 
 def _basis_named(monkeypatch, brand, service, by_service=True):
-    monkeypatch.setattr("app.sales.annex.deal_brand", lambda db, ids: BRANDS[ids[0]])
+    monkeypatch.setattr("app.sales.annex.deal_brands", lambda db, ids: {i: BRANDS[i] for i in ids})
     monkeypatch.setattr(AS, "_addon_phrases", lambda db: PHRASES)
     monkeypatch.setattr(AS, "_brands_only", lambda db, ids: ", ".join(sorted(NAMES[i] for i in ids)))
     db = SimpleNamespace(get=lambda cls, i: SimpleNamespace(upd_by_service=by_service))

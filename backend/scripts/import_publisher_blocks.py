@@ -10,7 +10,8 @@
 Далее блоки группами по 4 строки: название / раздел / сеть / id блока.
 
 Матч площадки: точный домен → «ядро» (снятие TLD и суффикса/префикса поверхности .app/_app/
-app.) → иначе в отчёт. Поверхность web/app/ios/android — из имени колонки. Один блок на
+app.) → иначе в отчёт. Колонка ios/android — это app-поверхность + платформа (15.12.2026);
+МС-реквизиты пишутся в её платформу, а не в старые поля поверхности. Один блок на
 (поверхность, ms_block_id), upsert — идемпотентно. Dry-run по умолчанию, запись — с --apply.
 
     docker exec finance_backend python -m scripts.import_publisher_blocks /tmp/blocks.xlsx --apply
@@ -24,20 +25,22 @@ from sqlalchemy import text
 
 from app.ad.models import PublisherBlock  # noqa: E402
 from app.database import SessionLocal  # noqa: E402
-from app.sales.models import SalesPublisherSurface  # noqa: E402 — переиспользуем поверхности модуля паблишеров
+from app.sales.models import (SalesPublisherSurface,  # noqa: E402 — поверхности модуля паблишеров
+                              SalesPublisherSurfacePlatform)
 
 TLD = re.compile(r"\.(ru|рф|by|kz|club|com|org|net|store|online|app|ios|android)$")
 
 
 def surface_of(name):
+    """(вид поверхности, платформа app или None). Колонка ios/android → app + платформа."""
     n = (name or "").strip().lower()
-    if n.startswith(("app.", "app_")) or n.endswith((".app", "_app")):
-        return "app"
     if n.startswith(("ios.", "ios_")) or n.endswith((".ios", "_ios")):
-        return "ios"
+        return "app", "ios"
     if n.startswith(("android.", "android_")) or n.endswith((".android", "_android")):
-        return "android"
-    return "web"
+        return "app", "android"
+    if n.startswith(("app.", "app_")) or n.endswith((".app", "_app")):
+        return "app", None
+    return "web", None
 
 
 def core(s):
@@ -128,13 +131,13 @@ def main():
         if (pub["status"] or "") == "АРХИВ":
             unmatched.append((nm, "площадка в архиве", col))
             continue
-        matched.append((pub, surface_of(nm), col))
+        matched.append((pub, *surface_of(nm), col))
 
     print(f"Колонок в файле: {len(matched) + len(unmatched)} | привязано: {len(matched)} "
           f"| в отчёт: {len(unmatched)}")
 
     n_surf = n_blk = n_skip = n_new_surf = 0
-    for pub, surface, col in matched:
+    for pub, surface, platform, col in matched:
         n_surf += 1
         if args.apply:
             # переиспользуем поверхность модуля паблишеров; kind ∈ {web, app}
@@ -145,8 +148,21 @@ def main():
                 db.add(surf)
                 db.flush()
                 n_new_surf += 1
-            surf.ms_publisher_id = col["ms_publisher_id"]
-            surf.default_ms_block_id = col["default_ms_block_id"]
+            if surface == "app":
+                # У app МС-реквизиты — на платформе; общий столбец app относим к Android,
+                # как миграция 2026-12-15_surface_platform_ms.sql.
+                pk = platform or "android"
+                pl = db.query(SalesPublisherSurfacePlatform).filter_by(
+                    surface_id=surf.id, kind=pk).first()
+                if pl is None:
+                    pl = SalesPublisherSurfacePlatform(surface_id=surf.id, kind=pk)
+                    db.add(pl)
+                    db.flush()      # autoflush выключен: следующий проход должен увидеть строку
+                pl.ms_publisher_id = col["ms_publisher_id"]
+                pl.default_ms_block_id = col["default_ms_block_id"]
+            else:
+                surf.ms_publisher_id = col["ms_publisher_id"]
+                surf.default_ms_block_id = col["default_ms_block_id"]
             for b in col["blocks"]:
                 if not b["ms_block_id"]:
                     n_skip += 1
@@ -156,12 +172,14 @@ def main():
                 if not blk:
                     blk = PublisherBlock(surface_id=surf.id, ms_block_id=b["ms_block_id"])
                     db.add(blk)
+                    db.flush()
                     n_blk += 1
                 blk.publisher_id = pub["id"]
                 blk.surface = surface
                 blk.name = b["name"]
                 blk.page_type = b["page_type"]
                 blk.network = b["network"]
+                blk.platform = (platform or "android") if surface == "app" else None
         else:
             real = [b for b in col["blocks"] if b["ms_block_id"]]
             n_blk += len(real)

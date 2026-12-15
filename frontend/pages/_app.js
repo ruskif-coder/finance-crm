@@ -9,6 +9,8 @@ import { PageLoader } from '../components/LogoLoader'
 import MobileStub from '../components/mobile/MobileStub'
 import { applyTheme, readTheme } from '../lib/theme'
 import { DialogsProvider } from '../components/dialogs'
+import { SnowProvider } from '../lib/snow'
+import Snowfall from '../components/Snowfall'
 
 // Локальный шрифт вместо next/font/google: раньше каждая сборка (docker compose
 // up -d --build) скачивала Onest с fonts.googleapis.com/fonts.gstatic.com, и при
@@ -127,7 +129,12 @@ export default function App({ Component, pageProps }) {
       </Head>
       <main className={onest.className}>
         {(!ready || nav) && <PageLoader />}
-        {ready ? <DialogsProvider><Component {...pageProps} /></DialogsProvider> : null}
+        {ready ? (
+          <SnowProvider>
+            <DialogsProvider><Component {...pageProps} /></DialogsProvider>
+            <Snowfall />
+          </SnowProvider>
+        ) : null}
         {ready && <MobileStub />}
       </main>
     </>

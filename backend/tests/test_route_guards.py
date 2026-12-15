@@ -50,6 +50,9 @@ OPEN_BY_DESIGN = {
     # от внутреннего — общий означал бы, что апдейт одного бота принимается адресом другого.
     ("POST", "/api/pub-bot/webhook/{secret}"),
     ("GET", "/"),                                                   # корень, отдаёт статус
+    # Общий флаг новогоднего снегопада — булев признак оформления, без данных о людях:
+    # его читает и экран входа до авторизации, чтобы снег был на всех экранах.
+    ("GET", "/api/system/snow"),
 }
 
 # Свои собственные данные: право на раздел здесь не нужно.
@@ -166,7 +169,7 @@ def inventory():
     return out
 
 
-def test_open_routes_are_the_three_we_know(inventory):
+def test_open_routes_are_known_by_design(inventory):
     """Роут без аутентификации — всегда осознанное решение, не побочный эффект."""
     assert inventory["open"] == OPEN_BY_DESIGN
 

@@ -6,7 +6,8 @@
 кампаниям админка его не делит, поэтому храним сутки по блоку, а долю РК считает
 `traffic/stats.py` по её суточным показам на площадке.
 
-Какие блоки — `sales_publisher_surfaces.default_ms_block_id` (на поверхность свой).
+Какие блоки — `default_ms_block_id` поверхности (web) или платформы (app; у Android и iOS свои,
+15.12.2026).
 Окно как у статистики DSP: вчера плюс два дня досчёта; повтор перезаписывает сутки.
 
 Запуск: `python -m app.dsp.block_stat [--from 2026-10-01] [--to 2026-10-02]`.
@@ -31,8 +32,16 @@ def default_blocks(db: Session) -> Dict[str, Tuple[int, str]]:
     """id блока → (площадка, поверхность). Один блок у двух поверхностей — берётся первая."""
     out: Dict[str, Tuple[int, str]] = {}
     for bid, pid, kind in db.execute(text("""
-        SELECT trim(default_ms_block_id), publisher_id, kind FROM sales_publisher_surfaces
-         WHERE coalesce(trim(default_ms_block_id), '') <> '' ORDER BY id""")).all():
+        SELECT bid, pid, kind FROM (
+          SELECT trim(default_ms_block_id) AS bid, publisher_id AS pid, kind, 0 AS src, id
+            FROM sales_publisher_surfaces
+           WHERE coalesce(trim(default_ms_block_id), '') <> ''
+          UNION ALL
+          SELECT trim(sp.default_ms_block_id), s.publisher_id, s.kind, 1, s.id
+            FROM sales_publisher_surface_platforms sp
+            JOIN sales_publisher_surfaces s ON s.id = sp.surface_id
+           WHERE coalesce(trim(sp.default_ms_block_id), '') <> ''
+        ) x ORDER BY src, id""")).all():
         out.setdefault(bid, (pid, kind))
     return out
 

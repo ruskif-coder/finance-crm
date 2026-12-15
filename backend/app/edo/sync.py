@@ -101,8 +101,9 @@ def _mark_doc(db: Session, row: EdoDocument, status_text: str, user=None, info: 
         # в «Требует внимания» как отказ клиента. Инициатора оставляем пустым
         # (наш — уже проставлен заявкой), а «контрагент» ставит только реальный
         # отказ/аннулирование со стороны контрагента.
-        from app.edo import annulment as AN
-        AN.confirm_for_doc(db, row, user)
+        # Подтверждение заявки делаем в конце apply_message/sync_box: иначе
+        # последующие документы сообщения (например, счёт) ещё не обновлены,
+        # и замок пакета видит их живыми в момент пересборки ДС.
         return False
     doc = None
     if row.annex_id:
@@ -156,6 +157,7 @@ def apply_message(db: Session, data: dict, user=None) -> dict:
             msg.sent_at = datetime.utcnow()
     rows = 0
     marked = 0
+    touched = []
     for entity in data.get("Entities") or []:
         info = entity.get("DocumentInfo") or {}
         status = ((info.get("DocflowStatus") or {}).get("PrimaryStatus") or {}).get("StatusText") or ""
@@ -184,6 +186,7 @@ def apply_message(db: Session, data: dict, user=None) -> dict:
         if row is None:
             continue
         rows += 1
+        touched.append(row)
         if entity.get("EntityId") and not row.entity_id:
             row.entity_id = entity["EntityId"]
         if row.entity_id:
@@ -191,6 +194,13 @@ def apply_message(db: Session, data: dict, user=None) -> dict:
             row.web_link = web_link(msg.message_id if msg is not None else msg_id, row.entity_id, db=db) or row.web_link
         if _mark_doc(db, row, status, user, info):
             marked += 1
+    # Сначала обновляем ВСЕ документы сообщения, только потом подтверждаем
+    # аннулирование: порядок сущностей в ответе Диадока не должен влиять на
+    # результат (счёт может прийти после ДС/УПД).
+    from app.edo import annulment as AN
+    for row in touched:
+        if row.state == S.DOC_ANNULLED:
+            AN.confirm_for_doc(db, row, user)
     closed = 0
     if msg is not None and not is_draft:
         closed = _close_send_requests(db, msg, user)
@@ -336,6 +346,9 @@ def sync_box(db: Session, user=None, *, page_size: int = 500, max_pages: int = 2
                     continue
                 status = ((doc.get("Docflow") or {}).get("DocflowStatus") or {}).get("PrimaryStatus") or {}
                 _mark_doc(db, row, status.get("StatusText") or "", user, doc.get("DocumentInfo") or {})
+                if row.state == S.DOC_ANNULLED:
+                    from app.edo import annulment as AN
+                    AN.confirm_for_doc(db, row, user)
                 touched.add(row.id)
                 msg = db.get(EdoMessage, row.message_id) if row.message_id else None
                 if msg is not None:

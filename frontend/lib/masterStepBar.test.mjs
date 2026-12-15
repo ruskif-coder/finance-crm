@@ -3,7 +3,7 @@
 // видна кнопка действия; стадия без действия получает кнопку; бумага получает диадоковский текст.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { stepBar } from './masterStepBar.js'
+import { canSendEdo, stepBar } from './masterStepBar.js'
 
 const sign = (state, channel = 'ЭДО') => ({ state, channel })
 const pack = (status, ds, { channel = 'ЭДО', paper = false, who = 'аккаунт', draft = null, sent = null } = {}) => ({
@@ -75,4 +75,20 @@ test('архив — зелёная полоса «Пакет закрыт», ш
 test('отклонённый клиентом не попадает в ручные отметки — ЭДО ведёт Диадок', () => {
   const b = stepBar(pack('выставление', edo('отклонён', null, 'выставлен')), true)
   assert.equal(b.btn, null)
+})
+
+test('кнопка «Отправить в ЭДО» — только на выставлении или у стартового ДС в фазе старта', () => {
+  const m = (status, extra = {}) => ({ ...pack(status, edo('согласован', null, null)),
+    issue: { channel: 'ЭДО', paper: false, ...(extra.issue || {}) }, ...extra.top })
+  assert.equal(canSendEdo(m('выставление'), true), true)
+  assert.equal(canSendEdo(m('выставление'), false), false, 'без права подписи кнопки нет')
+  assert.equal(canSendEdo(m('ждём перевыпуска'), true), false, 'в перевыпуске отправка даёт 409')
+  assert.equal(canSendEdo(m('согласование'), true), false, 'обычный пакет в согласовании не отправляют')
+  assert.equal(canSendEdo(m('согласование', { issue: { start: { phase: true } } }), true), true,
+    'стартовый ДС отправляют в фазе старта')
+  assert.equal(canSendEdo(m('ждём закрытия', { issue: { start: { phase: true } } }), true), true)
+  assert.equal(canSendEdo(m('ждём закрытия'), true), false)
+  assert.equal(canSendEdo(m('выставление', { top: { edo_draft: { message_id: 'm-1' } } }), true), false)
+  assert.equal(canSendEdo(m('выставление', { top: { edo_sent: { message_id: 'm-1' } } }), true), false)
+  assert.equal(canSendEdo({ ...m('выставление'), issue: { channel: 'ЭДО', paper: true } }, true), false)
 })

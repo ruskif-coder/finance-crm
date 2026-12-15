@@ -612,9 +612,22 @@ def check_external_config():
             ("ext_adfox", "Adfox", ("ADFOX_OAUTH_TOKEN",),
              "Показы Adfox не заберутся ночью — до ручной загрузки на экранах трафика недокрут"),
             # ЭДО (04.12.2026, `app/edo`): выгрузка исходящих в Диадок. Без ключей конверт остаётся только собранным.
-            ("ext_edo", "Диадок", ("DIADOC_CLIENT_ID", "DIADOC_LOGIN", "DIADOC_PASSWORD", "DIADOC_BOX_ID"),
+            # Имена — настоящие, из `app/edo/client.py`; refresh-токен читается ещё и из файла (15.12.2026).
+            ("ext_edo", "Диадок", ("DIADOC_CLIENT_ID", "DIADOC_CLIENT_SECRET", "DIADOC_REFRESH_TOKEN", "DIADOC_BOX_ID"),
              "Документы в ЭДО не выгрузить — останется ручной zip и отметки")):
-        missing = [n for n in names if not (os.getenv(n) or "").strip()]
+        if key == "ext_edo":
+            # Не дублируем список переменных: спрашиваем тот же config(), что и клиент Диадока.
+            # Он знает про refresh-токен в файле; старые DIADOC_LOGIN/PASSWORD клиент не читает
+            # вовсе, из-за чего статус горел «не настроено» после подключения (15.12.2026).
+            try:
+                from app.edo.client import config as edo_config
+                missing = list(edo_config().get("missing") or [])
+            except Exception:  # noqa: BLE001 — экран состояния не должен падать из-за конфигурации
+                missing = [n for n in names[:3] if not (os.getenv(n) or "").strip()]
+            if not (os.getenv("DIADOC_BOX_ID") or "").strip():
+                missing.append("DIADOC_BOX_ID")
+        else:
+            missing = [n for n in names if not (os.getenv(n) or "").strip()]
         out.append(_check(key, "Внешние связи", title,
                           "warn" if missing else "ok",
                           "не настроено" if missing else "настроено",

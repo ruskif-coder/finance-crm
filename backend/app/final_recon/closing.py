@@ -8,6 +8,7 @@
 - сумма базовой услуги — пином: fact (факт, не больше МП) · plan (сумма МП) · manual (руками, ≤ МП, только мастер/админ).
 
 До «Отправить в ДО» всё считается на лету; нажатие замораживает показы и итог (`final_recon_deals`)."""
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Optional
 
@@ -104,15 +105,131 @@ def _last_days(db: Session, campaign_id: int) -> dict:
     return {r[0]: r[1] for r in rows}
 
 
+def _bulk(db: Session):
+    """Предзагрузка реестра (см. `bulk`); вне её — None, helpers считают как раньше."""
+    info = getattr(db, "info", None)
+    return info.get("closing_bulk") if info is not None else None
+
+
+@contextmanager
+def bulk(db: Session, deal_ids):
+    """Массовая предзагрузка на время одного чтения: план, факт, РК, входы факта, отчёты и записи
+    сверки берутся общими запросами на все сделки, а не по запросу на каждую (15.12.2026).
+    Вне `bulk` helpers считают по одной сделке — пишущие пути и карточка работают как раньше."""
+    from app.final_recon.models import FinalReconFactEntry
+    from app.sales import annex as annex_mod
+    from app.sales.deal_delivery import campaigns_by_deal
+    from app.sales.models import SalesDealFile
+    from app.sales.mp_amounts import mp_amounts_by_deal
+    from app.traffic import delivery_facts as td
+    ids = sorted({int(i) for i in (deal_ids or []) if i})
+    data = {"plan_rows": {}, "mp": {}, "camps": {}, "delivery": {}, "last_days": {},
+            "entries": {}, "reports": {}, "recs": {}}
+    if ids:
+        for r in annex_mod.plan_rows(db, ids):
+            data["plan_rows"].setdefault(r.get("deal_id"), []).append(r)
+        data["mp"] = mp_amounts_by_deal(db, ids)
+        data["camps"] = campaigns_by_deal(db, ids)
+        cids = sorted({c.id for c in data["camps"].values()})
+        data["delivery"] = td._facts(db, cids)
+        if cids:
+            for cid, source, day in db.execute(text(
+                    "SELECT campaign_id, source, max(date) FROM ad_campaign_stat "
+                    "WHERE campaign_id = ANY(:c) GROUP BY campaign_id, source"), {"c": cids}).all():
+                data["last_days"].setdefault(cid, {})[source] = day
+        for e in (db.query(FinalReconFactEntry).filter(FinalReconFactEntry.deal_id.in_(ids))
+                  .order_by(FinalReconFactEntry.id).all()):
+            data["entries"].setdefault(e.deal_id, {})[e.mp_row_id] = e
+        for f in (db.query(SalesDealFile).filter(SalesDealFile.deal_id.in_(ids), SalesDealFile.kind == "report")
+                  .order_by(SalesDealFile.id).all()):
+            data["reports"].setdefault(f.deal_id, f)
+        for rec in db.query(FinalReconDeal).filter(FinalReconDeal.deal_id.in_(ids)).all():
+            data["recs"][rec.deal_id] = rec
+    info = getattr(db, "info", None)
+    had = info is not None and "closing_bulk" in info
+    prev = info.get("closing_bulk") if info is not None else None
+    if info is not None:
+        info["closing_bulk"] = data
+    try:
+        yield data
+    finally:
+        if info is not None:
+            if had:
+                info["closing_bulk"] = prev
+            else:
+                info.pop("closing_bulk", None)
+
+
+def _rec_of(db: Session, deal):
+    b = _bulk(db)
+    if b is not None:
+        return b["recs"].get(deal.id)
+    return db.get(FinalReconDeal, deal.id)
+
+
+def _plan_rows_of(db: Session, deal_id: int) -> list:
+    b = _bulk(db)
+    if b is not None:
+        return b["plan_rows"].get(deal_id, [])
+    from app.sales import annex as annex_mod
+    return annex_mod.plan_rows(db, [deal_id])
+
+
+def _mp_of(db: Session, deal) -> dict:
+    b = _bulk(db)
+    if b is not None:
+        tup = b["mp"].get(deal.id)
+        return {deal.id: tup} if tup is not None else {}
+    from app.sales.mp_amounts import mp_amounts_by_deal
+    return mp_amounts_by_deal(db, [deal.id])
+
+
+def _campaign_of(db: Session, deal_id: int):
+    b = _bulk(db)
+    if b is not None:
+        return b["camps"].get(deal_id)
+    from app.sales.deal_delivery import campaigns_by_deal
+    return campaigns_by_deal(db, [deal_id]).get(deal_id)
+
+
+def _last_days_of(db: Session, campaign_id: int) -> dict:
+    b = _bulk(db)
+    if b is not None:
+        return b["last_days"].get(campaign_id, {})
+    return _last_days(db, campaign_id)
+
+
+def _delivery_facts_of(db: Session, campaign_id: int) -> dict:
+    b = _bulk(db)
+    if b is not None:
+        return b["delivery"].get(campaign_id) or {}
+    from app.traffic import delivery_facts as td
+    return td._facts(db, [campaign_id]).get(campaign_id) or {}
+
+
+def _entries_of(db: Session, deal_id: int) -> dict:
+    b = _bulk(db)
+    if b is not None:
+        return b["entries"].get(deal_id, {})
+    return _entries(db, deal_id)
+
+
+def _report_of(db: Session, deal):
+    b = _bulk(db)
+    if b is not None:
+        return b["reports"].get(deal.id)
+    from app.sales.models import SalesDealFile
+    return db.query(SalesDealFile).filter(SalesDealFile.deal_id == deal.id, SalesDealFile.kind == "report").first()
+
+
 def _freshness(db: Session, deal) -> Optional[dict]:
     from datetime import timedelta
 
     from app.dsp.stat_daily import today_msk
-    from app.sales.deal_delivery import campaigns_by_deal
-    camp = campaigns_by_deal(db, [deal.id]).get(deal.id)
+    camp = _campaign_of(db, deal.id)
     if not camp:
         return None
-    return adfox_freshness(_last_days(db, camp.id), getattr(camp, "date_end", None),
+    return adfox_freshness(_last_days_of(db, camp.id), getattr(camp, "date_end", None),
                            today_msk() - timedelta(days=1))
 
 
@@ -123,12 +240,10 @@ def _facts(db: Session, deal) -> tuple:
     14.10.2026: «CPC — клики, на сумму влияют клики»). До 03.12.2026 блок брал показы для ВСЕХ моделей и подписывал
     их «клики»: у U5VYYQ (CPC, план 8 412 клика) сверка показывала «план 1 051 500 кликов» и считала сумму по доле
     показов вместо кликов."""
-    from app.sales.deal_delivery import campaigns_by_deal
-    from app.traffic import delivery_facts as td
-    camp = campaigns_by_deal(db, [deal.id]).get(deal.id)
+    camp = _campaign_of(db, deal.id)
     if not camp:
         return None, None, None
-    f = td._facts(db, [camp.id]).get(camp.id) or {}
+    f = _delivery_facts_of(db, camp.id)
     shows = f.get("shows")
     clicks = f.get("clicks")
     plan_show = float(camp.plan_show or 0)
@@ -184,13 +299,12 @@ def _entry_rows(base: list) -> list:
 def _fact_entry(db: Session, deal, base: list, has_rk: bool, frozen: bool) -> dict:
     """Ввод факта аккаунтом (владелец 19.10.2026): только в контуре аккаунта. Факт сделки — когда введены ВСЕ строки."""
     from app.models import User
-    ent = _entries(db, deal.id)
+    ent = _entries_of(db, deal.id)
     rows = _entry_rows(base)
     last = max(ent.values(), key=lambda e: e.entered_at, default=None)
     by = db.get(User, last.entered_by) if last and last.entered_by else None
     complete = bool(rows) and all(r["row_id"] in ent for r in rows)
-    from app.sales.models import SalesDealFile
-    rep = db.query(SalesDealFile).filter(SalesDealFile.deal_id == deal.id, SalesDealFile.kind == "report").first()
+    rep = _report_of(db, deal)
 
     def _row(r):
         e = ent.get(r["row_id"])
@@ -354,7 +468,7 @@ def _money(db: Session, deal, rec, pf: dict, base_net: float, base: list, extras
     """Режим и суммы ДС: по факту / под МП / вручную, платные допы, НДС, СК. СК (владелец 14.10): «скидка в счёт» уменьшает сумму ДС;
     «постоплата» — отдельным документом потом, сумму ДС не трогает."""
     from app.final_recon import sk as SK
-    from app.sales.mp_amounts import mp_amounts_by_deal, vat_pct_of
+    from app.sales.mp_amounts import vat_pct_of
     plan, fact = pf["plan"], pf["fact"]
     mode = "plan" if plan_only else ((rec.ds_mode if rec and rec.ds_mode else None) or default_mode(plan, fact))
     by_fact = _r2(min(fact, plan) / plan * base_net) if (fact is not None and plan) else None
@@ -364,7 +478,7 @@ def _money(db: Session, deal, rec, pf: dict, base_net: float, base: list, extras
     if pf["frozen"] and rec.base_net is not None and not plan_only:
         base_ds = _r2(rec.base_net)
     paid_extras = _r2(sum((e["amount"] or 0) for e in extras if not e.get("bonus")))
-    vat = vat_pct_of(deal, mp_amounts_by_deal(db, [deal.id]))
+    vat = vat_pct_of(deal, _mp_of(db, deal))
     total_net = _r2((base_ds or 0) + paid_extras) if base_ds is not None else None
     sk = SK.of_deal(db, deal)
     # База СК — базовая услуга, без платных допов (владелец 07.11.2026: «доп услуги не облагаются СК и тем более к ним
@@ -521,9 +635,8 @@ class memo:
 
 def _compute(db: Session, deal, *, rec: Optional[FinalReconDeal] = None, plan_only: bool = False) -> dict:
     """Расчёт сверки без кэша. Шаги — `_plan_fact`, `_money`, `_lines`, `_meta`."""
-    from app.sales import annex as annex_mod
-    rec = rec if rec is not None else db.get(FinalReconDeal, deal.id)
-    rows = annex_mod.plan_rows(db, [deal.id])
+    rec = rec if rec is not None else _rec_of(db, deal)
+    rows = _plan_rows_of(db, deal.id)
     base = [r for r in rows if r.get("kind") != "extra"]
     extras = [r for r in rows if r.get("kind") == "extra"]
     base_net = _r2(sum(r["amount"] or 0 for r in base))

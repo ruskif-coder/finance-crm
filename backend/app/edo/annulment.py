@@ -124,6 +124,8 @@ def options(db: Session, m) -> dict:
             why = "уже аннулирован"
         elif d.state == S.DOC_ANNUL_WAIT:
             why = "аннулирование уже идёт"
+        elif d.state == S.DOC_REJECTED:
+            why = "отклонён — аннулировать нечего"
         elif not d.entity_id:
             why = "нет EntityId — сначала проверьте статусы"
         out.append({"id": d.id, "kind": d.kind,
@@ -183,8 +185,8 @@ def create(db: Session, m, user, document_ids: list, mode: str, reason: str,
         raise ValueError("не выбраны документы пакета")
     if any(d.kind not in (S.DOC_DS, S.DOC_UPD) for d in docs):
         raise ValueError("аннулировать можно только ДС и УПД")
-    if any(d.state not in (S.DOC_DELIVERED, S.DOC_SIGNED, S.DOC_REJECTED) for d in docs):
-        raise ValueError("в выбранных документах есть черновик или уже аннулированный")
+    if any(d.state not in (S.DOC_DELIVERED, S.DOC_SIGNED) for d in docs):
+        raise ValueError("в выбранных документах есть черновик, отклонённый или уже аннулированный")
     if len({d.message_id for d in docs}) != 1:
         raise ValueError("документы должны быть из одного сообщения")
     if any(d.state == S.DOC_SIGNED for d in docs) and not agreement:
@@ -232,6 +234,9 @@ def _full_live_annulled(db: Session, m) -> list:
 
 
 def _finish(db: Session, m, row, user=None) -> None:
+    # autoflush=False: без этого reissue_annulled_ds не видит только что
+    # проставленный «аннулирован» и падает с «нет аннулированного ДС».
+    db.flush()
     remaining = _full_live_annulled(db, m)
     if remaining:
         m.status, m.updated_at = ST.WAIT_REDO, _now()
@@ -285,7 +290,7 @@ def confirm_for_doc(db: Session, doc, user=None) -> None:
 
 
 def cancel(db: Session, m, annulment_id: int, user=None) -> dict:
-    """Отменить ТОЛЬКО ещё не отправленную заявку; всё чистим одной транзакцией."""
+    """Отменить заявку до подтверждения Диадоком; после ожидания аннулирования нельзя."""
     row = (db.query(EdoAnnulment)
            .filter(EdoAnnulment.id == annulment_id,
                    EdoAnnulment.master_deal_id == m.id).first())
@@ -293,7 +298,13 @@ def cancel(db: Session, m, annulment_id: int, user=None) -> dict:
         raise ValueError("заявка не найдена")
     if row.state not in (WAIT_SIGN, WAIT_ACTION):
         raise ValueError(f"заявка уже «{row.state}»")
-    for d in _docs(db, m, row.document_ids or []):
+    docs = _docs(db, m, row.document_ids or [])
+    # После sync «Ожидается аннулирование» отзыв уже ушёл в Диадок: отмена
+    # оставила бы документы в DOC_ANNUL_WAIT и «Аннулирован» не закрыл бы пакет.
+    if any(d.state == S.DOC_ANNUL_WAIT or
+           (d.annul_state and d.annul_state != "аннулирование ждёт") for d in docs):
+        raise ValueError("аннулирование уже подтверждается Диадоком — отмена невозможна")
+    for d in docs:
         if d.annul_state == "аннулирование ждёт":
             d.annul_state, d.annul_initiator = None, None
     for req in _requests(db, row):

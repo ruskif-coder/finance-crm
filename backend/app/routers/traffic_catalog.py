@@ -4,12 +4,12 @@
 «Площадки и блоки.xlsx» (scripts.import_publisher_blocks), дальше правится здесь.
 
 Модель переиспользует иерархию модуля паблишеров, а не плодит свою:
-  · поверхность площадки — `sales_publisher_surfaces` (web|app). На ней МС-реквизиты:
-    `ms_publisher_id` (id паблишера в DSP) и `default_ms_block_id` («Block SIMB» —
-    блок по умолчанию, авто-цепляется к креативу, но скрыт из статистики кабинета);
+  · поверхность площадки — `sales_publisher_surfaces` (web|app). У web МС-реквизиты
+    (`ms_publisher_id`, `default_ms_block_id`/«Block SIMB») лежат на ней; у app с 15.12.2026 —
+    на платформах `sales_publisher_surface_platforms`, свои у Android и iOS;
   · рекламные блоки — `publisher_block`, вешаются на поверхность через `surface_id`.
-ios/android (платформы `sales_publisher_surface_platforms`) — на будущее: в файле app пока
-не разделён, DSP отдаёт его одним id.
+Старые одиночные app-поля на поверхности перенесены в Android миграцией
+`2026-12-15_surface_platform_ms.sql` (колонки оставлены, для web и совместимости).
 
 Право — `traffic_catalog` (view/create/edit/delete), доступ по умолчанию мастера + админ.
 Миграция `2026-09-01_traffic_catalog.sql`.
@@ -18,7 +18,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import func as sa_func
+from sqlalchemy import func as sa_func, text
 from sqlalchemy.orm import Session
 
 from app.ad.models import PublisherBlock
@@ -34,7 +34,7 @@ from app.dsp.config import (PROD_PARTNER, SCRIPT_NO_CODE, SCRIPT_OUR_CODE,  # no
 from app.models import User
 from app.permissions import require_any_permission, require_permission
 from app.sales.models import (PUBLISHER_ARCHIVE_STATUS, SalesPublisher,
-                              SalesPublisherSurface)
+                              SalesPublisherSurface, SalesPublisherSurfacePlatform)
 
 router = APIRouter()
 
@@ -62,10 +62,17 @@ DEFAULT_PAGE_TYPES = ["главная", "каталог", "карточка то
 
 # ============================== схемы ==============================
 
+class PlatformMS(BaseModel):
+    ms_publisher_id: Optional[str] = None
+    default_ms_block_id: Optional[str] = None
+
+
 class SurfaceMS(BaseModel):
     ms_publisher_id: Optional[str] = None
     default_ms_block_id: Optional[str] = None
     base_bid: Optional[float] = None      # базовая ставка в DSP (16.11.2026); пусто — 100
+    # Для поверхности app: свои id паблишера и Block SIMB у Android и iOS.
+    platforms: Optional[dict[str, PlatformMS]] = None
 
 
 class SurfaceNew(BaseModel):
@@ -108,8 +115,25 @@ def _surface_out(db: Session, s: SalesPublisherSurface) -> dict:
     blocks = (db.query(PublisherBlock)
               .filter(PublisherBlock.surface_id == s.id)
               .order_by(PublisherBlock.page_type, PublisherBlock.ms_block_id).all())
-    return dict(id=s.id, kind=s.kind, ms_publisher_id=s.ms_publisher_id,
-               default_ms_block_id=s.default_ms_block_id,
+    legacy_ms = (s.ms_publisher_id or "").strip() or None
+    legacy_def = (s.default_ms_block_id or "").strip() or None
+    platforms = {}
+    if s.kind == "app":
+        rows = {p.kind: p for p in db.query(SalesPublisherSurfacePlatform)
+                .filter(SalesPublisherSurfacePlatform.surface_id == s.id).all()}
+        for pk in PLATFORMS:
+            p = rows.get(pk)
+            # Старое одиночное значение читаем как Android (перенос миграции); до миграции —
+            # как общее для обеих платформ, чтобы экран не потерял уже заведённые id.
+            pms = ((p.ms_publisher_id or "").strip() if p else "") or legacy_ms
+            pdef = ((p.default_ms_block_id or "").strip() if p else "") or legacy_def
+            platforms[pk] = {"ms_publisher_id": pms or None,
+                             "default_ms_block_id": pdef or None}
+    # Верхнеуровневые поля для app = Android: старые клиенты и выгрузки читают их как раньше.
+    top_ms = platforms.get("android", {}).get("ms_publisher_id") if s.kind == "app" else legacy_ms
+    top_def = platforms.get("android", {}).get("default_ms_block_id") if s.kind == "app" else legacy_def
+    return dict(id=s.id, kind=s.kind, ms_publisher_id=top_ms,
+               default_ms_block_id=top_def, platforms=platforms,
                base_bid=float(s.base_bid) if s.base_bid is not None else BASE_BID_DEFAULT,
                blocks=[_block_out(b) for b in blocks])
 
@@ -119,10 +143,14 @@ def _surface_out(db: Session, s: SalesPublisherSurface) -> dict:
 @router.get("/publishers")
 def list_publishers(db: Session = Depends(get_db), user: User = Depends(VIEW)):
     """Реестр площадок для левой колонки: код, домен, число поверхностей с МС и блоков."""
-    surf = dict(db.query(SalesPublisherSurface.publisher_id,
-                         sa_func.count(SalesPublisherSurface.id))
-                .filter(SalesPublisherSurface.ms_publisher_id.isnot(None))
-                .group_by(SalesPublisherSurface.publisher_id).all())
+    surf = dict(db.execute(text("""
+        SELECT s.publisher_id, count(DISTINCT s.id)
+          FROM sales_publisher_surfaces s
+         WHERE coalesce(s.ms_publisher_id, '') <> ''
+            OR EXISTS (SELECT 1 FROM sales_publisher_surface_platforms sp
+                        WHERE sp.surface_id = s.id AND coalesce(sp.ms_publisher_id, '') <> '')
+         GROUP BY s.publisher_id
+    """)).all())
     blk = dict(db.query(PublisherBlock.publisher_id, sa_func.count(PublisherBlock.id))
                .group_by(PublisherBlock.publisher_id).all())
     # Архивные площадки в админке трафика не показываем (решение владельца 02.09.2026).
@@ -201,19 +229,61 @@ def add_surface(publisher_id: int, payload: SurfaceNew,
 @router.put("/surface/{surface_id}")
 def edit_surface(surface_id: int, payload: SurfaceMS,
                  db: Session = Depends(get_db), user: User = Depends(EDIT)):
-    """Правка МС-реквизитов поверхности. Другие поля поверхности — в модуле паблишеров."""
+    """Правка МС-реквизитов поверхности. Для app — по платформам Android/iOS; для web — на
+    поверхности. Другие поля поверхности — в модуле паблишеров."""
     s = db.query(SalesPublisherSurface).get(surface_id)
     if not s:
         raise HTTPException(404, "Поверхность не найдена")
     bid = BASE_BID_DEFAULT if payload.base_bid is None else payload.base_bid
     if not (0 < bid <= BASE_BID_MAX):
         raise HTTPException(400, f"Базовая ставка — число больше 0 и не больше {BASE_BID_MAX:g}; пусто — {BASE_BID_DEFAULT:g}")
-    s.ms_publisher_id = (payload.ms_publisher_id or None)
-    s.default_ms_block_id = (payload.default_ms_block_id or None)
+    if s.kind == "app":
+        # Старый клиент без platforms: одиночные поля относим к Android — как при миграции.
+        by_platform = payload.platforms
+        if by_platform is None:
+            by_platform = {"android": PlatformMS(ms_publisher_id=payload.ms_publisher_id,
+                                                 default_ms_block_id=payload.default_ms_block_id)}
+        unknown = [pk for pk in by_platform if pk not in PLATFORMS]
+        if unknown:
+            raise HTTPException(400, "Платформа бывает только android или ios")
+        rows = {p.kind: p for p in db.query(SalesPublisherSurfacePlatform)
+                .filter(SalesPublisherSurfacePlatform.surface_id == s.id).all()}
+        for pk, pdata in by_platform.items():
+            ms = (pdata.ms_publisher_id or "").strip() or None
+            default = (pdata.default_ms_block_id or "").strip() or None
+            row = rows.get(pk)
+            if not row:
+                # Пустую платформу не заводим: у площадки может не быть iOS/Android вовсе,
+                # а экран просто показывает обе строки для заполнения.
+                if ms is None and default is None:
+                    continue
+                row = SalesPublisherSurfacePlatform(surface_id=s.id, kind=pk)
+                db.add(row)
+                rows[pk] = row
+            row.ms_publisher_id = ms
+            row.default_ms_block_id = default
+        # Для app источник истины — платформы; одиночные поля на поверхности не держим.
+        s.ms_publisher_id = None
+        s.default_ms_block_id = None
+    else:
+        if payload.platforms:
+            raise HTTPException(400, "Платформы бывают только у поверхности app (Android/iOS)")
+        s.ms_publisher_id = (payload.ms_publisher_id or "").strip() or None
+        s.default_ms_block_id = (payload.default_ms_block_id or "").strip() or None
     s.base_bid = round(bid, 2)
     db.commit()
+    if s.kind == "app":
+        parts = []
+        for pk in PLATFORMS:
+            row = (db.query(SalesPublisherSurfacePlatform)
+                   .filter_by(surface_id=s.id, kind=pk).first())
+            parts.append(f"{pk}: ms={row.ms_publisher_id if row else None} "
+                         f"default={row.default_ms_block_id if row else None}")
+        details = f"{s.kind}: " + "; ".join(parts) + f" ставка={float(s.base_bid):g}"
+    else:
+        details = f"{s.kind}: ms={s.ms_publisher_id} default={s.default_ms_block_id} ставка={float(s.base_bid):g}"
     log_action(db, user, "traffic_catalog_surface_edit", "sales_publisher", s.publisher_id,
-               f"{s.kind}: ms={s.ms_publisher_id} default={s.default_ms_block_id} ставка={float(s.base_bid):g}")
+               details)
     return _surface_out(db, s)
 
 

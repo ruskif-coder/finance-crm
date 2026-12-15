@@ -27,9 +27,11 @@ import { ChainMark, ChainPanel, ForceDeleteDialog } from '@/components/operation
 import PayPlanSummary, { DupTag, FilterChip } from '@/components/operations/PayPlanSummary'
 import OperationPanelHost from '@/components/operations/OperationPanelHost'
 import OneCExportModal from '@/components/operations/OneCExportModal'
+import DocumentParseModal from '@/components/docparse/DocumentParseModal'
 import { IssueMark } from '@/components/operations/OperationIssues'
 import OpsSummary, { QUICK_LABEL } from '@/components/operations/OpsSummary'
 import { RegistryFooter } from '@/components/accounts/mpRegistry/controls'
+import { applyParsedToOperation, pickParseSource } from '@/lib/docparse'
 import { downloadFile } from '@/lib/download'
 import useLatest from '@/lib/useLatest'
 import { shortAnnexNumber } from '@/lib/annexNumber'
@@ -208,7 +210,7 @@ const Cell = ({ label, opt, accent, children }) => (
 const Field = ({ k, children }) => <span data-op-field={k} style={{ display: 'block' }}>{children}</span>
 
 function OpFields({ f, set, articles, counterparties, accent, mode = 'edit', bankAccounts = [],
-                    files = [], onAttach, onRemoveFile, busyFiles }) {
+                    files = [], onAttach, onRemoveFile, busyFiles, onParseDocument, parseBusy, canParse, parseTitle }) {
   const artOpts = articles.map(a => ({ value: a.id, label: a.name }))
   const cpOpts = counterparties.map(c => ({ value: c.id, label: c.name }))
   const cpById = Object.fromEntries(counterparties.map(c => [c.id, c]))
@@ -229,6 +231,36 @@ function OpFields({ f, set, articles, counterparties, accent, mode = 'edit', ban
   // Какие именно обязательны при выбранном статусе, решает lib/opRequirements — то же правило, что проверяет сохранение.
   const need = mode === 'create' ? new Set(requiredKeys(f.status)) : new Set()
   const warn = (k) => (need.has(k) && isBlank(f[k]) ? NEEDS : null)
+  // Перетаскивание файла в область «Документ» — тот же путь, что и выбор через input.
+  // Счётчик глубины нужен, чтобы подсветка не мигала при переходе между дочерними узлами.
+  const [dragOver, setDragOver] = useState(false)
+  const dragDepth = useRef(0)
+  const isFileDrag = (e) => Array.from(e.dataTransfer?.types || []).includes('Files')
+  const onDragEnter = (e) => {
+    if (!isFileDrag(e)) return
+    e.preventDefault()
+    dragDepth.current += 1
+    setDragOver(true)
+  }
+  const onDragOver = (e) => {
+    if (!isFileDrag(e)) return
+    e.preventDefault()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+  }
+  const onDragLeave = () => {
+    // Без проверки types: при уходе за окно браузер может не отдать Files, и подсветка залипала.
+    dragDepth.current = Math.max(0, dragDepth.current - 1)
+    if (!dragDepth.current) setDragOver(false)
+  }
+  const onDrop = (e) => {
+    if (!isFileDrag(e)) return
+    e.preventDefault()
+    dragDepth.current = 0
+    setDragOver(false)
+    if (busyFiles) return
+    const list = Array.from(e.dataTransfer?.files || [])
+    if (list.length) onAttach && onAttach(list)
+  }
   // Выбор контрагента подтягивает его статью/НДС по умолчанию — по направлению суммы
   // (поступление → доходные, списание → расходные).
   const onCounterparty = (v) => {
@@ -282,13 +314,17 @@ function OpFields({ f, set, articles, counterparties, accent, mode = 'edit', ban
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1.7fr', gap: 14 }}>
         <Cell label="Документ">
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div data-doc-dropzone="1" onDragEnter={onDragEnter} onDragOver={onDragOver}
+            onDragLeave={onDragLeave} onDrop={onDrop}
+            style={{ display: 'flex', flexDirection: 'column', gap: 7, borderRadius: 10, padding: 4, margin: -4,
+                     ...(dragOver ? { background: 'var(--accent-tint)', outline: '1px dashed var(--accent)', outlineOffset: 2 } : null) }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <input value={f.document_link} onChange={e => set({ document_link: e.target.value })} placeholder="https://…"
-              title="Ссылка на документ во внешнем хранилище" style={{ ...inp, flex: 1, minWidth: 0 }} />
+              title={f.document_link || 'Ссылка на документ; ссылку Диадока или приложенный PDF/XML можно разобрать кнопкой «Разобрать»'} style={{ ...inp, flex: 1, minWidth: 0 }} />
             {/* Сканы кладём к себе: часть первички существует только на бумаге, и
                 ссылке её заменить нечем. Ссылка при этом остаётся — у операции может
                 быть и то, и другое. */}
-            <label title="Приложить скан документа"
+            <label title="Приложить скан документа или перетащить файл в эту область"
               style={{ ...inp, flex: '0 0 auto', width: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6,
                        cursor: busyFiles ? 'wait' : 'pointer', whiteSpace: 'nowrap', fontFamily: MONO, fontSize: 12,
                        fontWeight: 700, color: 'var(--accent)', borderColor: 'var(--accent)', opacity: busyFiles ? .6 : 1 }}>
@@ -297,9 +333,19 @@ function OpFields({ f, set, articles, counterparties, accent, mode = 'edit', ban
               <svg width="13" height="13" viewBox="0 0 24 24" style={IcoStroke}><path d="M12 5v14M5 12h14" /></svg>
               {busyFiles ? 'Загрузка…' : 'Приложить файл'}
             </label>
+            {onParseDocument && (
+              <button type="button" onClick={onParseDocument} disabled={!!parseBusy || !canParse}
+                title={parseTitle || 'Разобрать'}
+                style={{ ...inp, flex: '0 0 auto', width: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6,
+                         cursor: (parseBusy || !canParse) ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap',
+                         fontFamily: MONO, fontSize: 12, fontWeight: 700, color: 'var(--accent)', borderColor: 'var(--accent)',
+                         background: 'var(--accent-tint)', opacity: (parseBusy || !canParse) ? .55 : 1 }}>
+                {parseBusy ? 'Разбираем…' : 'Разобрать'}
+              </button>
+            )}
           </div>
           {files.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 7 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               {files.map((fl, i) => (
                 <div key={fl.id || ('p' + i)} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, minWidth: 0 }}>
                   <svg width="12" height="12" viewBox="0 0 24 24" style={{ ...IcoStroke, flex: '0 0 auto', color: 'var(--text-faint)' }}><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /></svg>
@@ -313,6 +359,10 @@ function OpFields({ f, set, articles, counterparties, accent, mode = 'edit', ban
               ))}
             </div>
           )}
+          {dragOver && (
+            <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 600 }}>Отпустите файл — приложим</div>
+          )}
+          </div>
         </Cell>
         <Cell label="Описание"><input value={f.description} onChange={e => set({ description: e.target.value })} placeholder="комментарий к операции" style={inp} /></Cell>
       </div>
@@ -439,6 +489,18 @@ export default function Operations2() {
   const [newFiles, setNewFiles] = useState([])     // выбранные в форме создания, ещё не отправленные
   const [filesBusy, setFilesBusy] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [docParse, setDocParse] = useState(null)   // { source, label, mode, status, data?, error? } — открытая модалка разбора
+  const docSeq = useRef(0)                         // ответ старого разбора не должен перебить новый/закрытый
+  // «Отмена», крестик и повторный клик по «+ Новая операция» закрывают форму — черновик,
+  // приложенные файлы и незавершённый разбор при этом обязаны исчезнуть. Одно правило на
+  // все пути закрытия: данные теряются только по факту закрытия, ошибка сохранения их не трогает.
+  useEffect(() => {
+    if (createOpen) return
+    setCreateForm(emptyForm())
+    setNewFiles([])
+    setDocParse(null)
+    docSeq.current += 1
+  }, [createOpen])
   // Высота шапки меряется, а не задаётся числом: у шапки две строки, и их набор
   // зависит от прав пользователя — закреплённая панель массовой правки иначе то
   // наезжала бы на меню, то висела бы с зазором.
@@ -615,6 +677,45 @@ export default function Operations2() {
     }
     catch (e) { alert(detailText(e, 'Не удалось создать')) } finally { setSaving(false) }
   }
+  // Разбор документа по одной кнопке: приложенный PDF/XML важнее ссылки; preview-ручка
+  // ничего не пишет в операции/реестр, форма заполняется только после подтверждения.
+  const closeDocParse = () => { docSeq.current += 1; setDocParse(null) }
+  const parseDocument = async (mode) => {
+    const link = String((mode === 'edit' ? editing?.document_link : createForm.document_link) || '')
+    const files = mode === 'edit' ? editFiles : newFiles
+    const src = pickParseSource({ files, link })
+    if (!src) return
+    if (src.kind === 'file' && mode === 'edit' && (!editing?.id || !src.file?.id)) return
+    const seq = ++docSeq.current
+    const label = src.kind === 'file' ? (src.file.original_name || src.file.name || 'файл') : src.url
+    setDocParse({ source: src.kind, label, mode, status: 'loading' })
+    try {
+      let res
+      if (src.kind === 'file') {
+        if (mode === 'edit') {
+          res = await api(tok()).post(`/operations/${editing.id}/files/${src.file.id}/preview`)
+        } else {
+          const fd = new FormData()
+          fd.append('file', src.file)
+          res = await api(tok()).post('/operations/document-preview-file', fd)
+        }
+      } else {
+        res = await api(tok()).post('/operations/document-preview', { url: src.url })
+      }
+      if (seq !== docSeq.current) return
+      setDocParse({ source: src.kind, label, mode, status: 'ready', data: res.data })
+    } catch (e) {
+      if (seq !== docSeq.current) return
+      setDocParse({ source: src.kind, label, mode, status: 'error', error: detailText(e, 'Не удалось разобрать документ') })
+    }
+  }
+  const confirmDocParse = () => {
+    const st = docParse
+    if (!st || st.status !== 'ready' || !st.data) return
+    if (st.mode === 'edit') setEditing(f => (f ? applyParsedToOperation(f, st.data) : f))
+    else setCreateForm(f => applyParsedToOperation(f, st.data))
+    closeDocParse()
+  }
   const downloadTemplate = async () => {
     try {
       const res = await api(tok()).get('/operations/import/template', { responseType: 'blob' })
@@ -767,6 +868,13 @@ export default function Operations2() {
     catch (e) { alert(detailText(e, 'Не удалось убрать из плана')) } finally { setSaving(false) }
   }
   const title = `${payPlan ? 'План оплат' : 'Операции'} · Финансы | SIMB-AD ERP`
+  // Одна кнопка «Разобрать»: приложенный PDF/XML приоритетнее ссылки — файл доступен
+  // и без Диадока; если файла нет, разбираем ссылку. Пусто — кнопка выключена.
+  const createParseSource = pickParseSource({ files: newFiles, link: createForm.document_link })
+  const editParseSource = pickParseSource({ files: editFiles, link: editing?.document_link || '' })
+  const parseTitle = (src) => src?.kind === 'file' ? 'Разобрать приложенный файл'
+    : src?.kind === 'link' ? 'Разобрать счёт по ссылке'
+      : 'Приложи PDF/XML или вставь ссылку Диадока'
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
   const cpName = Object.fromEntries(counterparties.map(c => [c.id, c.name]))
@@ -932,6 +1040,8 @@ export default function Operations2() {
             <HeadCard title="Новая операция" iconBg="var(--accent-tint)" iconFg="var(--accent)" iconPath={<><path d="M12 5v14" /><path d="M5 12h14" /></>} onClose={() => setCreateOpen(false)} />
             <div style={{ padding: '20px 24px' }}><OpFields f={createForm} set={p => setCreateForm(s => ({ ...s, ...p }))} articles={articles} counterparties={counterparties} bankAccounts={bankAccounts} mode="create"
               files={pendingAsFiles} busyFiles={filesBusy}
+              onParseDocument={() => parseDocument('create')} parseBusy={docParse?.status === 'loading' && docParse.mode === 'create'}
+              canParse={!!createParseSource} parseTitle={parseTitle(createParseSource)}
               onAttach={list => setNewFiles(prev => [...prev, ...list])}
               onRemoveFile={(fl, i) => setNewFiles(prev => prev.filter((_, k) => k !== i))} /></div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '16px 24px', background: 'var(--bg-subtle)', borderTop: '1px solid var(--border-inner)' }}>
@@ -1069,6 +1179,8 @@ export default function Operations2() {
                           </div>
                           <OpFields f={editing} set={p => setEditing(s => ({ ...s, ...p }))} articles={articles} counterparties={counterparties} bankAccounts={bankAccounts} accent="warn"
                             files={editFiles} busyFiles={filesBusy}
+                            onParseDocument={() => parseDocument('edit')} parseBusy={docParse?.status === 'loading' && docParse.mode === 'edit'}
+                            canParse={!!editParseSource} parseTitle={parseTitle(editParseSource)}
                             onAttach={list => attachToExisting(editing.id, list)}
                             onRemoveFile={fl => removeFromExisting(editing.id, fl)} />
                           {/* Цепочка частичных оплат и «Частичная оплата» у плановой. Строится по
@@ -1098,6 +1210,8 @@ export default function Operations2() {
       </div>
       {oneCOpen && <OneCExportModal ids={selIds} accounts={bankAccounts} onClose={() => setOneCOpen(false)}
         onOpenOp={id => setPanelId(id)} />}
+      {docParse && <DocumentParseModal state={docParse} onClose={closeDocParse}
+        onRetry={() => parseDocument(docParse.mode)} onConfirm={confirmDocParse} />}
       {panelId != null && <OperationPanelHost opId={panelId} onClose={() => setPanelId(null)} onOpen={setPanelId}
         hasPrev={panelAt > 0} hasNext={panelAt >= 0 && panelAt < rows.length - 1}
         onPrev={() => panelAt > 0 && setPanelId(rows[panelAt - 1].id)}

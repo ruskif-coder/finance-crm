@@ -14,7 +14,8 @@
 3. **Кандидаты площадок — фильтр «услуга + поверхность»** по `sales_publisher_services`
    (услуга сопоставляется по имени: `position` строки МП ↔ `sales_services.name`).
    Отсекаются архивные площадки и поверхности, не заведённые во вкладке «Настройка блоков»
-   (нет ни `ms_publisher_id`, ни блоков — значит нет ни подключения к МС, ни инвентаря).
+   (нет ни `ms_publisher_id` (у web на поверхности, у app на платформах), ни блоков —
+   значит нет ни подключения к МС, ни инвентаря).
 4. **Подключение — по мере согласования креативов.** Кандидат заводится со статусом `выкл`;
    `вкл` ставится, когда согласован креатив (конвейер `launch_prep`). Поэтому повторный
    прогон — идемпотентный: он ДОБАВЛЯЕТ новых кандидатов и не трогает статусы существующих.
@@ -368,6 +369,8 @@ def candidates(db: Session, services: list, surfaces: list) -> list:
         WHERE ps.is_active AND sv.name = ANY(:svc) AND ps.surface_kind = ANY(:surf)
           AND p.is_active AND p.status <> :arch
           AND (s.ms_publisher_id IS NOT NULL
+               OR EXISTS (SELECT 1 FROM sales_publisher_surface_platforms sp
+                           WHERE sp.surface_id = s.id AND sp.ms_publisher_id IS NOT NULL)
                OR EXISTS (SELECT 1 FROM publisher_block b WHERE b.surface_id = s.id)
                OR (s.we_work AND s.placement_channel = ANY(:ext)))
     """), {"svc": services, "surf": surfaces, "ext": list(pub_rules.EXTERNAL_CHANNELS),

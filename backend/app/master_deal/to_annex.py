@@ -301,6 +301,11 @@ def _revert_signed_start(db: Session, m: MasterDeal, user=None) -> int:
 
 
 def annexes_of(db: Session, m: MasterDeal) -> list:
+    from app import read_memo as RM
+    return RM.once(db, ("annexes_of", m.id), lambda: _annexes_of(db, m))
+
+
+def _annexes_of(db: Session, m: MasterDeal) -> list:
     from app.models import Contract
     from app.sales.models import SalesAnnex
     rows = db.query(SalesAnnex).filter(SalesAnnex.master_deal_id == m.id).order_by(SalesAnnex.id).all()

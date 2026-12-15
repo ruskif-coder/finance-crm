@@ -6,7 +6,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import api, { auth } from '@/lib/api'
 import { downloadFile } from '@/lib/download'
-import { stepBar } from '@/lib/masterStepBar'
+import { canSendEdo, stepBar } from '@/lib/masterStepBar'
 import { can, getPermissions } from '@/lib/auth'
 import { MONO } from '@/components/salesTableKit'
 import { detailText } from '@/lib/loadError'
@@ -86,8 +86,9 @@ export default function StepBar({ m, canEdit, onDone, setErr }) {
   }
   const b = stepBar(m, canEdit)
   const maySign = can(getPermissions(), 'master_deals_sign', 'edit')   // отправку отмечают финансы (04.12.2026)
+  const mayAnnul = maySign && can(getPermissions(), 'master_deals_revert', 'edit')
   const sign = m.issue?.summary || null
-  const maySendEdo = maySign && edo && !draft?.message_id && !sent?.message_id
+  const maySendEdo = canSendEdo(m, maySign)
   const [bg, border, fg] = TONE[b.tone] || TONE.wait
   const mayRecall = RECALL_FROM.has(m.status) && can(getPermissions(), 'master_deals_revert', 'edit')
   const recall = async () => {
@@ -170,7 +171,7 @@ export default function StepBar({ m, canEdit, onDone, setErr }) {
         {!!syncMsg && (
           <span data-noexp style={{ maxWidth: 320, fontSize: 11.5, lineHeight: 1.35, color: 'var(--text-secondary)' }}>{syncMsg}</span>
         )}
-        {m.edo_configured && (!!draft?.message_id || !!sent?.message_id) && maySign && (
+        {m.edo_configured && (!!draft?.message_id || !!sent?.message_id) && mayAnnul && (
           <span onClick={() => !annulBusy && annulEdo()} title="Заявка на аннулирование: подписывает владелец в Диадоке"
             style={{ ...BTN, padding: '0 12px', border: '1px solid var(--danger-border)', background: 'var(--danger-tint)', color: 'var(--danger-fg)', cursor: annulBusy ? 'default' : 'pointer', opacity: annulBusy ? 0.6 : 1 }}>
             <Svg d="M6 6l12 12M18 6L6 18" />Аннулировать

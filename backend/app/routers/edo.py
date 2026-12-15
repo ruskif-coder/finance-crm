@@ -42,6 +42,7 @@ _SQL = text("""
            coalesce(u.name, u.email) AS created_by
       FROM edo_requests r
       JOIN master_deals m ON m.id = r.master_deal_id
+      JOIN edo_messages em ON em.id = r.message_id
       LEFT JOIN edo_documents d ON d.id = r.document_id
       LEFT JOIN sales_annexes a ON a.id = d.annex_id
       LEFT JOIN master_deal_upds k ON k.id = d.upd_id
@@ -97,4 +98,3 @@ def edo_config(db: Session = Depends(get_db), user: User = Depends(get_current_u
     """Настроен ли Диадок — без секретов: только флаг и имена недостающих переменных."""
     from app.edo import client as C
     return C.config()
-

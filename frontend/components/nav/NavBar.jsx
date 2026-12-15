@@ -178,7 +178,7 @@ export default function NavBar({ sections, active, path, isAdmin, canSettings, o
         transition: `height var(--dur-slow) ${EASE}`, color: 'var(--text-primary)' }}>
         <button type="button" onClick={onLogo} aria-label="На главную" title="SIMB-AD"
           style={{ flex: '0 0 150px', display: 'flex', alignItems: 'center', border: 'none', background: 'transparent', padding: 0, cursor: 'pointer' }}>
-          <span style={{ width: 133, height: 16, background: 'var(--logo) left center / contain no-repeat' }} />
+          <span style={{ width: 133, height: 21, background: 'var(--logo) left center / contain no-repeat' }} />
         </button>
 
         <div ref={topsBox} style={{ position: 'relative', display: 'flex', gap: 2, height: 34, flex: '0 1 auto', minWidth: 0 }}>

@@ -3,7 +3,8 @@
 Закрыт `require_admin`, как «Журнал действий» и сводка руководителя: экран показывает внутренности инфраструктуры —
 размеры баз, свободное место, состояние внешних связей. Своего ключа права не заводим и с хендоффом (владелец
 16.11.2026: «только админ»): ключ неизменяем, а секцию в конструкторе ролей можно выдать по неосторожности. Запуск
-заданий и оповещения — тоже только админ. Единственная ручка для всех — отметка открытия страницы (`/hit`).
+заданий и оповещения — тоже только админ. Для всех — отметка открытия страницы (`/hit`) и чтение флага новогоднего
+снегопада (`/snow`): это булев признак оформления, его читает и экран входа.
 """
 from typing import Optional
 
@@ -14,7 +15,7 @@ from sqlalchemy.orm import Session
 from ..audit import log_action, require_admin
 from ..database import get_db
 from ..models import User
-from ..system import alerts, jobs, presence, screen, watch
+from ..system import alerts, jobs, presence, screen, snow, watch
 from .auth import get_current_user
 
 router = APIRouter()
@@ -44,6 +45,24 @@ def page_hit(payload: HitIn, db: Session = Depends(get_db), user: User = Depends
     """Отметка «открыл страницу» — для «Онлайн сейчас». Ставит фронт на каждом переходе, для всех сотрудников."""
     presence.hit(db, user.id, payload.path)
     return {"ok": True}
+
+
+@router.get("/snow")
+def snow_state(db: Session = Depends(get_db)):
+    """Включён ли новогодний снегопад. Публично: это признак оформления, его читает и экран входа."""
+    return {"on": snow.is_on(db)}
+
+
+class SnowIn(BaseModel):
+    on: bool
+
+
+@router.put("/snow")
+def set_snow(payload: SnowIn, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """«нг вкл» на «Статусе системы»: включает или выключает снег для всех сотрудников."""
+    on = snow.set_on(db, payload.on)
+    log_action(db, user, "system_snow", "settings", None, f"новогодний снег: {'вкл' if on else 'выкл'}")
+    return {"on": on}
 
 
 @router.post("/jobs/{key}/run")

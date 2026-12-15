@@ -345,7 +345,6 @@ export default function MasterDealsRegistry() {
                       onReturn={rights.revert ? () => { const reason = window.prompt('Вернуть в 1С — с причиной: что переделываем'); if (!reason?.trim()) return
                         api.post(`/master-deals/${r.code}/back`, { to: ST.WAIT_1C, reason: reason.trim() }, auth()).then(load).catch(e => setErr(detailText(e, 'Не удалось вернуть в 1С')))
                       } : undefined}
-                      onRedraft={rights.revert ? () => api.post(`/master-deals/${r.code}/edo/send`, {}, auth()).then(load).catch(e => setErr(detailText(e, 'Повторная выгрузка не создана'))) : undefined}
                       onDsReissue={rights.revert ? () => { const reason = window.prompt('Пересобрать ДС — с причиной: что не так в документе'); if (!reason?.trim()) return
                         api.post(`/master-deals/${r.code}/edo/reissue-ds`, { reason: reason.trim() }, auth()).then(load).catch(e => setErr(detailText(e, 'ДС не отправлен на пересборку')))
                       } : undefined}

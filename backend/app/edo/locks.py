@@ -48,6 +48,23 @@ def sent_locked(db: Session, m):
     return next((row for row in rows if row.state not in (S.DOC_ANNULLED, S.DOC_REJECTED)), None)
 
 
+def message_has_live_docs(db: Session, msg) -> bool:
+    """В сообщении ещё есть живой документ (не аннулирован и не отклонён).
+
+    Полностью аннулированное/отклонённое сообщение — история: оно не должно
+    держать UI в «ждём подписи» и запрещать повторную выгрузку после перевыпуска.
+    """
+    if db is None or msg is None or getattr(msg, "id", None) is None:
+        return False
+    # Удалённое сообщение — история, даже если его локальные строки документов
+    # остались в состоянии «в сообщении»: после перевыпуска оно не должно мешать
+    # новой выгрузке (M-0063: удалённые 115/142 держали split-отправку, 15.12.2026).
+    if getattr(msg, "state", None) == S.MESSAGE_DELETED:
+        return False
+    rows = db.query(EdoDocument).filter(EdoDocument.message_id == msg.id).all()
+    return any(row.state not in (S.DOC_ANNULLED, S.DOC_REJECTED) for row in rows)
+
+
 def kit_annulled(db: Session, k) -> bool:
     """УПД этого комплекта уже аннулирован — его можно вернуть на переделку, не трогая соседние."""
     if db is None or k is None:

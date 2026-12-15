@@ -12,6 +12,16 @@ import { ST } from './statusModel.js'
 const SENT = 'выставлен'
 const OURS = 'подписан у нас'
 const OUT = new Set([SENT, 'подписан'])
+
+/** Можно ли сейчас отправить пакет в ЭДО. Обычный пакет — только с «выставления»; стартовый ДС —
+ *  в фазе старта (согласование / ждём закрытия), как разрешает `app.edo.service.create_draft`.
+ *  Иначе в «ждём перевыпуска»/«согласовании» кнопка обещала бы действие, на которое сервер отвечает 409. */
+export function canSendEdo(m, maySign = true) {
+  if (!maySign || m?.issue?.paper || m?.issue?.channel !== 'ЭДО') return false
+  if (m?.edo_draft?.message_id || m?.edo_sent?.message_id) return false
+  if (m?.status === ST.ISSUE) return true
+  return Boolean(m?.issue?.start?.phase) && (m?.status === ST.AGREE || m?.status === ST.WAIT_CLOSE)
+}
 const NO = { [ST.DRAFT]: 1, [ST.AGREE]: 2, [ST.WAIT_CLOSE]: 2, [ST.WAIT_1C]: 3, [ST.ISSUE]: 4, [ST.WAIT_CONTRACTOR]: 5, [ST.WAIT_REDO]: 5, [ST.WAIT_PAY]: 5, [ST.WAIT_SCANS]: 5, [ST.ARCHIVE]: 6 }
 
 /** Документы пакета, уходящие клиенту, по порядку экрана: ДС и его комплекты; комплекты — сквозной номер, как в расхлопе. */

@@ -9,7 +9,7 @@ import StepConfirm from '@/components/master/StepConfirm'
 import { BTN_ARCH, BTN_LINK, BTN_STEP } from '@/components/master/registry/kit'
 import { ST } from '@/lib/statusModel'
 
-export default function ActionCell({ r, canEdit, open, onAsk, onClose, onDone, onExpand, onAnnul, onReturn, onRedraft, onDsReissue, onRecall }) {
+export default function ActionCell({ r, canEdit, open, onAsk, onClose, onDone, onExpand, onAnnul, onReturn, onDsReissue, onRecall }) {
   const step = canEdit ? STEP[r.step] : null
   const followUp = r.status === ST.WAIT_REDO
   const withAnnul = !!onAnnul && r.channel === 'ЭДО' && r.edo_stage === 'sent' && !followUp
@@ -50,11 +50,10 @@ export default function ActionCell({ r, canEdit, open, onAsk, onClose, onDone, o
             strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
         </button>
       )}
-      {followUp && (!!onReturn || !!onRedraft || !!onDsReissue) && (
+      {followUp && (!!onReturn || !!onDsReissue) && (
         <span style={{ display: 'inline-flex', gap: 3, minWidth: 0, flexWrap: 'nowrap' }}>
           {!!onDsReissue && <button type="button" onClick={e => { e.stopPropagation(); onDsReissue() }} style={{ ...BTN_LINK, width: 38, minWidth: 38, fontSize: 10.5 }} title="Пересобрать ДС и отдать аккаунту">ДС</button>}
           {!!onReturn && <button type="button" onClick={e => { e.stopPropagation(); onReturn() }} style={{ ...BTN_LINK, width: 42, minWidth: 42, fontSize: 10.5 }} title="Вернуть документы в 1С">В 1С</button>}
-          {!!onRedraft && <button type="button" onClick={e => { e.stopPropagation(); onRedraft() }} style={{ ...BTN_LINK, width: 62, minWidth: 62, fontSize: 10.5 }} title="Создать новый черновик">Выгрузить</button>}
         </span>
       )}
       </span>

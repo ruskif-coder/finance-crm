@@ -9,10 +9,10 @@
  * Право на обе одно — traffic_catalog (ключ неизменяем; переименование раздела его не трогает).
  *
  * Слева реестр площадок (из реестра паблишеров — сюда попадают только заведённые там).
- * Справа выбранная площадка: вкладки поверхностей web/app (`sales_publisher_surfaces`), у
- * каждой свой ms_publisher_id и блок по умолчанию «Block SIMB» (авто-цепляется к креативу, но
- * скрыт из статистики кабинета), ниже — наполняемая таблица блоков. Первичное наполнение —
- * импорт из xlsx (scripts.import_publisher_blocks), дальше правится здесь.
+ * Справа выбранная площадка: вкладки поверхностей web/app (`sales_publisher_surfaces`), у web
+ * свой ms_publisher_id и блок по умолчанию «Block SIMB»; у app — свои у Android и iOS
+ * (`sales_publisher_surface_platforms`, 15.12.2026). Ниже — наполняемая таблица блоков.
+ * Первичное наполнение — импорт из xlsx (scripts.import_publisher_blocks), дальше правится здесь.
  *
  * Право traffic_catalog (view/create/edit/delete). ios/android — на будущее (платформы).
  */
@@ -35,6 +35,7 @@ import { detailText } from '@/lib/loadError'
 const PAGE_TYPES = ['главная', 'каталог', 'карточка товара', 'корзина', 'статьи', 'акции', 'лк']
 const NETWORKS = ['x-simb-web', 'x-simb']
 const SURFACE_LABEL = { web: 'Web', app: 'App', ios: 'iOS', android: 'Android' }
+const PLATFORMS = ['android', 'ios']
 // Web всегда первым; app — следом, ios/android — на будущее. РК одной поверхности,
 // и веб — основной носитель, поэтому он открывается по умолчанию (app — только если веба нет).
 const SURFACE_ORDER = { web: 0, app: 1, ios: 2, android: 3 }
@@ -205,6 +206,11 @@ export default function TrafficCatalog() {
   const patchSurface = (patch) => setDetail((d) => ({
     ...d, surfaces: d.surfaces.map((s) => s.id === tab ? { ...s, ...patch } : s),
   }))
+  const patchPlatform = (pk, patch) => setDetail((d) => ({
+    ...d, surfaces: d.surfaces.map((s) => s.id !== tab ? s : {
+      ...s, platforms: { ...(s.platforms || {}), [pk]: { ...((s.platforms || {})[pk] || {}), ...patch } },
+    }),
+  }))
   const patchBlock = (bid, patch) => setDetail((d) => ({
     ...d,
     surfaces: d.surfaces.map((s) => s.id !== tab ? s : {
@@ -219,11 +225,21 @@ export default function TrafficCatalog() {
       const bid = String(surface.base_bid ?? '').trim().replace(',', '.')
       // Опечатка («1.6x») уходила бы NaN → null → сервер ставил 100 и молча сбрасывал коэффициент площадки (ревью 16.11.2026)
       if (bid !== '' && !(Number(bid) > 0)) { setSurfaceErr('Базовая ставка — число больше 0, например 100 или 161'); return }
-      await api.put(`/traffic-catalog/surface/${surface.id}`, {
-        ms_publisher_id: surface.ms_publisher_id || null,
-        default_ms_block_id: surface.default_ms_block_id || null,
-        base_bid: bid === '' ? null : Number(bid),
-      }, auth())
+      const body = { base_bid: bid === '' ? null : Number(bid) }
+      if (surface.kind === 'app') {
+        // У приложения ID паблишера и Block SIMB — свои у Android и iOS.
+        body.platforms = Object.fromEntries(PLATFORMS.map((pk) => {
+          const pl = (surface.platforms || {})[pk] || {}
+          return [pk, {
+            ms_publisher_id: String(pl.ms_publisher_id || '').trim() || null,
+            default_ms_block_id: String(pl.default_ms_block_id || '').trim() || null,
+          }]
+        }))
+      } else {
+        body.ms_publisher_id = surface.ms_publisher_id || null
+        body.default_ms_block_id = surface.default_ms_block_id || null
+      }
+      await api.put(`/traffic-catalog/surface/${surface.id}`, body, auth())
       await reloadDetail()
     } catch (e) {
       setSurfaceErr(detailText(e, 'Не удалось сохранить'))
@@ -351,7 +367,7 @@ export default function TrafficCatalog() {
               value={q} onChange={(e) => setQ(e.target.value)} />
             <div style={{ maxHeight: 560, overflow: 'auto' }}>
               {shown.map((p) => (
-                <div key={p.id} onClick={() => openPub(p.id)}
+                <div key={p.id} data-publisher-id={p.id} onClick={() => openPub(p.id)}
                   style={{
                     display: 'flex', alignItems: 'center', gap: 9, padding: '8px 9px', borderRadius: 10,
                     cursor: 'pointer', background: p.id === selId ? 'var(--accent-tint, #eef3ff)' : 'transparent',
@@ -446,7 +462,7 @@ export default function TrafficCatalog() {
                 {/* вкладки поверхностей */}
                 <div style={{ display: 'flex', gap: 6, padding: '12px 18px 0', flexWrap: 'wrap' }}>
                   {detail.surfaces.map((s) => (
-                    <div key={s.id} onClick={() => setTab(s.id)}
+                    <div key={s.id} data-surface-tab={s.kind} onClick={() => setTab(s.id)}
                       style={{
                         padding: '7px 13px', borderRadius: '10px 10px 0 0', fontWeight: 700, fontSize: 13, cursor: 'pointer',
                         color: s.id === tab ? 'var(--text-primary)' : 'var(--text-faint)',
@@ -467,25 +483,58 @@ export default function TrafficCatalog() {
 
                 {surface && (
                   <div style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-card)', borderTop: 'none', padding: '14px 18px' }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 160px auto', gap: 16, alignItems: 'end' }}>
-                      <label style={{ fontSize: 12 }}>
-                        <div style={{ ...CAP, marginBottom: 4 }}>ID паблишера в МС</div>
-                        <input style={{ ...inp, width: '100%', fontFamily: MONO }} disabled={!mayEdit}
-                          value={surface.ms_publisher_id || ''} onChange={(e) => patchSurface({ ms_publisher_id: e.target.value })} />
-                      </label>
-                      <label style={{ fontSize: 12 }}>
-                        <div style={{ ...CAP, marginBottom: 4 }}>Блок по умолчанию · «Block SIMB»</div>
-                        <input style={{ ...inp, width: '100%', fontFamily: MONO }} disabled={!mayEdit}
-                          value={surface.default_ms_block_id || ''} onChange={(e) => patchSurface({ default_ms_block_id: e.target.value })} />
-                      </label>
-                      <label style={{ fontSize: 12 }}>
-                        <div style={{ ...CAP, marginBottom: 4 }}>Базовая ставка</div>
-                        <input style={{ ...inp, width: '100%', fontFamily: MONO, textAlign: 'right' }} disabled={!mayEdit} inputMode="decimal"
-                          value={surface.base_bid ?? ''} onChange={(e) => patchSurface({ base_bid: e.target.value })} placeholder="100" />
-                      </label>
-                      {mayEdit && <button style={btn(true)} disabled={saving} onClick={saveSurface}>Сохранить</button>}
-                    </div>
+                    {surface.kind === 'app' ? (
+                      <div style={{ display: 'grid', gap: 10 }}>
+                        {PLATFORMS.map((pk) => {
+                          const pl = (surface.platforms || {})[pk] || {}
+                          return (
+                            <div key={pk} data-platform-row={pk} style={{ display: 'grid', gridTemplateColumns: '76px minmax(0, 1fr) minmax(0, 1fr)', gap: 12, alignItems: 'end' }}>
+                              <div style={{ ...CAP, marginBottom: 0, paddingBottom: 9 }}>{SURFACE_LABEL[pk]}</div>
+                              <label style={{ fontSize: 12 }}>
+                                <div style={{ ...CAP, marginBottom: 4 }}>ID паблишера в МС</div>
+                                <input data-surface-field="ms_publisher_id" style={{ ...inp, width: '100%', fontFamily: MONO }} disabled={!mayEdit}
+                                  value={pl.ms_publisher_id || ''} onChange={(e) => patchPlatform(pk, { ms_publisher_id: e.target.value })} />
+                              </label>
+                              <label style={{ fontSize: 12 }}>
+                                <div style={{ ...CAP, marginBottom: 4 }}>Блок по умолчанию · «Block SIMB»</div>
+                                <input data-surface-field="default_ms_block_id" style={{ ...inp, width: '100%', fontFamily: MONO }} disabled={!mayEdit}
+                                  value={pl.default_ms_block_id || ''} onChange={(e) => patchPlatform(pk, { default_ms_block_id: e.target.value })} />
+                              </label>
+                            </div>
+                          )
+                        })}
+                        <div style={{ display: 'grid', gridTemplateColumns: '76px 160px auto 1fr', gap: 12, alignItems: 'end' }}>
+                          <div />
+                          <label style={{ fontSize: 12 }}>
+                            <div style={{ ...CAP, marginBottom: 4 }}>Базовая ставка</div>
+                            <input data-surface-field="base_bid" style={{ ...inp, width: '100%', fontFamily: MONO, textAlign: 'right' }} disabled={!mayEdit} inputMode="decimal"
+                              value={surface.base_bid ?? ''} onChange={(e) => patchSurface({ base_bid: e.target.value })} placeholder="100" />
+                          </label>
+                          {mayEdit && <button data-surface-save="1" style={btn(true)} disabled={saving} onClick={saveSurface}>Сохранить</button>}
+                        </div>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 160px auto', gap: 16, alignItems: 'end' }}>
+                        <label style={{ fontSize: 12 }}>
+                          <div style={{ ...CAP, marginBottom: 4 }}>ID паблишера в МС</div>
+                          <input data-surface-field="ms_publisher_id" style={{ ...inp, width: '100%', fontFamily: MONO }} disabled={!mayEdit}
+                            value={surface.ms_publisher_id || ''} onChange={(e) => patchSurface({ ms_publisher_id: e.target.value })} />
+                        </label>
+                        <label style={{ fontSize: 12 }}>
+                          <div style={{ ...CAP, marginBottom: 4 }}>Блок по умолчанию · «Block SIMB»</div>
+                          <input data-surface-field="default_ms_block_id" style={{ ...inp, width: '100%', fontFamily: MONO }} disabled={!mayEdit}
+                            value={surface.default_ms_block_id || ''} onChange={(e) => patchSurface({ default_ms_block_id: e.target.value })} />
+                        </label>
+                        <label style={{ fontSize: 12 }}>
+                          <div style={{ ...CAP, marginBottom: 4 }}>Базовая ставка</div>
+                          <input data-surface-field="base_bid" style={{ ...inp, width: '100%', fontFamily: MONO, textAlign: 'right' }} disabled={!mayEdit} inputMode="decimal"
+                            value={surface.base_bid ?? ''} onChange={(e) => patchSurface({ base_bid: e.target.value })} placeholder="100" />
+                        </label>
+                        {mayEdit && <button data-surface-save="1" style={btn(true)} disabled={saving} onClick={saveSurface}>Сохранить</button>}
+                      </div>
+                    )}
                     <div style={{ fontSize: 11, color: 'var(--text-faint)', marginTop: 6 }}>
+                      {surface.kind === 'app' && 'У Android и iOS свои ID паблишера и свой Block SIMB; базовая ставка пока общая на приложение. '}
                       Блок по умолчанию авто-цепляется к креативу, но статистика по нему в кабинете площадки не показывается.
                       {' '}Базовая ставка уходит в DSP коэффициентом на блоках площадки: ставка ÷ ставка источника (100). Обычно 100.
                     </div>

@@ -135,8 +135,9 @@ class PublisherBlock(Base):
 
     Вешается на существующую поверхность площадки `sales_publisher_surfaces` (web/app) —
     отдельной таблицы под поверхности НЕ заводим, переиспользуем модуль паблишеров
-    (миграция `2026-09-01_traffic_catalog.sql`). МС-реквизиты поверхности (`ms_publisher_id`,
-    `default_ms_block_id`/«Block SIMB») лежат на самой `sales_publisher_surfaces`. Старые
+    (миграция `2026-09-01_traffic_catalog.sql`). МС-реквизиты web (`ms_publisher_id`,
+    `default_ms_block_id`/«Block SIMB») лежат на самой `sales_publisher_surfaces`; у app
+    с 15.12.2026 они свои на платформах `sales_publisher_surface_platforms` (Android/iOS). Старые
     колонки `publisher_id`/`surface`/`network` — денормализованные, заполняются импортёром;
     источник истины по принадлежности — `surface_id`.
     """

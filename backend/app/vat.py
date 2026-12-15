@@ -66,6 +66,11 @@ def current(db) -> float:
 KNOWN_PCTS = tuple(sorted({BEFORE, *(r for _, r in LAW_RATES)}))
 SNAP_TOLERANCE = 0.5
 
+# Ставки, которые разрешено выбрать в форме операции и в шаблоне импорта
+# (`VAT_OPTIONS` на фронте). Держим рядом с историей ставок, чтобы разбор счёта
+# не заводил ещё один список рядом с шаблоном.
+FORM_PCTS = (0, 5, 7, 10, 20, 22)
+
 
 def snap(pct: Optional[float]) -> Optional[float]:
     """Ближайшая законная ставка, если выведенная лежит к ней ближе допуска, иначе None.

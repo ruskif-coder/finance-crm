@@ -33,12 +33,19 @@ class StatusError(Exception):
 
 
 def channel_of(db: Session, m) -> Optional[str]:
-    return db.execute(text("SELECT issue_channel FROM contracts WHERE id = :c"), {"c": m.contract_id}).scalar()
+    from app import read_memo as RM
+    return RM.once(db, ("contract_channel", m.contract_id),
+                   lambda: db.execute(text("SELECT issue_channel FROM contracts WHERE id = :c"), {"c": m.contract_id}).scalar())
 
 
 def is_paper(db: Session, m) -> bool:
     """Бумага ли этот пакет: документы, уже ушедшие клиенту, держат свой канал (хоть один бумажный — бумага); ничего не ушло —
     по признаку договора (ревью 21.10.2026: ушедшее по ЭДО не становится бумагой от смены признака)."""
+    from app import read_memo as RM
+    return RM.once(db, ("is_paper", getattr(m, "id", None)), lambda: _is_paper(db, m))
+
+
+def _is_paper(db: Session, m) -> bool:
     from app.master_deal import issue as IS
     gone = {getattr(d, "sign_channel", None) for d in IS.docs(db, m)} - {None}
     if gone:

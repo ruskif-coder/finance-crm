@@ -98,8 +98,13 @@ def _since(m, evs: list):
 
 
 def _ds_signed(db: Session, a) -> bool:
+    from app import read_memo as RM
     if a is None:
         return False
+    return RM.once(db, ("ds_signed", a.id), lambda: _ds_signed_calc(db, a))
+
+
+def _ds_signed_calc(db: Session, a) -> bool:
     if a.origin == "загружен" or a.sign_state == "подписан":
         return True
     return bool(db.execute(text("SELECT 1 FROM master_deal_files WHERE annex_id = :a AND kind = 'скан ДС' LIMIT 1"), {"a": a.id}).first())
@@ -125,6 +130,11 @@ def _accounts(db: Session, annex_id) -> list:
     """Аккаунты сделок, разнесённых на ДС комплекта (владелец 09.11.2026: «вот сюда нужно вывести аккаунта сделки»)."""
     if not annex_id:
         return []
+    from app import read_memo as RM
+    return RM.once(db, ("accounts", annex_id), lambda: _accounts_calc(db, annex_id))
+
+
+def _accounts_calc(db: Session, annex_id) -> list:
     return sorted({r for (r,) in db.execute(text("""
         SELECT DISTINCT r.name FROM sales_deal_annex_allocation x JOIN sales_deals d ON d.id = x.deal_id
           JOIN sales_reps r ON r.id = d.account_manager_id WHERE x.annex_id = :a AND r.name IS NOT NULL"""), {"a": annex_id})})
@@ -136,7 +146,9 @@ def request(db: Session, m, k, kit: dict, n_kits: int, evs: list, cal: tuple, no
     status = _status(k, m)
     if status is None:
         return None
-    a = db.get(SalesAnnex, k.annex_id) if k.annex_id else None
+    from app import read_memo as RM
+    a = (RM.once(db, ("annex", k.annex_id), lambda: db.get(SalesAnnex, k.annex_id))
+         if k.annex_id else None)
     rate = float(a.vat_rate) if a is not None and a.vat_rate is not None else (round(float(k.vat or 0) / float(k.net) * 100) if k.net else 0.0)
     lines = Q._lines(db, k, a, kit.get("values") or {}, rate) if a is not None else []
     if not lines:          # строк своей УПД нет (ДС без строк) — одна строка из комплекта
@@ -169,7 +181,7 @@ def request(db: Session, m, k, kit: dict, n_kits: int, evs: list, cal: tuple, no
         "period": {"from": _iso_day(pf), "to": _iso_day(pt, end=True)},
         "basis": basis, "lines": lines,
         "ds_signed": _ds_signed(db, a), "ds_file_url": "ds" if a is not None else None,
-        "ds_scan_url": "scan" if a is not None and Q._ds_scan(db, a) else None,
+        "ds_scan_url": "scan" if a is not None and RM.once(db, ("ds_scan", a.id), lambda: Q._ds_scan(db, a)) else None,
         "draft": None, "files": _files(files), "seen": True, "resent": None, "returned": None, "done": None,
         "thread": _thread(evs, k.onec_seen_at), "edo": _edo(db, m, k),
         # Как выставляем (владелец 06.11.2026: «забыли буху показать»): признак договора, а ушедшее клиенту — по своему каналу
@@ -234,6 +246,11 @@ def attention_count(db: Session) -> int:
 
 def _channel(db: Session, m) -> Optional[str]:
     """«ЭДО» / «бумага» / None (у договора не задан — пакет сам в «выставление» не уйдёт)."""
+    from app import read_memo as RM
+    return RM.once(db, ("channel", m.id), lambda: _channel_calc(db, m))
+
+
+def _channel_calc(db: Session, m) -> Optional[str]:
     from app.master_deal import status as ST
     if ST.is_paper(db, m):
         return ST.PAPER
@@ -242,6 +259,7 @@ def _channel(db: Session, m) -> Optional[str]:
 
 def _edo(db: Session, m, k) -> dict:
     """Этап ЭДО по нашей логике, а не сырой статус Диадока; причина отказа — для «Требует внимания»."""
+    from app import read_memo as RM
     from app.edo import stage as ES
     from app.edo import annulment as AN
     from app.edo.models import EdoDocument, EdoMessage
@@ -249,7 +267,7 @@ def _edo(db: Session, m, k) -> dict:
     if _channel(db, m) != SS.EDO:
         return None
     st = ES.payload(db, m, k)
-    pending = AN.pending(db, m)
+    pending = RM.once(db, ("annul_pending", m.id), lambda: AN.pending(db, m))
     if pending is not None and st["stage"] not in (ES.REJECTED, ES.ANNULLED):
         st = {"stage": ES.ANNUL_WAIT, "label": ES.LABELS[ES.ANNUL_WAIT], "tone": ES.TONES[ES.ANNUL_WAIT]}
     st["pending_annulment"] = pending.id if pending is not None else None
@@ -262,11 +280,11 @@ def _edo(db: Session, m, k) -> dict:
                                     AND (o.master_deal_upd_id = :k OR o.parent_operation_id IN
                                          (SELECT id FROM operations WHERE master_deal_upd_id = :k)) LIMIT 1"""),
                             {"k": k.id}).first())
-    st["counterparty_revoked"] = bool(db.execute(text("""SELECT 1 FROM edo_documents ed
+    st["counterparty_revoked"] = RM.once(db, ("revoked", m.id), lambda: bool(db.execute(text("""SELECT 1 FROM edo_documents ed
         JOIN edo_messages em ON em.id = ed.message_id
         WHERE em.master_deal_id = :m AND em.state <> 'удалён'
           AND ed.state = 'аннулирован' AND ed.annul_initiator = 'контрагент'
-        LIMIT 1"""), {"m": m.id}).first())
+        LIMIT 1"""), {"m": m.id}).first()))
     return st
 
 
@@ -278,7 +296,17 @@ def _iso_day(v, end: bool = False) -> Optional[str]:
 
 
 def board(db: Session, now: Optional[datetime] = None, archive: bool = False) -> dict:
-    """GET /onec-desk/board — вся страница: сейчас, настройки бухгалтерии, наше юрлицо, заявки."""
+    """GET /onec-desk/board — вся страница: сейчас, настройки бухгалтерии, наше юрлицо, заявки.
+
+    Читающий путь идёт с памяткой на запрос (`read_memo`): один и тот же пакет даёт несколько
+    заявок, и канал/ЭДО/ДС/аккаунты не считаются заново для каждой (владелец 15.12.2026).
+    """
+    from app import read_memo as RM
+    with RM.memo(db):
+        return _board(db, now, archive)
+
+
+def _board(db: Session, now: Optional[datetime] = None, archive: bool = False) -> dict:
     from app import own_company
     from app.master_deal import to_annex as TA
     from app.master_deal.models import MasterDeal, MasterDealUpd
@@ -308,6 +336,10 @@ def board(db: Session, now: Optional[datetime] = None, archive: bool = False) ->
     for k in kits:
         by_master.setdefault(k.master_deal_id, []).append(k)
     out, seller = [], None
+    # Сколько комплектов у пакета — одним запросом на все пакеты, а не count() на каждый.
+    kits_total = dict(db.execute(text("""SELECT master_deal_id, count(*) FROM master_deal_upds
+                                          WHERE master_deal_id = ANY(:ids) GROUP BY 1"""),
+                                  {"ids": list(by_master) or [0]}).all())
     for mid, ks in by_master.items():
         m = db.get(MasterDeal, mid)
         c = db.get(Contract, m.contract_id)
@@ -315,7 +347,7 @@ def board(db: Session, now: Optional[datetime] = None, archive: bool = False) ->
         if seller is None and c is not None:
             s = own_company.for_contract(db, c)
             seller = {"name": s.name, "inn": s.inn, "kpp": s.kpp} if s is not None else None
-        n_kits = db.query(MasterDealUpd).filter(MasterDealUpd.master_deal_id == m.id).count()
+        n_kits = int(kits_total.get(m.id, 0))
         upds = {u["upd_no"]: u for u in TA.upds_of(db, m)}
         for k in sorted(ks, key=lambda x: x.upd_no):
             r = request(db, m, k, upds.get(k.upd_no, {}), n_kits, evs.get(k.id, []), cal, now, c=c, buyer=buyer)

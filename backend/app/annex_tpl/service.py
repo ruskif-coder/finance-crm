@@ -24,8 +24,9 @@ class AnnexTplError(Exception):
 
 
 def current(db: Session, template_id: int) -> Optional[AnnexTplVersion]:
-    return (db.query(AnnexTplVersion).filter_by(template_id=template_id)
-            .order_by(AnnexTplVersion.version.desc()).first())
+    from app import read_memo as RM
+    return RM.once(db, ("tpl_current", template_id), lambda: (db.query(AnnexTplVersion).filter_by(template_id=template_id)
+            .order_by(AnnexTplVersion.version.desc()).first()))
 
 
 def version_of(db: Session, template_id: int, version: int) -> Optional[AnnexTplVersion]:
@@ -39,7 +40,9 @@ def customs_of(db: Session, contract_id: int) -> list:
 
 
 def main_of(db: Session, contract_id: int) -> Optional[AnnexTplTemplate]:
-    return db.query(AnnexTplTemplate).filter_by(scope="custom", contract_id=contract_id, is_main=True).first()
+    from app import read_memo as RM
+    return RM.once(db, ("tpl_main", contract_id), lambda: db.query(AnnexTplTemplate)
+                   .filter_by(scope="custom", contract_id=contract_id, is_main=True).first())
 
 
 def base_by_title(db: Session, title: str) -> Optional[AnnexTplTemplate]:
@@ -51,6 +54,12 @@ def base_by_title(db: Session, title: str) -> Optional[AnnexTplTemplate]:
 def base_for_format(db: Session, fmt: Optional[str]) -> Optional[AnnexTplTemplate]:
     """Базовый шаблон, обслуживающий формат сотрудничества договора. Пустой или не заведённый формат — None."""
     f = clean(fmt)
+    from app import read_memo as RM
+    return RM.once(db, ("tpl_base_fmt", f),
+                   lambda: _base_for_format_calc(db, f))
+
+
+def _base_for_format_calc(db: Session, f: str) -> Optional[AnnexTplTemplate]:
     row = db.query(AnnexTplFormat).filter_by(format=f).first() if f else None
     return db.query(AnnexTplTemplate).filter_by(id=row.template_id).first() if row else None
 
@@ -311,7 +320,8 @@ def customs_behind(db: Session, base_template_id: Optional[int] = None) -> list:
 
 
 def _usable(db: Session, contract, template_id: Optional[int]) -> Optional[AnnexTplTemplate]:
-    t = db.query(AnnexTplTemplate).filter_by(id=template_id).first() if template_id else None
+    from app import read_memo as RM
+    t = RM.once(db, ("tpl_by_id", template_id), lambda: db.query(AnnexTplTemplate).filter_by(id=template_id).first()) if template_id else None
     if t is None or (t.scope == "custom" and t.contract_id != contract.id):
         return None
     return t
@@ -322,6 +332,12 @@ def _by_brands(db: Session, contract, brand_ids) -> Optional[AnnexTplTemplate]:
     ids = [b for b in set(brand_ids or ()) if b]
     if not ids:
         return None
+    from app import read_memo as RM
+    return RM.once(db, ("tpl_by_brands", contract.id, tuple(sorted(ids))),
+                   lambda: _by_brands_calc(db, contract, ids))
+
+
+def _by_brands_calc(db: Session, contract, ids: list) -> Optional[AnnexTplTemplate]:
     got = {r.template_id for r in db.query(AnnexTplBrandMemory)
            .filter(AnnexTplBrandMemory.contract_id == contract.id, AnnexTplBrandMemory.brand_id.in_(ids)).all()}
     return _usable(db, contract, got.pop()) if len(got) == 1 else None
