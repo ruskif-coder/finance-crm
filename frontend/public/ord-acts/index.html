@@ -1,0 +1,1745 @@
+<!doctype html>
+<html lang="ru" data-theme="navy">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ОРД · Подача актов и статистики · NAVY</title>
+    <script>try{if(!localStorage.getItem('token')) location.replace('/login')}catch(e){}</script>
+  <style id="ord-fonts">
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(/fonts/gf-1.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(/fonts/gf-5.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(/fonts/gf-3.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url(/fonts/gf-1.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url(/fonts/gf-5.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url(/fonts/gf-3.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(/fonts/gf-12.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+@font-face {
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(/fonts/gf-7.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(/fonts/gf-9.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(/fonts/gf-12.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+@font-face {
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(/fonts/gf-7.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(/fonts/gf-9.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url(/fonts/gf-12.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+@font-face {
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url(/fonts/gf-7.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url(/fonts/gf-9.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+  </style>
+  <style>
+    /* NAVY день. Все цвета — только токены. */
+    [data-theme="navy"] {
+      --bg-canvas:#DCE3EA; --bg-card:#F7FAFC; --bg-subtle:#EDF2F6; --bg-tint:#EEF2F7;
+      --border-card:#D3DCE5; --border-inner:#E1E8EE; --border-row:#E9EEF3; --border-hover:#A9B7C6;
+      --text-primary:#101820; --text-secondary:#2D3E50; --text-muted:#5E6F82; --text-faint:#7C8EA3;
+      --text-cap:#5E6F82; --text-disabled:#B4C0CD;
+      --accent:#2D3E50; --accent-tint:#D8E1EA; --accent-border:#B4C2D0; --accent-fg:#2D3E50;
+      --ok:#6A8299; --ok-tint:#E7EDF3; --ok-border:#CBD7E2; --ok-fg:#2D3E50;
+      --attn:#3F7FB0; --attn-tint:#E0ECF6; --attn-border:#BCD4E9; --attn-fg:#215A86;
+      --bad:#E0664F; --bad-tint:#FBE6E1; --bad-border:#F2C6BC; --bad-fg:#A33C2A;
+      --money:#2F8C74; --money-tint:#DDF0EA; --money-border:#B8DFD2; --money-fg:#1F6653;
+      --hot:#101820; --hot-hover:#2D3E50; --hot-fg:#F7FAFC;
+      --signal:#F5821F; --signal-tint:#FDEBDA; --signal-border:#F5C59A; --signal-text:#9A4A08;
+      --shadow-card:0 1px 2px rgba(16,24,32,.05),0 10px 28px rgba(16,24,32,.07);
+      --shadow-modal:0 1px 3px rgba(16,24,32,.05),0 24px 64px rgba(16,24,32,.22);
+      --scrim:rgba(8,14,20,.52);
+      --page-bg:linear-gradient(160deg,#EEF2F6 0%,#D8E1EA 45%,#C9D4DF 100%);
+      --glass-bg:rgba(247,250,252,.62); --glass-bd:rgba(255,255,255,.75);
+      --prob-hover-bg:#f7dcd5; --warn-row-bg:#F4F8FC; --sw-knob:#fff; --on-solid:#fff;
+      --dur-fast:120ms; --dur-base:200ms; --ease-out:cubic-bezier(.16,1,.3,1);
+    }
+
+    /* NAVY ночь — зеркало токенов styles/navy.css; экран следует теме приложения */
+    [data-theme="navy-dark"] {
+      --bg-canvas:#1B2733; --bg-card:#2A3A4B; --bg-subtle:#34465A; --bg-tint:#304254;
+      --border-card:#3D5065; --border-inner:#394B5F; --border-row:#33455A; --border-hover:#7C8EA3;
+      --text-primary:#F7FAFC; --text-secondary:#E3EAF1; --text-muted:#B7C4D1; --text-faint:#A2B1C1;
+      --text-cap:#B0BECB; --text-disabled:#6A7D91;
+      --accent:#F7FAFC; --accent-tint:#4A5F76; --accent-border:#8FA3B8; --accent-fg:#F7FAFC;
+      --ok:#AFC0D1; --ok-tint:#3A4E64; --ok-border:#557089; --ok-fg:#E3EAF1;
+      --attn:#8CC0E8; --attn-tint:#2F5373; --attn-border:#4D7699; --attn-fg:#CFE5F6;
+      --bad:#F59A86; --bad-tint:#5A3832; --bad-border:#80514A; --bad-fg:#FFD0C5;
+      --money:#7FD3B6; --money-tint:#2C5248; --money-border:#467A6A; --money-fg:#C9F0E2;
+      --hot:#F7FAFC; --hot-hover:#D8E1EA; --hot-fg:#101820;
+      --signal:#FF8A2A; --signal-tint:#3E2814; --signal-border:#6E4421; --signal-text:#FFBE85;
+      --shadow-card:0 1px 2px rgba(0,0,0,.18),0 12px 30px rgba(8,14,20,.22);
+      --shadow-modal:0 1px 3px rgba(0,0,0,.22),0 24px 64px rgba(0,0,0,.48);
+      --scrim:rgba(4,8,12,.68);
+      --page-bg:linear-gradient(160deg,#3A4C5F 0%,#26364A 45%,#182330 100%);
+      --glass-bg:rgba(216,225,234,.12); --glass-bd:rgba(247,250,252,.18);
+      --prob-hover-bg:#6B443C; --warn-row-bg:#2E4357; --sw-knob:#101820; --on-solid:#101820;
+      color-scheme:dark;
+    }
+
+    * { box-sizing:border-box; }
+    [hidden] { display:none !important; }
+    html { background:var(--bg-canvas); }
+    body { margin:0; min-width:1600px; min-height:100vh; background:var(--page-bg) fixed; color:var(--text-primary); font:13px/1.45 'Manrope',system-ui,sans-serif; -webkit-font-smoothing:antialiased; }
+    button,input,select { font:inherit; color:inherit; }
+    button { border:0; background:none; cursor:pointer; }
+    .mono { font-family:'JetBrains Mono',ui-monospace,monospace; font-feature-settings:'tnum'; font-variant-numeric:tabular-nums; }
+    :focus-visible { outline:2px solid var(--attn); outline-offset:2px; }
+    ::selection { background:var(--accent-tint); }
+
+    .page { max-width:2560px; margin:0 auto; padding:0 28px 64px; }
+
+    /* ── Шапка ─────────────────────────────── */
+    .top { position:sticky; top:0; z-index:20; display:flex; align-items:center; gap:18px; height:60px; padding:0 28px;
+      background:var(--glass-bg); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); border-bottom:1px solid var(--glass-bd); }
+    .top-logo { width:32px; height:32px; border-radius:9px; background:var(--hot); color:var(--hot-fg); display:grid; place-items:center; font-weight:800; font-size:15px; letter-spacing:.02em; }
+    .top-crumb { display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--text-muted); }
+    .top-crumb b { color:var(--text-primary); font-weight:700; }
+    .top-crumb .sep { color:var(--text-faint); }
+    .top-right { margin-left:auto; display:flex; align-items:center; gap:10px; }
+    .top-ord { font-size:10.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--text-faint); font-weight:600; }
+
+    /* сегмент-переключатель месяца */
+    .seg { display:inline-flex; background:var(--bg-subtle); border:1px solid var(--border-inner); border-radius:10px; padding:3px; gap:2px; }
+    .seg button { height:28px; padding:0 14px; border-radius:7px; font-size:12px; font-weight:700; color:var(--text-muted); transition:all var(--dur-fast) var(--ease-out); white-space:nowrap; }
+    .seg button.on { background:var(--hot); color:var(--hot-fg); box-shadow:0 1px 3px rgba(16,24,32,.22); }
+    .seg button:not(.on):hover { color:var(--text-primary); background:var(--bg-tint); }
+
+    .btn { display:inline-flex; align-items:center; justify-content:center; gap:7px; height:34px; padding:0 15px; border-radius:12px;
+      font-size:12.5px; font-weight:700; border:1px solid transparent; transition:all var(--dur-fast) var(--ease-out); white-space:nowrap; }
+    .btn-hot { background:var(--hot); color:var(--hot-fg); }
+    .btn-hot:hover { background:var(--hot-hover); }
+    .btn-ghost { background:var(--bg-card); border-color:var(--border-card); color:var(--text-secondary); }
+    .btn-ghost:hover { border-color:var(--border-hover); color:var(--text-primary); }
+    .btn-attn { background:var(--attn); color:var(--on-solid); }
+    .btn-attn:hover { filter:brightness(1.08); }
+    .btn-signal { background:var(--signal); color:var(--on-solid); }
+    .btn-signal:hover { filter:brightness(1.06); }
+    .btn-sm { height:28px; padding:0 11px; font-size:11.5px; border-radius:7px; }
+    .btn[disabled] { opacity:.45; cursor:not-allowed; pointer-events:none; }
+    .btn .arr { font-family:'JetBrains Mono',monospace; }
+
+    /* ── Заголовок ─────────────────────────── */
+    .hero { display:flex; align-items:flex-end; gap:20px; padding:26px 0 18px; }
+    .hero h1 { margin:0; font-size:26px; font-weight:800; letter-spacing:-.015em; }
+    .hero-sub { margin-top:5px; font-size:12.5px; color:var(--text-muted); max-width:900px; }
+    .hero-sub .mono { font-size:11.5px; }
+    .hero-right { margin-left:auto; display:flex; flex-direction:column; align-items:flex-end; gap:6px; }
+    .hero-month { font-family:'JetBrains Mono',monospace; font-size:11px; color:var(--text-faint); text-transform:uppercase; letter-spacing:.07em; }
+
+    /* ── KPI стекло ────────────────────────── */
+    .kpi-strip { display:grid; grid-template-columns:repeat(6,1fr); gap:1px; background:var(--border-inner);
+      border:1px solid var(--glass-bd); border-radius:20px; overflow:hidden; box-shadow:var(--shadow-card); }
+    .kpi { background:var(--glass-bg); backdrop-filter:blur(10px); padding:14px 18px 13px; min-width:0; }
+    .kpi-cap { font-size:10px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color:var(--text-cap); }
+    .kpi-val { margin-top:5px; font-family:'JetBrains Mono',monospace; font-size:21px; font-weight:700; letter-spacing:-.02em; color:var(--text-primary); white-space:nowrap; }
+    .kpi-val.money { color:var(--money-fg); }
+    .kpi-val.bad { color:var(--bad-fg); }
+    .kpi-sub { margin-top:3px; font-size:11px; color:var(--text-faint); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .kpi-sub .mono { font-size:10.5px; }
+
+    /* ── Шаги ──────────────────────────────── */
+    .steps { display:grid; grid-template-columns:repeat(5,1fr); gap:10px; margin-top:16px; }
+    .step { position:relative; display:flex; align-items:center; gap:11px; padding:12px 14px; background:var(--bg-card);
+      border:1px solid var(--border-card); border-radius:14px; cursor:pointer; transition:all var(--dur-fast) var(--ease-out); text-align:left; }
+    .step:hover { border-color:var(--border-hover); }
+    .step.cur { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) inset, var(--shadow-card); }
+    .step.locked { opacity:.5; cursor:not-allowed; }
+    .step-num { flex:none; width:26px; height:26px; border-radius:8px; background:var(--hot); color:var(--hot-fg);
+      display:grid; place-items:center; font-family:'JetBrains Mono',monospace; font-size:12px; font-weight:700; }
+    .step.done .step-num { background:var(--ok); }
+    .step.blocked .step-num { background:var(--bad); }
+    .step.warn .step-num { background:var(--attn); }
+    .step-tx { min-width:0; }
+    .step-name { font-size:12.5px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .step-st { margin-top:1px; font-size:10.5px; color:var(--text-faint); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .step.done .step-st { color:var(--ok-fg); }
+    .step.blocked .step-st { color:var(--bad-fg); font-weight:600; }
+    .step.warn .step-st { color:var(--attn-fg); font-weight:600; }
+
+    /* ── Панели шагов ──────────────────────── */
+    .panel { margin-top:18px; animation:p-rise var(--dur-base) var(--ease-out); }
+    @keyframes p-rise { from { opacity:0; transform:translateY(6px) } to { opacity:1; transform:none } }
+    .panel-head { display:flex; align-items:baseline; gap:12px; margin-bottom:12px; }
+    .panel-title { font-size:17px; font-weight:800; letter-spacing:-.01em; }
+    .panel-note { font-size:12px; color:var(--text-muted); }
+    .panel-actions { margin-left:auto; display:flex; gap:8px; align-items:center; }
+
+    /* ── Баннер статуса ────────────────────── */
+    .banner { display:flex; align-items:center; gap:16px; padding:15px 18px; border-radius:20px; border:1px solid; }
+    .banner.b-bad { background:var(--bad-tint); border-color:var(--bad-border); }
+    .banner.b-ok { background:var(--money-tint); border-color:var(--money-border); }
+    .banner.b-attn { background:var(--attn-tint); border-color:var(--attn-border); }
+    .banner.b-okt { background:var(--ok-tint); border-color:var(--ok-border); }
+    .banner-ico { flex:none; width:38px; height:38px; border-radius:11px; display:grid; place-items:center; font-size:17px; font-weight:800; }
+    .b-bad .banner-ico { background:var(--bad); color:var(--on-solid); }
+    .b-ok .banner-ico { background:var(--money); color:var(--on-solid); }
+    .b-attn .banner-ico { background:var(--attn); color:var(--on-solid); }
+    .b-okt .banner-ico { background:var(--ok); color:var(--on-solid); }
+    .banner-tx { min-width:0; flex:1; }
+    .banner-title { font-size:14.5px; font-weight:800; }
+    .b-bad .banner-title { color:var(--bad-fg); }
+    .b-ok .banner-title { color:var(--money-fg); }
+    .b-attn .banner-title { color:var(--attn-fg); }
+    .b-okt .banner-title { color:var(--ok-fg); }
+    .banner-desc { margin-top:3px; font-size:12px; color:var(--text-secondary); }
+    .banner-desc .mono { font-size:11px; font-weight:600; }
+    .banner-chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+    .banner-acts { flex:none; display:flex; gap:8px; }
+
+    .chip { display:inline-flex; align-items:center; gap:5px; height:22px; padding:0 9px; border-radius:999px;
+      font-size:10.5px; font-weight:700; border:1px solid; white-space:nowrap; }
+    .chip-bad { background:var(--bg-card); color:var(--bad-fg); border-color:var(--bad-border); }
+    .chip-attn { background:var(--bg-card); color:var(--attn-fg); border-color:var(--attn-border); }
+    .chip-ok { background:var(--bg-card); color:var(--ok-fg); border-color:var(--ok-border); }
+    .chip-money { background:var(--bg-card); color:var(--money-fg); border-color:var(--money-border); }
+    .chip-neutral { background:var(--bg-subtle); color:var(--text-muted); border-color:var(--border-inner); }
+    .chip .mono { font-size:10px; }
+
+    /* ── Карточки ошибок ───────────────────── */
+    .err-list { display:grid; gap:12px; margin-top:14px; }
+    .err-card { display:grid; grid-template-columns:minmax(380px,1.05fr) minmax(0,1.5fr) 232px; background:var(--bg-card);
+      border:1px solid var(--bad-border); border-radius:20px; overflow:hidden; box-shadow:var(--shadow-card); }
+    .err-info { padding:15px 17px; border-right:1px solid var(--border-inner); min-width:0; }
+    .err-code-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+    .err-code { font-family:'JetBrains Mono',monospace; font-size:19px; font-weight:700; letter-spacing:-.01em; }
+    .err-title { margin-top:5px; font-size:12.5px; font-weight:600; color:var(--text-secondary); }
+    .err-meta { margin-top:8px; display:flex; flex-wrap:wrap; gap:5px; }
+    .err-fails { margin-top:11px; display:flex; flex-direction:column; gap:5px; }
+    .err-fail { display:flex; gap:8px; align-items:baseline; font-size:11.5px; color:var(--bad-fg); }
+    .err-fail .n { flex:none; font-family:'JetBrains Mono',monospace; font-weight:700; font-size:10.5px; background:var(--bad-tint); border:1px solid var(--bad-border); border-radius:5px; padding:1px 5px; }
+    .err-contract { margin-top:11px; padding-top:10px; border-top:1px dashed var(--border-inner); font-size:11px; color:var(--text-muted); display:flex; flex-direction:column; gap:3px; }
+    .err-contract .mono { font-size:10.5px; color:var(--text-secondary); }
+
+    .err-rows { padding:12px 16px; min-width:0; }
+    .err-rows-cap { font-size:10px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color:var(--text-cap); margin-bottom:7px; display:flex; justify-content:space-between; }
+    .err-rows-cap .mono { color:var(--text-faint); font-weight:600; letter-spacing:0; text-transform:none; }
+    table.grid { width:100%; border-collapse:collapse; }
+    table.grid th { font-size:9.5px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--text-faint);
+      text-align:left; padding:0 8px 5px; border-bottom:1px solid var(--border-inner); white-space:nowrap; }
+    table.grid th.r, table.grid td.r { text-align:right; }
+    table.grid td { padding:6px 8px; font-size:12px; border-bottom:1px solid var(--border-row); white-space:nowrap; }
+    table.grid tr:last-child td { border-bottom:0; }
+    table.grid td.mono { font-size:11.5px; }
+    table.grid td .sum { font-weight:700; font-size:12px; }
+    .erid-none { display:inline-flex; align-items:center; gap:4px; color:var(--bad-fg); font-weight:700; font-size:11px; }
+    .erid-ok { color:var(--money-fg); font-weight:600; font-size:11px; }
+    .erid-multi { color:var(--attn-fg); font-weight:600; font-size:11px; }
+
+    .err-acts { display:flex; flex-direction:column; gap:8px; padding:14px; background:var(--bg-subtle); border-left:1px solid var(--border-inner); }
+    .err-acts .btn { width:100%; }
+    .err-acts-note { font-size:10.5px; color:var(--text-faint); line-height:1.4; }
+    .err-acts .spacer { flex:1; }
+    .link { color:var(--attn-fg); font-size:11.5px; font-weight:700; text-decoration:none; cursor:pointer; }
+    .link:hover { text-decoration:underline; }
+
+    /* ── Сетка проверки + договоры ─────────── */
+    .grid-2 { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(380px,1fr); gap:14px; margin-top:14px; align-items:start; }
+    .card { background:var(--bg-card); border:1px solid var(--border-card); border-radius:20px; box-shadow:var(--shadow-card); }
+    .card-head { display:flex; align-items:center; gap:10px; padding:13px 17px 11px; border-bottom:1px solid var(--border-inner); }
+    .card-title { font-size:13px; font-weight:800; }
+    .card-cap { font-size:10px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color:var(--text-cap); }
+    .card-head .right { margin-left:auto; display:flex; align-items:center; gap:8px; }
+    .card-body { padding:13px 17px 15px; }
+
+    .checks { display:grid; grid-template-rows:repeat(4,auto); grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:8px; }
+    .check { display:flex; gap:10px; padding:10px 12px; border-radius:10px; border:1px solid var(--border-inner); background:var(--bg-card); align-items:flex-start; }
+    .check.fail { background:var(--bad-tint); border-color:var(--bad-border); }
+    .check.ok { background:var(--bg-subtle); }
+    .check-ico { flex:none; width:20px; height:20px; border-radius:6px; display:grid; place-items:center; font-size:11px; font-weight:800; margin-top:1px; }
+    .check.ok .check-ico { background:var(--ok); color:var(--on-solid); }
+    .check.fail .check-ico { background:var(--bad); color:var(--on-solid); }
+    .check-tx { min-width:0; }
+    .check-name { font-size:12px; font-weight:700; line-height:1.35; }
+    .check-det { margin-top:2px; font-size:11px; color:var(--text-muted); line-height:1.4; }
+    .check.fail .check-det { color:var(--bad-fg); }
+    .check-det .mono { font-size:10.5px; }
+
+    .cstats { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    .cst { padding:12px 14px 11px; border-radius:10px; background:var(--bg-subtle); border:1px solid var(--border-inner); min-width:0; }
+    .cst-top { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
+    .cst-num { font-family:'JetBrains Mono',monospace; font-size:18px; font-weight:700; color:var(--money-fg); white-space:nowrap; }
+    .cst-ok { color:var(--money); font-weight:800; font-size:13px; }
+    .cst-name { margin-top:3px; font-size:12px; font-weight:700; }
+    .cst-sub { margin-top:2px; font-size:10.5px; color:var(--text-faint); line-height:1.35; }
+    .cst-foot { margin-top:8px; display:flex; align-items:center; gap:8px; padding:10px 14px; border-radius:10px; border:1px dashed var(--border-inner); font-size:11.5px; color:var(--text-muted); }
+    .cst-foot b { color:var(--text-primary); }
+    .cst-foot .mono { font-weight:700; }
+
+    /* ── Таблица договоров ─────────────────── */
+    .tbl-wrap { overflow-x:auto; }
+    table.tbl-fix { table-layout:fixed; min-width:1560px; }
+    table.tbl-fix td, table.tbl-fix th { overflow:hidden; text-overflow:ellipsis; }
+    table.big { width:100%; border-collapse:collapse; min-width:1200px; }
+    table.big th { position:sticky; top:0; font-size:10px; font-weight:700; letter-spacing:.08em; text-transform:uppercase;
+      color:var(--text-faint); text-align:left; padding:9px 10px; background:var(--bg-subtle); border-bottom:1px solid var(--border-inner); white-space:nowrap; }
+    table.big td { padding:10px; font-size:13px; border-bottom:1px solid var(--border-row); white-space:nowrap; }
+    table.big tr:hover td { background:var(--bg-tint); }
+    table.big td.mono { font-size:12px; }
+    table.big th.r, table.big td.r { text-align:right; }
+    .pill-link { display:inline-flex; align-items:center; gap:4px; height:20px; padding:0 8px; border-radius:6px; background:var(--money-tint); border:1px solid var(--money-border); color:var(--money-fg); font-size:10px; font-weight:800; }
+    .pill-warn { background:var(--attn-tint); border-color:var(--attn-border); color:var(--attn-fg); }
+    .pill-none { background:var(--bg-subtle); border-color:var(--border-inner); color:var(--text-faint); }
+
+    /* ── Шаг 1: отчёт ──────────────────────── */
+    .toolbar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+    .search { display:flex; align-items:center; gap:7px; height:34px; padding:0 12px; background:var(--bg-card); border:1px solid var(--border-card); border-radius:12px; min-width:230px; }
+    .search input { border:0; outline:0; background:none; width:100%; font-size:12.5px; }
+    .search .k { font-family:'JetBrains Mono',monospace; font-size:10px; color:var(--text-faint); border:1px solid var(--border-inner); border-radius:4px; padding:1px 5px; white-space:nowrap; flex:none; }
+    .panel-actions .btn-sm { height:34px; padding:0 14px; font-size:12px; border-radius:12px; }
+    .tbl-note { padding:8px 17px; font-size:11px; color:var(--text-faint); border-top:1px solid var(--border-inner); display:flex; gap:14px; }
+    .tag-prob { display:inline-flex; align-items:center; gap:4px; height:19px; padding:0 7px; border-radius:6px; background:var(--bad-tint); border:1px solid var(--bad-border); color:var(--bad-fg); font-size:10px; font-weight:800; cursor:pointer; }
+    .tag-prob:hover { background:var(--bad-border); }
+    tr.prob td { background:var(--bad-tint); }
+    tr.prob:hover td { background:var(--prob-hover-bg); }
+    tr.warnr td { background:var(--warn-row-bg); }
+
+    /* ── Шаг 2: только акт ─────────────────── */
+    .rules { display:flex; flex-wrap:wrap; gap:7px; }
+    .oa-row-sw { display:inline-flex; }
+    .sw { position:relative; width:36px; height:20px; border-radius:999px; background:var(--accent-border); transition:background var(--dur-fast); cursor:pointer; border:0; flex:none; }
+    .sw::after { content:''; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:var(--sw-knob); transition:transform var(--dur-fast) var(--ease-out); box-shadow:0 1px 2px rgba(16,24,32,.25); }
+    .sw.on { background:var(--money); }
+    .sw.on::after { transform:translateX(16px); }
+    .sw[disabled] { opacity:.4; cursor:not-allowed; }
+    .confirm-bar { display:flex; align-items:center; gap:14px; margin-top:14px; padding:13px 17px; border-radius:20px; background:var(--bg-card); border:1px solid var(--border-card); box-shadow:var(--shadow-card); }
+    .confirm-info { font-size:12px; color:var(--text-muted); }
+    .confirm-info b { color:var(--text-primary); }
+
+    /* ── Шаг 4: сборка ─────────────────────── */
+    .asm { display:grid; grid-template-columns:430px minmax(0,1fr); gap:14px; align-items:start; }
+    .upd-list { max-height:760px; overflow-y:auto; }
+    .upd-row { display:flex; align-items:center; gap:10px; width:100%; padding:9px 14px; border-bottom:1px solid var(--border-row); text-align:left; transition:background var(--dur-fast); }
+    .upd-row:hover { background:var(--bg-tint); }
+    .upd-row.sel { background:var(--accent-tint); box-shadow:inset 2px 0 0 var(--accent); }
+    .upd-no { font-family:'JetBrains Mono',monospace; font-size:13px; font-weight:700; min-width:44px; }
+    .upd-mid { min-width:0; flex:1; }
+    .upd-deals { font-size:11px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .upd-deals .mono { font-size:10.5px; }
+    .upd-date { font-size:10px; color:var(--text-faint); margin-top:1px; }
+    .upd-sum { font-family:'JetBrains Mono',monospace; font-size:12px; font-weight:700; }
+    .st-dot { flex:none; width:8px; height:8px; border-radius:50%; background:var(--text-disabled); }
+    .st-dot.draft { background:var(--attn); }
+    .st-dot.sent { background:var(--money); }
+    .st-dot.err { background:var(--bad); }
+
+    .attrs { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+    .attr { padding:10px 12px; border-radius:10px; background:var(--bg-subtle); border:1px solid var(--border-inner); min-width:0; }
+    .attr-cap { font-size:9.5px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--text-faint); }
+    .attr-val { margin-top:4px; font-size:12px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .attr-val.mono { font-size:11px; }
+    .payload { margin-top:12px; background:#16202B; border:1px solid #2A3744; border-radius:12px; padding:14px 16px; overflow-x:auto; }
+    .payload pre { margin:0; font-family:'JetBrains Mono',monospace; font-size:11px; line-height:1.55; color:#D8E1EA; }
+    .payload .k { color:#7C8EA3; }
+    .payload .s { color:#8FD1B8; }
+    .payload .n { color:#9AB8D8; }
+    .sec-cap { font-size:10px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color:var(--text-cap); margin:16px 0 8px; display:flex; align-items:center; gap:8px; }
+    .sec-cap:first-child { margin-top:0; }
+    .sec-cap .line { flex:1; height:1px; background:var(--border-inner); }
+
+    /* ── Шаг 5: отправка ───────────────────── */
+    .pipe { display:grid; grid-template-columns:repeat(5,1fr); gap:10px; }
+    .pipe-st { padding:13px 15px; border-radius:12px; background:var(--bg-card); border:1px solid var(--border-card); text-align:left; }
+    .pipe-num { font-family:'JetBrains Mono',monospace; font-size:22px; font-weight:700; }
+    .pipe-name { margin-top:3px; font-size:11px; font-weight:700; color:var(--text-muted); }
+    .pipe-bar { margin-top:9px; height:4px; border-radius:99px; background:var(--bg-subtle); overflow:hidden; }
+    .pipe-bar i { display:block; height:100%; border-radius:99px; background:var(--accent-border); transition:width .5s var(--ease-out); }
+    .pipe-st.s-draft .pipe-num { color:var(--attn-fg); } .pipe-st.s-draft .pipe-bar i { background:var(--attn); }
+    .pipe-st.s-reg .pipe-num { color:var(--signal-text); } .pipe-st.s-reg .pipe-bar i { background:var(--signal); }
+    .pipe-st.s-active .pipe-num { color:var(--money-fg); } .pipe-st.s-active .pipe-bar i { background:var(--money); }
+    .pipe-st.s-err .pipe-num { color:var(--bad-fg); } .pipe-st.s-err .pipe-bar i { background:var(--bad); }
+    .st-chip { display:inline-flex; align-items:center; gap:5px; height:21px; padding:0 9px; border-radius:999px; font-size:10px; font-weight:800; border:1px solid; }
+    .st-chip::before { content:''; width:5px; height:5px; border-radius:50%; background:currentColor; }
+    .st-none { background:var(--bg-subtle); color:var(--text-muted); border-color:var(--border-inner); }
+    .st-draft { background:var(--attn-tint); color:var(--attn-fg); border-color:var(--attn-border); }
+    .st-reg { background:var(--signal-tint); color:var(--signal-text); border-color:var(--signal-border); }
+    .st-active { background:var(--money-tint); color:var(--money-fg); border-color:var(--money-border); }
+    .st-err { background:var(--bad-tint); color:var(--bad-fg); border-color:var(--bad-border); }
+
+    /* ── Модалка / тост ────────────────────── */
+    .scrim { position:fixed; inset:0; z-index:10000; background:var(--scrim); display:grid; place-items:center; padding:30px; animation:m-fade var(--dur-fast); }
+    @keyframes m-fade { from { opacity:0 } to { opacity:1 } }
+    .modal { width:860px; max-width:100%; max-height:calc(100vh - 80px); display:flex; flex-direction:column; background:var(--bg-card); border-radius:18px; box-shadow:var(--shadow-modal); animation:m-pop var(--dur-base) var(--ease-out); overflow:hidden; }
+    @keyframes m-pop { from { opacity:0; transform:translateY(10px) scale(.985) } to { opacity:1; transform:none } }
+    .modal-head { display:flex; align-items:center; gap:12px; padding:16px 20px 13px; border-bottom:1px solid var(--border-inner); }
+    .modal-title { font-size:15.5px; font-weight:800; }
+    .modal-sub { font-size:11.5px; color:var(--text-muted); margin-top:2px; }
+    .modal-x { margin-left:auto; width:30px; height:30px; border-radius:8px; display:grid; place-items:center; color:var(--text-muted); font-size:15px; }
+    .modal-x:hover { background:var(--bg-subtle); color:var(--text-primary); }
+    .modal-body { padding:15px 20px; overflow-y:auto; }
+    .modal-foot { display:flex; align-items:center; gap:10px; padding:13px 20px; border-top:1px solid var(--border-inner); background:var(--bg-subtle); }
+    .erid-input { width:100%; height:32px; padding:0 10px; border-radius:12px; border:1px solid var(--border-card); background:var(--bg-card); font-family:'JetBrains Mono',monospace; font-size:11.5px; outline:none; transition:border var(--dur-fast); }
+    .erid-input:focus { border-color:var(--attn); box-shadow:0 0 0 3px var(--attn-tint); }
+    .erid-input.bad { border-color:var(--bad); box-shadow:0 0 0 3px var(--bad-tint); }
+    .field-err { font-size:10.5px; color:var(--bad-fg); font-weight:600; margin-top:3px; }
+    .modal-note { display:flex; gap:9px; padding:10px 13px; border-radius:10px; background:var(--attn-tint); border:1px solid var(--attn-border); font-size:11.5px; color:var(--attn-fg); margin-bottom:13px; line-height:1.45; }
+
+    .toast { position:fixed; right:24px; bottom:24px; z-index:20000; display:flex; align-items:center; gap:10px; max-width:460px;
+      padding:13px 17px; border-radius:12px; background:var(--hot); color:var(--hot-fg); box-shadow:var(--shadow-modal);
+      font-size:12.5px; font-weight:600; animation:t-in var(--dur-base) var(--ease-out); }
+    @keyframes t-in { from { opacity:0; transform:translateY(10px) } to { opacity:1; transform:none } }
+    .toast .mono { font-size:11.5px; color:var(--hot-fg); opacity:.72; }
+
+    .asm5 { display:grid; grid-template-columns:minmax(0,1fr) 400px; gap:14px; align-items:start; margin-top:14px; }
+    .hist-list { max-height:470px; overflow-y:auto; display:flex; flex-direction:column; padding-top:4px; }
+    .hist-row { display:flex; gap:10px; padding:8px 0; border-bottom:1px dashed var(--border-row); }
+    .hist-row:last-child { border-bottom:0; }
+    .hist-time { flex:none; width:92px; font-size:10px; color:var(--text-faint); padding-top:2px; }
+    .hist-tx { min-width:0; }
+    .hist-text { font-size:12px; font-weight:600; line-height:1.4; }
+    .hist-who { font-family:'JetBrains Mono',monospace; font-size:9.5px; color:var(--text-faint); margin-top:2px; }
+    .wiz-bar { margin-top:9px; height:4px; border-radius:99px; background:var(--bg-subtle); overflow:hidden; }
+    .wiz-bar i { display:block; height:100%; background:var(--attn); border-radius:99px; transition:width .3s var(--ease-out); }
+    .chip-signal { background:var(--bg-card); color:var(--signal-text); border-color:var(--signal-border); }
+    .seg-sm button { height:24px; padding:0 10px; font-size:11px; }
+    .divider-v { width:1px; align-self:stretch; background:var(--border-inner); }
+    .muted { color:var(--text-muted); } .faint { color:var(--text-faint); }
+    .hidden { display:none !important; }
+
+    @media (max-width:2100px) {
+      .err-card { grid-template-columns:minmax(340px,1fr) minmax(0,1.3fr) 210px; }
+      .kpi-val { font-size:18px; }
+      .asm { grid-template-columns:390px minmax(0,1fr); }
+      .asm5 { grid-template-columns:minmax(0,1fr) 340px; }
+    }
+  </style>
+  <script>try{if(window.self!==window.top) document.documentElement.classList.add('in-crm')}catch(e){}</script>
+  <style>
+    /* ── Шаг 1: липкая шапка с поиском и заголовками колонок ── */
+html.in-crm .step1-panel > .panel-head { position: sticky; top: 0; z-index: 9; background: var(--page-bg) fixed;
+  padding: 8px 28px; margin: -8px -28px 4px; box-shadow: 0 1px 0 var(--border-inner); }
+html.in-crm .step1-panel .tbl-wrap { overflow: visible; }
+html.in-crm .step1-panel table.big th { top: var(--st1-head-h, 52px); z-index: 5; }
+/* Встроено в CRM: общая шапка сайта (Navbar) уже сверху — здесь только компактная служебная строка */
+    html.in-crm .top{display:none}
+    html.in-crm .top-logo, html.in-crm .top-ord{display:none}
+    html.in-crm .top-ord + .sep{display:none}
+    html.in-crm .top-crumb{font-size:11.5px}
+    html.in-crm .hero{display:none}
+    html.in-crm, html.in-crm body{background:transparent !important}
+  </style>
+</head>
+<body>
+  <header class="top">
+    <div class="top-logo">S</div>
+    <div class="top-crumb">
+      <span class="top-ord">SIMB-AD · ERP</span>
+      <span class="sep">/</span><a href="/accounts/ord" target="_top" title="Вернуться в ОРД" style="color:inherit;text-decoration:none">ОРД</a>
+      <span class="sep">/</span><b>Подача актов и статистики</b>
+    </div>
+    <div class="top-right">
+      <div class="seg" id="monthSeg"></div>
+      <div class="divider-v" style="height:24px"></div>
+      <button class="btn btn-ghost btn-sm" id="resetDemo" title="Вернуть отчёт в исходное состояние">Сбросить</button>
+    </div>
+  </header>
+
+  <main class="page">
+    <section class="hero">
+      <div>
+        <h1>Подача актов и статистики в ОРД</h1>
+        <div class="hero-sub">Один УПД — один акт услуг (<span class="mono">type: Invoice</span>); статистика — только по РК не из списка «только акт». МедиаСкаут <span class="mono">v3.1</span>.</div>
+      </div>
+      <div class="hero-right">
+        <div class="hero-month" id="heroMonth"></div>
+      </div>
+    </section>
+
+    <section class="kpi-strip" id="kpiStrip"></section>
+
+    <nav class="steps" id="stepsNav"></nav>
+
+    <div id="panelHost"></div>
+  </main>
+
+  <div id="modalRoot"></div>
+  <div id="toastRoot"></div>
+
+  <script>
+  'use strict';
+  /* ═══ Данные: реальный прод-отчёт ОРД (снимок 18.12.2026) ═══ */
+
+  const fmtMoney = (v) => new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(v);
+  const fmtInt = (v) => new Intl.NumberFormat('ru-RU').format(v);
+  const fmtDate = (iso) => { const [y,m,d]=iso.split('-'); return `${d}.${m}.${y}`; };
+
+  const CHECKS = [
+    { n:1, name:'У каждого УПД одна дата и один бюджет', det:'42/42 УПД без расхождений' },
+    { n:2, name:'«Бюджет УПД с НДС» = сумме сделок в УПД', det:'сходится по всем УПД до копейки' },
+    { n:3, name:'Сумма на площадку = сумме сделки по каждой РК', det:'828/828 строк сверены' },
+    { n:4, name:'Одна РК — в одном УПД за месяц', det:'47/47 РК' },
+    { n:5, name:'Для РК со статистикой: сайт, ЕРИД и показы > 0', det:'' },
+    { n:6, name:'Приоритезация: ЕРИД обязателен, «только акт» запрещён', det:'' },
+    { n:7, name:'Дата УПД внутри отчётного месяца', det:'42/42 УПД' },
+  ];
+
+  const DATA = {};;
+
+  </script>
+
+  <script>
+  'use strict';
+
+  /* ═══ Состояние экрана ═══ */
+  const initState = () => ({
+    step: 1,
+    fixed: {},            // code -> [erid,...] по строкам без ЕРИД
+    manualOnlyAct: [],    // коды, отмеченные «только акт» вручную
+    autoRemoved: [],      // авто-РК, с которых сняли «только акт»
+    listConfirmedAt: null,
+    built: false,
+    sendState: 'idle',    // idle | sending | done
+    statuses: {},         // updNo -> none|draft|reg|active|err
+    actIds: {},           // updNo -> INV-...
+    demoErrUpd: null,
+    selUpd: null,
+    probOnly: false,
+    statusFilter: 'all',
+    history: [],
+    seeded: false,
+    clockMin: 35,
+    q: '',                // поиск по строкам отчёта (шаг 1)
+  });
+  const ST = {};        // заполняется по мере загрузки месяцев (ORD_ACTS.loadMonth)
+  let MONTH = null;
+  const S = () => ST[MONTH];
+  const D = () => DATA[MONTH];
+
+  const $ = (sel, el) => (el || document).querySelector(sel);
+  const $$ = (sel, el) => [...(el || document).querySelectorAll(sel)];
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+  /* ── вычисление проблем и проверок ── */
+  function problems() {
+    return D().problems.filter(p => !S().fixed[p.code] && !S().manualOnlyAct.includes(p.code));
+  }
+  function checksState() {
+    const probs = problems();
+    return CHECKS.map(c => {
+      let fail = false, det = c.det;
+      if (c.n === 5 && probs.length) {
+        fail = true;
+        det = probs.map(p => `${p.code} · ${p.rows.filter(r=>!r.erid).length} стр.`).join(', ');
+      }
+      if (c.n === 6 && probs.some(p => p.prio)) {
+        fail = true;
+        const p = probs.find(p => p.prio);
+        det = `${p.code} · Приоритезация без ЕРИД — «только акт» запрещён`;
+      }
+      return { ...c, fail, det };
+    });
+  }
+  const failsCount = () => checksState().filter(c => c.fail).length;
+  const canConfirm = () => problems().length === 0;
+  const canBuild = () => canConfirm() && !!S().listConfirmedAt;
+  const onlyActList = () => {
+    const auto = D().autoOnlyAct.filter(r => !S().autoRemoved.includes(r.code)).map(r => ({ ...r, kind: r.rule }));
+    const manual = D().problems.filter(p => S().manualOnlyAct.includes(p.code))
+      .map(p => ({ code: p.code, title: p.title, rule: 'вручную', sum: p.rows.reduce((a,r)=>a+r.amount,0), upd: p.rows[0].upd, manual:true }));
+    return [...auto, ...manual];
+  }
+  function invalidate(hard) {
+    S().listConfirmedAt = null;
+    S().built = false; S().sendState = 'idle';
+    S().statuses = {}; S().actIds = {}; S().demoErrUpd = null;
+    if (hard) toast('Изменения сбросили подтверждение списка и черновики', 'подтвердите список заново');
+  }
+
+  /* ── шапка ── */
+  function renderTop() {
+    $('#monthSeg').innerHTML = [['2026-10','Октябрь 2026'],['2026-11','Ноябрь 2026']]
+      .map(([m,l]) => `<button class="${m===MONTH?'on':''}" data-m="${m}">${l}</button>`).join('');
+    $('#heroMonth').textContent = `${D().label} · ${D().kpi.upd} УПД · ${D().kpi.rk} РК · снимок от 18.12.2026`;
+  }
+
+  /* ── KPI ── */
+  function renderKpi() {
+    const k = D().kpi, st = S();
+    const probN = problems().length;
+    const oa = onlyActList().length;
+    const built = Object.values(st.statuses).filter(s => s === 'draft' || s === 'reg' || s === 'active' || s === 'err').length;
+    const items = [
+      { cap:'УПД в отчёте', val:k.upd, sub:`${D().label}` },
+      { cap:'РК (сделок)', val:k.rk, sub:`в т.ч. прямой РД · ${k.direct}` },
+      { cap:'Бюджет УПД с НДС', val:fmtMoney(k.budget)+' ₽', money:true, sub:`НДС 22% · ${fmtMoney(k.budget/1.22)} без НДС` },
+      { cap:'Только акт', val:oa+' / '+k.rk, sub:'без статистики · список подтверждается каждый сбор' },
+      { cap:'Собрано актов', val:built+' / '+k.upd, sub: st.built ? 'черновики готовы к отправке' : (probN ? 'ожидает исправлений' : 'ожидает подтверждения'), cls: probN ? 'bad' : '' },
+      { cap:'Показы за месяц', val:fmtInt(k.shows), sub:'по строкам со статистикой' },
+    ];
+    $('#kpiStrip').innerHTML = items.map(i => `
+      <div class="kpi">
+        <div class="kpi-cap">${i.cap}</div>
+        <div class="kpi-val ${i.money?'money':''} ${i.cls||''}">${i.val}</div>
+        <div class="kpi-sub">${i.sub}</div>
+      </div>`).join('');
+  }
+
+  /* ── шаги ── */
+  const STEPS = [
+    { n:1, name:'Отчёт ОРД' },
+    { n:2, name:'Только акт' },
+    { n:3, name:'Проверки и договоры' },
+    { n:4, name:'Сборка по УПД' },
+    { n:5, name:'Отправка в ОРД' },
+  ];
+  function renderSteps() {
+    const st = S(), fc = failsCount(), probN = problems().length;
+    $('#stepsNav').innerHTML = STEPS.map(s => {
+      let cls = '', stat = '';
+      if (s.n === 1) { cls = probN ? 'warn' : 'done'; stat = probN ? `${probN} РК с замечаниями` : 'строки сверены'; }
+      if (s.n === 2) {
+        if (st.listConfirmedAt && canConfirm()) { cls = 'done'; stat = 'подтверждён · ' + st.listConfirmedAt; }
+        else if (!canConfirm()) { cls = 'blocked'; stat = 'есть нерешённые РК'; }
+        else { cls = 'warn'; stat = 'ждёт подтверждения'; }
+      }
+      if (s.n === 3) { cls = fc ? 'blocked' : 'done'; stat = fc ? `${7-fc}/7 · сбор остановлен` : '7/7 · договоры сверены'; }
+      if (s.n === 4) {
+        if (!canBuild()) { cls = 'locked'; stat = 'после проверок и списка'; }
+        else if (st.built) { cls = 'done'; stat = `${Object.keys(st.statuses).length} черновиков`; }
+        else { cls = 'warn'; stat = 'готово к сборке'; }
+      }
+      if (s.n === 5) {
+        if (!st.built) { cls = 'locked'; stat = 'после сборки'; }
+        else if (st.sendState === 'done') { cls = 'done'; stat = 'акты активны в ОРД'; }
+        else { cls = 'warn'; stat = 'черновики ждут отправки'; }
+      }
+      if (s.n === st.step) cls += ' cur';
+      return `<button class="step ${cls}" data-step="${s.n}" ${cls.split(/\s+/).includes('locked')?'disabled':''}>
+        <span class="step-num">${s.n}</span>
+        <span class="step-tx"><span class="step-name">${s.name}</span><br><span class="step-st">${stat}</span></span>
+      </button>`;
+    }).join('');
+  }
+
+  /* ── баннер статуса ── */
+  function bannerHTML(compact) {
+    const probs = problems(), st = S();
+    if (probs.length) {
+      const chips = probs.map(p => `<span class="chip chip-bad"><span class="mono">${p.code}</span> · ${p.rows.filter(r=>!r.erid).length} стр.${p.prio?' · Приоритезация':''}</span>`).join('');
+      const eridRows = probs.reduce((a,p) => a + p.rows.filter(r=>!r.erid && r.shows>0).length, 0);
+      return `<div class="banner b-bad">
+        <div class="banner-ico">!</div>
+        <div class="banner-tx">
+          <div class="banner-title">Сбор остановлен · ${probs.length} РК требуют внимания</div>
+          <div class="banner-desc">Реклама без ЕРИД не уйдёт в ОРД: довнесите токены в CRM и перепроверьте список «только акт» — после правок сбор станет доступен автоматически.</div>
+          <div class="banner-chips">${chips}</div>
+        </div>
+        <div class="banner-acts">
+          <button class="btn btn-hot" data-act="erid-all">Исправить все · ${probs.length} РК</button>
+          <button class="btn btn-ghost" data-act="goto-report">Показать в отчёте <span class="arr">→</span></button>
+        </div>
+      </div>`;
+    }
+    if (!st.listConfirmedAt) {
+      return `<div class="banner b-attn">
+        <div class="banner-ico">✓</div>
+        <div class="banner-tx">
+          <div class="banner-title">Проверки пройдены · 7/7</div>
+          <div class="banner-desc">Осталось подтвердить список «только акт» на шаге 2 — без подтверждения сборка заблокирована. Список пересобирается перед каждым сбором.</div>
+        </div>
+        <div class="banner-acts"><button class="btn btn-hot" data-act="goto-step2">Подтвердить список <span class="arr">→</span></button></div>
+      </div>`;
+    }
+    if (!st.built) {
+      return `<div class="banner b-ok">
+        <div class="banner-ico">✓</div>
+        <div class="banner-tx">
+          <div class="banner-title">Готово к сборке · ${D().kpi.upd} УПД → ${D().kpi.upd} актов</div>
+          <div class="banner-desc">Проверки 7/7, договоры и связки сверены, список «только акт» подтверждён ${st.listConfirmedAt}.</div>
+        </div>
+        <div class="banner-acts"><button class="btn btn-hot" data-act="goto-step4">Собрать акты <span class="arr">→</span></button></div>
+      </div>`;
+    }
+    return '';
+  }
+
+  /* ── карточка ошибки ── */
+  function errCardHTML(p) {
+    const noEridRows = p.rows.filter(r => !r.erid);
+    const sumAll = p.rows.reduce((a,r) => a + r.amount, 0);
+    const rowsHTML = p.rows.map(r => `
+      <tr>
+        <td class="mono">${esc(r.domain)}</td>
+        <td class="mono r">${fmtInt(r.shows)}</td>
+        <td class="mono r"><span class="sum">${fmtMoney(r.amount)}</span></td>
+        <td>${r.erid ? (r.multi ? `<span class="erid-multi">несколько ЕРИД</span>` : `<span class="erid-ok">ЕРИД есть</span>`) : `<span class="erid-none">— нет ЕРИД</span>`}</td>
+      </tr>`).join('');
+    const canErid = noEridRows.some(r => r.shows > 0);
+    return `<div class="err-card" data-code="${p.code}">
+      <div class="err-info">
+        <div class="err-code-row">
+          <span class="err-code mono">${p.code}</span>
+          <span class="chip ${p.prio ? 'chip-attn' : 'chip-neutral'}">${esc(p.product)}</span>
+          ${p.direct ? '<span class="chip chip-neutral">прямой РД</span>' : ''}
+        </div>
+        <div class="err-title">${esc(p.title)}</div>
+        <div class="err-meta">
+          <span class="chip chip-neutral">${esc(p.advertiser)}</span>
+          <span class="chip chip-neutral">УПД <span class="mono">${p.rows[0].upd}</span></span>
+          <span class="chip chip-neutral"><span class="mono">${fmtMoney(sumAll)} ₽</span></span>
+        </div>
+        <div class="err-fails">
+          ${p.fails.map(f => `<div class="err-fail"><span class="n">проверка ${f.n}</span><span>${esc(f.t)}</span></div>`).join('')}
+        </div>
+        <div class="err-contract">
+          <div>доходный договор <span class="mono">${esc(p.contract.num)}</span> · ${esc(p.contract.cp)}</div>
+          <div class="mono">${esc(p.contract.id)}</div>
+          ${p.contract.initial ? `<div>изначальный <span class="mono">${esc(p.contract.initial)}</span> · связка ✓</div>` : '<div>прямой рекламодатель · изначальный = доходный</div>'}
+        </div>
+      </div>
+      <div class="err-rows">
+        <div class="err-rows-cap"><span>Строки отчёта · ${p.rows.length}</span><span class="mono">${p.rows[0].upd ? 'УПД '+p.rows.map(r=>r.upd).filter((v,i,a)=>a.indexOf(v)===i).join(', ') : ''} · ${fmtDate(p.rows[0].date)}</span></div>
+        <table class="grid">
+          <thead><tr><th>Площадка</th><th class="r">Показы</th><th class="r">Сумма, ₽</th><th>ЕРИД</th></tr></thead>
+          <tbody>${rowsHTML}</tbody>
+        </table>
+      </div>
+      <div class="err-acts">
+        ${canErid ? `<button class="btn btn-hot" data-act="erid" data-code="${p.code}">Довнести ЕРИД (${noEridRows.length})</button>` : ''}
+        ${p.prio
+          ? '<div class="err-acts-note">Для Приоритезации «только акт» запрещён — нужен ЕРИД на каждой строке.</div>'
+          : p.wasAuto
+            ? `<button class="btn btn-ghost" data-act="back-auto" data-code="${p.code}">Вернуть «только акт»</button>`
+            : `<button class="btn btn-ghost" data-act="only-act" data-code="${p.code}">Отметить «только акт»</button>`}
+        <div class="spacer"></div>
+        <a class="link" href="/sales/deals/${encodeURIComponent(p.code)}#sec-ord" target="_top" title="Открыть сделку → блок ОРД и ЕРИД">Открыть сделку ↗</a>
+      </div>
+    </div>`;
+  }
+
+  /* ── шаг 3: проверки и договоры ── */
+  function renderStep3(host) {
+    const probs = problems(), checks = checksState(), c = D().contracts;
+    const failN = checks.filter(x => x.fail).length;
+    host.innerHTML = `
+      <section class="panel">
+        <div class="panel-head">
+          <div class="panel-title">Шаг 3 · Проверка отчёта и договоры</div>
+          <div class="panel-note">7 проверок из ТЗ · договоры, ИНН и связки initial ↔ final</div>
+          <div class="panel-actions">
+            
+          </div>
+        </div>
+        ${bannerHTML()}
+        ${probs.length ? `<div class="err-list">${probs.map(errCardHTML).join('')}</div>` : ''}
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">Проверки отчёта</div></div>
+              <div class="right"><span class="chip ${failN ? 'chip-bad' : 'chip-money'}">${7 - failN} / 7</span></div>
+            </div>
+            <div class="card-body">
+              <div class="checks">
+                ${checks.map(ch => `
+                  <div class="check ${ch.fail ? 'fail' : 'ok'}">
+                    <span class="check-ico">${ch.fail ? '✕' : '✓'}</span>
+                    <div class="check-tx">
+                      <div class="check-name">${ch.n}. ${esc(ch.name)}</div>
+                      <div class="check-det">${ch.fail ? esc(ch.det) : esc(ch.det || 'ок')}</div>
+                    </div>
+                  </div>`).join('')}
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div class="card-title">Договоры по РК</div>
+              <div class="right"><span class="chip chip-money">сверено</span></div>
+            </div>
+            <div class="card-body">
+              <div class="cstats">
+                <div class="cst"><div class="cst-top"><span class="cst-num">${c.final[0]}</span><span class="cst-ok">✓</span></div><div class="cst-name">Доходный договор</div><div class="cst-sub">${c.final[1]} · ord_final через contracts</div></div>
+                <div class="cst"><div class="cst-top"><span class="cst-num">${c.initial[0]}</span><span class="cst-ok">✓</span></div><div class="cst-name">Изначальный договор</div><div class="cst-sub">${c.initial[1]} · у прямых = доходный</div></div>
+                <div class="cst"><div class="cst-top"><span class="cst-num">${c.links.split(' ')[0]}</span><span class="cst-ok">✓</span></div><div class="cst-name">Связка initial ↔ final</div><div class="cst-sub">расхождений · ord_initial_final_links</div></div>
+                <div class="cst"><div class="cst-top"><span class="cst-num">${c.inn.split(' ')[0]}</span><span class="cst-ok">✓</span></div><div class="cst-name">Пропуски ИНН</div><div class="cst-sub">рекламодатель и агентство заполнены</div></div>
+              </div>
+              <div class="cst-foot">Прямой рекламодатель — <b class="mono">${c.direct} РК</b> · изначальный договор у них равен доходному</div>
+            </div>
+          </div>
+        </div>
+        <div class="card" style="margin-top:14px">
+          <div class="card-head"><div class="card-title">Договоры и связки</div>
+            <div class="right"><span class="chip chip-neutral">показаны ${D().contractsTable.length} из ${D().kpi.rk}</span></div>
+          </div>
+          <div class="tbl-wrap">
+            <table class="big">
+              <thead><tr><th>ID РК</th><th>№ доходного</th><th>ID доходного</th><th>Контрагент</th><th>ИНН рекламодателя</th><th>ИНН агентства</th><th>Изначальный</th><th>Связка</th></tr></thead>
+              <tbody>
+                ${D().contractsTable.map(r => `
+                  <tr>
+                    <td class="mono" style="font-weight:700">${r.code}</td>
+                    <td class="mono">${esc(r.fnum)}</td>
+                    <td class="mono faint">${esc(r.fid)}</td>
+                    <td>${esc(r.cp)}</td>
+                    <td class="mono">${r.innA}</td>
+                    <td class="mono">${r.innC}</td>
+                    <td>${r.inum ? `<span class="mono">${esc(r.inum)}</span>` : '<span class="faint">прямой РД</span>'}</td>
+                    <td><span class="pill-link">✓ связан</span></td>
+                  </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>`;
+  }
+
+  /* ── шаг 1: отчёт ── */
+  function syncSt1HeadHeight() {
+    const st1 = document.querySelector('.step1-panel');
+    const h = st1 && st1.querySelector(':scope > .panel-head');
+    if (st1 && h) st1.style.setProperty('--st1-head-h', `${Math.ceil(h.getBoundingClientRect().height)}px`);
+  }
+  function renderStep1(host) {
+    const allRows = D().reportSample;
+    const contractsByCode = new Map(D().contractsTable.map(c => [c.code, c]));
+    const q = (S().q || '').trim().toLowerCase();
+    const rows = q
+      ? allRows.filter(r => {
+          const c = contractsByCode.get(r.code) || {};
+          return [r.code, r.master, r.upd, r.date, r.domain, r.erid, r.note, c.inum, c.fnum, c.cp, c.icontractor, c.iadvertiser].join(' ').toLowerCase().includes(q);
+        })
+      : allRows;
+    const probRows = allRows.filter(r => r.prob);
+    host.innerHTML = `
+      <section class="panel step1-panel">
+        <div class="panel-head">
+          <div class="panel-title">Шаг 1 · Отчёт ОРД</div>
+          <div class="panel-note">${D().label} · ${fmtInt(D().kpi.rowsTotal)} строк · текущие 13 колонок + 14 новых из ТЗ</div>
+          <div class="panel-actions">
+            <div class="seg" data-role="modes">
+              <button class="on">Новые 14</button><button>Все 27</button><button>Текущие 13</button>
+            </div>
+            <div class="search"><span style="color:var(--text-faint)">⌕</span><input data-role="report-search" aria-label="Поиск по отчёту" value="${esc(S().q || '')}" placeholder="РК, домен, УПД, ЕРИД…"><span class="k">Ctrl K</span></div>
+            <button class="btn btn-ghost btn-sm" data-act="prob-filter">${S().probOnly ? '✓ ' : ''}Проблемные (${probRows.length})</button>
+            <button class="btn btn-ghost btn-sm">CSV ⇩</button>
+          </div>
+        </div>
+        ${bannerHTML(true)}
+        ${deltaHTML()}
+        <div class="card" style="margin-top:14px">
+          <div class="tbl-wrap">
+            <table class="big tbl-fix">
+              <colgroup><col style="width:96px"><col style="width:76px"><col style="width:54px"><col style="width:94px"><col style="width:140px"><col style="width:168px"><col style="width:156px"><col style="width:160px"><col style="width:86px"><col style="width:60px"><col style="width:174px"><col style="width:150px"><col style="width:124px"></colgroup>
+              <thead><tr><th>ID РК</th><th>Мастер</th><th>УПД</th><th>Дата УПД</th><th class="r">Бюджет УПД с НДС</th><th>Изначальный договор</th><th>Доходный договор</th><th>Сайт</th><th class="r">Показы</th><th class="r">Клики</th><th>ЕРИД</th><th class="r">Сумма на площадку</th><th>Пометка</th></tr></thead>
+              <tbody>
+                ${!rows.filter(r => !S().probOnly || r.prob).length ? '<tr><td colspan="13" style="padding:28px 10px;text-align:center;color:var(--text-muted)">Ничего не найдено — измените запрос или сбросьте фильтр «Проблемные».</td></tr>' : ''}
+                ${rows.filter(r => !S().probOnly || r.prob).map(r => {
+                  const fixed = r.prob === 'erid' && S().fixed[r.code];
+                  const cls = r.prob && !fixed ? (r.prob === 'multi' ? 'warnr' : 'prob') : '';
+                  const ct = contractsByCode.get(r.code) || {};
+                  const iName = ct.icontractor || (ct.direct ? ct.cp : ct.iadvertiser) || '';
+                  const fName = ct.cp || '';
+                  return `<tr class="${cls}">
+                    <td class="mono" style="font-weight:700">${r.code}</td>
+                    <td class="mono faint">${r.master}</td>
+                    <td class="mono">${r.upd}</td>
+                    <td class="mono">${fmtDate(r.date)}</td>
+                    <td class="mono r">${fmtMoney(r.gross)}</td>
+                    <td class="mono" title="${(ct.inum ? 'номер: ' + esc(ct.inum) : 'прямой рекламодатель') + (iName ? ' · юрлицо: ' + esc(iName) : '') + (ct.iadvertiser && ct.iadvertiser !== iName ? ' · рекламодатель: ' + esc(ct.iadvertiser) : '')}">
+                      <div style="font-weight:600">${ct.inum ? esc(ct.inum) : '<span class="faint">прямой РД</span>'}</div>
+                      ${iName ? `<div style="font-family:Manrope,system-ui,sans-serif;font-size:10.5px;line-height:1.35;color:var(--text-muted);white-space:normal;overflow-wrap:anywhere">${esc(iName)}</div>` : ''}
+                    </td>
+                    <td class="mono" title="${(ct.fnum ? esc(ct.fnum) : '') + (fName ? ' · ' + esc(fName) : '')}">
+                      <div>${ct.fnum ? esc(ct.fnum) : '<span class="faint">—</span>'}</div>
+                      ${fName ? `<div style="font-family:Manrope,system-ui,sans-serif;font-size:10.5px;line-height:1.35;color:var(--text-muted);white-space:normal;overflow-wrap:anywhere">${esc(fName)}</div>` : ''}
+                    </td>
+                    <td>${esc(r.domain)}</td>
+                    <td class="mono r">${fmtInt(r.shows)}</td>
+                    <td class="mono r">${fmtInt(r.clicks)}</td>
+                    <td>${r.erid
+                      ? (r.prob === 'multi' ? `<span class="erid-multi mono">${esc(r.erid)}</span>` : `<span class="mono">${esc(r.erid)}</span>`)
+                      : fixed
+                        ? `<span class="erid-ok mono">${esc(S().fixed[r.code][allRows.filter(x=>x.code===r.code && !x.erid).indexOf(r)] || '—')}</span>`
+                        : r.prob === 'erid'
+                          ? `<button class="tag-prob" data-act="erid" data-code="${r.code}">нет ЕРИД ＋</button>`
+                          : '<span class="faint">—</span>'}</td>
+                    <td class="mono r" style="font-weight:700">${fmtMoney(r.amount)}</td>
+                    <td>${r.note ? `<span class="chip ${fixed ? 'chip-money' : (r.prob === 'multi' ? 'chip-attn' : 'chip-bad')}" title="${esc(r.note)}">${fixed ? 'ЕРИД довнесён · прототип' : esc(r.note)}</span>` : ''}</td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+          <div class="tbl-note"><span>Расчёт по базе: показаны ${rows.filter(r => !S().probOnly || r.prob).length} строк из ${fmtInt(D().kpi.rowsTotal)}${q ? ` · поиск: «${esc(S().q.trim())}»` : ''}.</span><span>Проблемные строки подсвечены; бейдж «нет ЕРИД ＋» открывает довнесение.</span></div>
+        </div>
+      </section>`;
+    syncSt1HeadHeight();
+    requestAnimationFrame(syncSt1HeadHeight);
+  }
+
+  /* ── шаг 2: только акт ── */
+  function renderStep2(host) {
+    const list = onlyActList(), st = S();
+    const cand = problems().filter(p => !p.prio), prio = problems().filter(p => p.prio);
+    const sum = list.reduce((a,r) => a + r.sum, 0);
+    const confirmed = st.listConfirmedAt && canConfirm();
+    host.innerHTML = `
+      <section class="panel">
+        <div class="panel-head">
+          <div class="panel-title">Шаг 2 · РК «только акт»</div>
+          <div class="panel-note">подаются актом без статистики · список подтверждается перед каждым сбором</div>
+          <div class="panel-actions">
+            
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-body" style="display:flex;flex-direction:column;gap:10px">
+            <div class="card-cap">Авто-правила</div>
+            <div class="rules">
+              <span class="chip chip-neutral">Альфарм-Таргет — всегда</span>
+              <span class="chip chip-neutral">OLV</span>
+              <span class="chip chip-neutral">нет факта за месяц</span>
+              <span class="chip chip-neutral">нет сайта и ЕРИД</span>
+              <span class="chip chip-attn">«нет ЕРИД» — только подсветка, решает менеджер</span>
+              <span class="chip chip-bad">Приоритезация без ЕРИД — «только акт» запрещён</span>
+            </div>
+          </div>
+        </div>
+        ${bannerHTML(true)}
+        ${(cand.length || prio.length) ? `<div class="card" style="margin-top:14px"><div class="card-body">
+          <div class="card-cap">Требуют решения</div>
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+            ${cand.map(p => `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <span style="font-size:12.5px;line-height:1.45"><b class="mono">${p.code}</b> · ${esc(p.title)} — нет ЕРИД. Можно оформить «только акт»: статистика по РК не подаётся.</span>
+              <button type="button" class="btn btn-ghost btn-sm" data-act="only-act" data-code="${p.code}" style="margin-left:auto">Отметить «только акт»</button>
+            </div>`).join('')}
+            ${prio.map(p => `<div style="font-size:12.5px;line-height:1.45"><b class="mono">${p.code}</b> · ${esc(p.title)} — Приоритезация: «только акт» запрещён, нужен ЕРИД на шаге 3.</div>`).join('')}
+          </div>
+        </div></div>` : ''}
+        <div class="card" style="margin-top:14px">
+          <div class="card-head"><div class="card-title">Список · ${list.length} РК</div>
+            <div class="right"><span class="chip chip-neutral mono">${fmtMoney(sum)} ₽</span></div>
+          </div>
+          <div class="tbl-wrap">
+            <table class="big tbl-fix">
+              <colgroup><col style="width:56px"><col style="width:110px"><col><col style="width:250px"><col style="width:80px"><col style="width:170px"><col style="width:110px"></colgroup>
+              <thead><tr><th></th><th>ID РК</th><th>Название РК</th><th>Основание</th><th>УПД</th><th class="r">Сумма, ₽</th><th></th></tr></thead>
+              <tbody>
+                ${list.map(r => {
+                  const interactive = r.manual;
+                  return `<tr>
+                    <td><button class="sw on" data-act="toggle-auto" data-code="${r.code}" ${interactive ? '' : 'disabled title="авто-правило"'} aria-label="переключить"></button></td>
+                    <td class="mono" style="font-weight:700">${r.code}</td>
+                    <td>${esc(r.title)}</td>
+                    <td><span class="chip ${r.manual ? 'chip-attn' : 'chip-neutral'}">${esc(r.rule)}</span></td>
+                    <td class="mono">${r.upd}</td>
+                    <td class="mono r" style="font-weight:700">${fmtMoney(r.sum)}</td>
+                    <td><a class="link" href="/sales/deals/${encodeURIComponent(r.code)}#sec-ord" target="_top" title="Открыть сделку → блок ОРД и ЕРИД">в сделку ↗</a></td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="confirm-bar">
+          <div class="confirm-info">В списке <b>${list.length} РК</b> на <b class="mono">${fmtMoney(sum)} ₽</b> — они уйдут в акты без листа статистики.</div>
+          <div style="margin-left:auto;display:flex;align-items:center;gap:10px">
+            ${confirmed ? `<span class="chip chip-money">✓ Подтверждено ${st.listConfirmedAt} · Денис</span>` : ''}
+            <button class="btn btn-hot" data-act="confirm" ${canConfirm() && !confirmed ? '' : 'disabled'}>Подтвердить список</button>
+          </div>
+        </div>
+        ${!canConfirm() ? '<div class="faint" style="margin-top:8px;font-size:11.5px">Подтверждение недоступно, пока есть нерешённые РК на шаге 3.</div>' : ''}
+      </section>`;
+  }
+
+  /* ── шаг 4: сборка по УПД ── */
+  const DOMAINS_POOL = ['maksavit.ru','eapteka.ru','zdesapteka.ru','apteka.ru','farmakopeika.ru','gorapteka.ru'];
+  function updDetail(u) {
+    // реальные детали для известных УПД, остальное — правдоподобный образец
+    const probs = D().problems;
+    const prob = probs.find(p => p.rows.some(r => r.upd === u.no));
+    const ct = D().contractsTable.find(c => u.deals.includes(c.code)) || D().contractsTable[0];
+    const month = MONTH, [y, m] = month.split('-');
+    const lastDay = m === '11' ? '30' : '31';
+    const direct = ct.direct || u.deals.includes('QGNY4M');
+    let statRows;
+    if (prob) {
+      statRows = prob.rows.filter(r => r.shows > 0).map(r => ({
+        erid: r.erid || (S().fixed[p.code] ? (S().fixed[p.code][prob.rows.filter(x=>!x.erid).indexOf(r)] || '—') : '—'),
+        domain: r.domain, type: 'web', shows: r.shows, amount: r.amount,
+      }));
+    } else if (u.onlyAct) {
+      statRows = [];
+    } else {
+      const half = u.shows / 2, halfSum = u.sum / 2;
+      statRows = DOMAINS_POOL.slice(0, 2).map((dm, i) => ({
+        erid: ['2SDnjdkV68t','2SDnjgtR44x'][i], domain: dm, type: 'web',
+        shows: Math.round(i ? u.shows - half : half), amount: i ? u.sum - halfSum : halfSum,
+      }));
+    }
+    return {
+      fid: ct.fid, fnum: ct.fnum, cp: ct.cp,
+      roleClient: direct ? 'Rd' : 'Ra',
+      period: `01.${m}.${y} — ${lastDay}.${m}.${y}`,
+      actDate: u.date, vat: '22%',
+      alloc: u.deals.map((code, i) => {
+        const c2 = D().contractsTable.find(c => c.code === code) || ct;
+        const part = u.deals.length > 1 ? u.sum / u.deals.length : u.sum;
+        return { code, inum: c2.inum || c2.fnum, iid: c2.iid || c2.fid, sum: part };
+      }),
+      statRows,
+      onlyAct: u.onlyAct && !statRows.length,
+    };
+  }
+
+  function renderStep4(host) {
+    const st = S();
+    if (!canBuild()) {
+      host.innerHTML = `
+        <section class="panel">
+          <div class="panel-head"><div class="panel-title">Шаг 4 · Сборка по УПД</div></div>
+          <div class="banner b-okt">
+            <div class="banner-ico">4</div>
+            <div class="banner-tx">
+              <div class="banner-title">Сборка пока заблокирована</div>
+              <div class="banner-desc">Нужны: проверки 7/7 на шаге 3 и подтверждённый список «только акт» на шаге 2.</div>
+            </div>
+            <div class="banner-acts"><button class="btn btn-hot" data-act="goto-step3">Что исправить <span class="arr">→</span></button></div>
+          </div>
+        </section>`;
+      return;
+    }
+    if (!st.selUpd || !D().upds.find(u => u.no === st.selUpd)) st.selUpd = D().upds[0].no;
+    const u = D().upds.find(x => x.no === st.selUpd);
+    const det = updDetail(u);
+    const statusOf = (no) => st.statuses[no] || (st.built ? 'draft' : 'none');
+    host.innerHTML = `
+      <section class="panel">
+        <div class="panel-head">
+          <div class="panel-title">Шаг 4 · Сборка по УПД</div>
+          <div class="panel-note">один УПД = один акт услуг · атрибуты, разаллокации и статистика по креативам</div>
+          <div class="panel-actions">
+            ${st.built ? '<button class="btn btn-hot" data-act="goto-step5">К отправке <span class="arr">→</span></button>' : ''}
+            <button class="btn ${st.built ? 'btn-ghost' : 'btn-hot'}" data-act="build" ${st.built ? 'disabled' : ''}>${st.built ? '✓ Собрано: ' + Object.keys(st.statuses).length + ' черновиков' : 'Собрать все УПД (' + D().upds.length + ')'}</button>
+          </div>
+        </div>
+        <div class="asm">
+          <div class="card upd-list">
+            <div class="card-head"><div class="card-cap">УПД месяца · ${D().upds.length}</div></div>
+            ${D().upds.map(x => {
+              const s = statusOf(x.no);
+              return `<button class="upd-row ${x.no === st.selUpd ? 'sel' : ''}" data-act="sel-upd" data-no="${x.no}">
+                <span class="upd-no mono">${x.no}</span>
+                <span class="upd-mid">
+                  <span class="upd-deals">${x.deals.map(c => `<span class="mono">${c}</span>`).join(' · ')}</span>
+                  <span class="upd-date">${fmtDate(x.date)} · ${x.rows} стр.${x.onlyAct ? ' · только акт' : ''}</span>
+                </span>
+                <span class="upd-sum mono">${fmtMoney(x.sum)}</span>
+                <span class="st-dot ${s === 'draft' ? 'draft' : s === 'active' ? 'sent' : s === 'err' ? 'err' : ''}"></span>
+              </button>`;
+            }).join('')}
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">Акт по УПД <span class="mono">${u.no}</span></div>
+                <div class="faint" style="font-size:11px;margin-top:2px">черновик payload · МедиаСкаут v3.1 · <span class="mono">POST /webapi/v3.1/invoices</span></div></div>
+              <div class="right"><span class="st-chip ${statusOf(u.no) === 'draft' ? 'st-draft' : statusOf(u.no) === 'active' ? 'st-active' : 'st-none'}">${statusOf(u.no) === 'draft' ? 'Черновик' : statusOf(u.no) === 'active' ? 'Активен' : 'Не отправлен'}</span></div>
+            </div>
+            <div class="card-body">
+              <div class="sec-cap">Атрибуты акта<span class="line"></span></div>
+              <div class="attrs">
+                <div class="attr"><div class="attr-cap">Доходный договор</div><div class="attr-val mono" title="${esc(det.fid)}">${esc(det.fnum)}</div></div>
+                <div class="attr"><div class="attr-cap">ID договора</div><div class="attr-val mono" title="${esc(det.fid)}">${esc(det.fid.slice(0, 14))}…</div></div>
+                <div class="attr"><div class="attr-cap">Роль заказчика</div><div class="attr-val mono">${det.roleClient} ${det.roleClient === 'Rd' ? '· рекламодатель' : '· агентство'}</div></div>
+                <div class="attr"><div class="attr-cap">Роль исполнителя</div><div class="attr-val mono">Ra · агентство</div></div>
+                <div class="attr"><div class="attr-cap">Тип</div><div class="attr-val mono">Invoice</div></div>
+                <div class="attr"><div class="attr-cap">Период услуг</div><div class="attr-val mono">${det.period}</div></div>
+                <div class="attr"><div class="attr-cap">Дата · номер</div><div class="attr-val mono">${fmtDate(det.actDate)} · ${u.no}</div></div>
+                <div class="attr"><div class="attr-cap">Ставка НДС</div><div class="attr-val mono">${det.vat}</div></div>
+              </div>
+              <div class="sec-cap">Разаллокации по изначальным договорам<span class="line"></span></div>
+              <table class="grid">
+                <thead><tr><th>ID РК</th><th>Изначальный договор</th><th>ID договора</th><th class="r">Сумма, ₽</th></tr></thead>
+                <tbody>
+                  ${det.alloc.map(a => `<tr><td class="mono" style="font-weight:700">${a.code}</td><td class="mono">${esc(a.inum)}</td><td class="mono faint">${esc(a.iid)}</td><td class="mono r" style="font-weight:700">${fmtMoney(a.sum)}</td></tr>`).join('')}
+                  <tr><td></td><td></td><td class="faint" style="font-size:11px">итого = бюджет УПД</td><td class="mono r" style="font-weight:800;color:var(--money-fg)">${fmtMoney(u.sum)}</td></tr>
+                </tbody>
+              </table>
+              <div class="sec-cap">Статистика по креативам<span class="line"></span>${det.onlyAct ? '<span class="chip chip-neutral">лист не заполняется — все РК «только акт»</span>' : ''}</div>
+              ${det.onlyAct ? '' : `
+              <table class="grid">
+                <thead><tr><th>ЕРИД</th><th>Площадка</th><th>Тип</th><th class="r">Показы</th><th class="r">Сумма, ₽</th><th class="r">CPM</th></tr></thead>
+                <tbody>
+                  ${det.statRows.map(r2 => `<tr><td class="mono">${esc(r2.erid)}</td><td>${esc(r2.domain)}</td><td class="faint">${r2.type}</td><td class="mono r">${fmtInt(r2.shows)}</td><td class="mono r" style="font-weight:700">${fmtMoney(r2.amount)}</td><td class="mono r faint">${fmtMoney(r2.amount / r2.shows * 1000)}</td></tr>`).join('')}
+                </tbody>
+              </table>`}
+              <div class="sec-cap">Черновик payload<span class="line"></span></div>
+              <div class="payload"><pre>{
+  <span class="k">"type"</span>: <span class="s">"Invoice"</span>,
+  <span class="k">"finalContractId"</span>: <span class="s">"${esc(det.fid)}"</span>,
+  <span class="k">"clientRole"</span>: <span class="s">"${det.roleClient}"</span>, <span class="k">"contractorRole"</span>: <span class="s">"Ra"</span>,
+  <span class="k">"number"</span>: <span class="s">"${u.no}"</span>, <span class="k">"date"</span>: <span class="s">"${det.actDate}"</span>,
+  <span class="k">"services"</span>: [ { <span class="k">"name"</span>: <span class="s">"Услуги по распространению рекламы"</span>, <span class="k">"sum"</span>: <span class="n">${u.sum.toFixed(2)}</span>, <span class="k">"vatRate"</span>: <span class="n">22</span> } ],
+  <span class="k">"initialContractsData"</span>: [ ${det.alloc.map(a => `<span class="s">"${esc(a.iid.slice(0, 10))}…"</span>`).join(', ')} ],
+  <span class="k">"statisticsByPlatforms"</span>: [ <span class="n">${det.statRows.length}</span> строк · показы <span class="n">${fmtInt(det.statRows.reduce((a,r2)=>a+r2.shows,0))}</span> ]
+}</pre></div>
+            </div>
+          </div>
+        </div>
+      </section>`;
+  }
+
+  /* ── шаг 5: отправка ── */
+  function renderStep5(host) {
+    const st = S();
+    if (!st.built) {
+      host.innerHTML = `
+        <section class="panel">
+          <div class="panel-head"><div class="panel-title">Шаг 5 · Отправка в ОРД</div></div>
+          <div class="banner b-okt">
+            <div class="banner-ico">5</div>
+            <div class="banner-tx">
+              <div class="banner-title">Отправлять пока нечего</div>
+              <div class="banner-desc">Сначала соберите черновики актов на шаге 4 — после сборки здесь появятся статусы и Id актов.</div>
+            </div>
+            <div class="banner-acts"><button class="btn btn-hot" data-act="goto-step4" ${canBuild() ? '' : 'disabled'}>К сборке <span class="arr">→</span></button></div>
+          </div>
+        </section>`;
+      return;
+    }
+    const ups = D().upds;
+    const counts = { none: 0, draft: 0, reg: 0, active: 0, err: 0 };
+    ups.forEach(u => counts[st.statuses[u.no] || 'none']++);
+    const total = ups.length;
+    const pipe = [
+      { k: 'none', name: 'Не отправлен', cls: '' },
+      { k: 'draft', name: 'Черновик', cls: 's-draft' },
+      { k: 'reg', name: 'На регистрации', cls: 's-reg' },
+      { k: 'active', name: 'Активен', cls: 's-active' },
+      { k: 'err', name: 'Ошибка ОРД', cls: 's-err' },
+    ];
+    const chipOf = (s) => ({ none: ['st-none', 'Не отправлен'], draft: ['st-draft', 'Черновик'], reg: ['st-reg', 'На регистрации'], active: ['st-active', 'Активен'], err: ['st-err', 'Ошибка ОРД'] }[s]);
+    host.innerHTML = `
+      <section class="panel">
+        <div class="panel-head">
+          <div class="panel-title">Шаг 5 · Отправка в ОРД</div>
+          <div class="panel-note">запросы последовательно · в пик до 15 минут</div>
+          <div class="panel-actions">
+            ${counts.err ? `<button class="btn btn-signal" data-act="retry-all">Повторить упавшие (${counts.err})</button>` : ''}
+            <button class="btn btn-hot" data-act="send" ${st.sendState === 'idle' ? '' : 'disabled'}>Отправить все черновики (${counts.draft + counts.none})</button>
+          </div>
+        </div>
+        <div class="pipe">
+          ${pipe.map(p => `
+            <div class="pipe-st ${p.cls}">
+              <div class="pipe-num">${counts[p.k]}</div>
+              <div class="pipe-name">${p.name}</div>
+              <div class="pipe-bar"><i style="width:${total ? counts[p.k] / total * 100 : 0}%"></i></div>
+            </div>`).join('')}
+        </div>
+        <div class="asm5">
+        <div class="card">
+          <div class="card-head"><div class="card-title">Акты месяца · ${total}</div>
+            <div class="right">
+              <div class="seg seg-sm" data-role="stfilter">
+                ${[['all', 'Все'], ['draft', 'Черновик'], ['reg', 'Регистрация'], ['active', 'Активен'], ['err', 'Ошибка']].map(([f, l]) => `<button class="${st.statusFilter === f ? 'on' : ''}" data-f="${f}">${l}${f !== 'all' && counts[f] ? ' ' + counts[f] : ''}</button>`).join('')}
+              </div>
+            </div>
+          </div>
+          <div class="tbl-wrap">
+            <table class="big tbl-fix">
+              <colgroup><col style="width:90px"><col style="width:112px"><col><col style="width:172px"><col style="width:150px"><col style="width:210px"><col style="width:190px"><col style="width:190px"></colgroup>
+              <thead><tr><th>УПД</th><th>Дата</th><th>РК</th><th class="r">Сумма, ₽</th><th>Статус</th><th>Id акта в ОРД</th><th>Ошибка</th><th></th></tr></thead>
+              <tbody>
+                ${ups.filter(u => st.statusFilter === 'all' || (st.statuses[u.no] || 'none') === st.statusFilter).map(u => {
+                  const s = st.statuses[u.no] || 'none';
+                  const [cls, label] = chipOf(s);
+                  return `<tr>
+                    <td class="mono" style="font-weight:700">${u.no}</td>
+                    <td class="mono">${fmtDate(u.date)}</td>
+                    <td class="mono faint">${u.deals.join(' · ')}</td>
+                    <td class="mono r" style="font-weight:700">${fmtMoney(u.sum)}</td>
+                    <td><span class="st-chip ${cls}">${label}</span></td>
+                    <td class="mono">${st.actIds[u.no] ? esc(st.actIds[u.no]) : '<span class="faint">—</span>'}</td>
+                    <td>${st.demoErrUpd === u.no ? '<span class="erid-none mono" style="font-size:10.5px">422 · duplicated token</span>' : ''}</td>
+                    <td style="text-align:right;white-space:nowrap">
+                      ${st.demoErrUpd === u.no ? `<button class="btn btn-signal btn-sm" data-act="retry" data-no="${u.no}">Повторить</button>` : ''}
+                      ${s === 'active' ? `<button class="btn btn-ghost btn-sm" data-act="edit-act" data-no="${u.no}">Изменить акт ▸</button>` : ''}
+                    </td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><div class="card-title">История подачи</div>
+            <div class="right"><a class="link">вся история →</a></div>
+          </div>
+          <div class="card-body hist-list">
+            ${st.history.map(h => `
+              <div class="hist-row">
+                <span class="hist-time mono">${h.t}</span>
+                <div class="hist-tx"><div class="hist-text">${esc(h.text)}</div><div class="hist-who">${h.who} · ${h.code}</div></div>
+              </div>`).join('') || '<div class="faint" style="font-size:12px;padding:8px 0">Событий пока нет</div>'}
+          </div>
+        </div>
+        </div>
+        <div class="faint" style="margin-top:10px;font-size:11.5px">«Изменить акт»: всё (edit + overwrite) · только атрибуты (edit) · только детализация и статистика (overwrite). После изменения активный акт → «Ожидает регистрации».</div>
+      </section>`;
+  }
+
+  /* ── модалка «Довнести ЕРИД» ── */
+  let modalCode = null;
+  function openEridModal(code) {
+    modalCode = code;
+    const p = D().problems.find(x => x.code === code);
+    if (!p) return;
+    const rows = p.rows.filter(r => !r.erid);
+    const root = $('#modalRoot');
+    document.body.classList.add('overlay-open');
+    root.innerHTML = `
+      <div class="scrim" data-act="modal-bg">
+        <div class="modal" role="dialog" aria-modal="true">
+          <div class="modal-head">
+            <div>
+              <div class="modal-title">Довнести ЕРИД · <span class="mono">${p.code}</span></div>
+              <div class="modal-sub">${esc(p.title)} · УПД ${p.rows[0].upd} · токен выпускается в CRM, блок «ОРД и ЕРИД»</div>
+            </div>
+            <button class="modal-x" data-act="modal-close">✕</button>
+          </div>
+          <div class="modal-body">
+            <div class="modal-note">Формат токена: буквы, цифры и дефис; несколько креативов — через запятую. После сохранения проверки пересчитаются, подтверждение списка «только акт» сбросится.</div>
+            <table class="grid">
+              <thead><tr><th>Площадка</th><th class="r">Показы</th><th class="r">Сумма, ₽</th><th style="width:320px">ЕРИД</th></tr></thead>
+              <tbody>
+                ${rows.map((r, i) => `
+                  <tr>
+                    <td class="mono">${esc(r.domain)}</td>
+                    <td class="mono r">${fmtInt(r.shows)}</td>
+                    <td class="mono r" style="font-weight:700">${fmtMoney(r.amount)}</td>
+                    <td>
+                      <input class="erid-input" name="erid-${i}" placeholder="2SDnj…" autocomplete="off" spellcheck="false">
+                      <div class="field-err" data-err="${i}" hidden>нужен токен: буквы/цифры/дефис, несколько — через запятую</div>
+                    </td>
+                  </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+          <div class="modal-foot">
+            <div style="margin-left:auto;display:flex;gap:8px">
+              <button class="btn btn-ghost" data-act="modal-close">Отмена</button>
+              <button class="btn btn-hot" data-act="erid-save" data-code="${p.code}">Сохранить и перепроверить</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+    const first = $('.erid-input', root);
+    if (first) first.focus();
+  }
+  function closeModal() {
+    $('#modalRoot').innerHTML = '';
+    document.body.classList.remove('overlay-open');
+    modalCode = null;
+    wizard = null;
+  }
+
+  /* ── тост ── */
+  let toastTimer = null;
+  function toast(text, mono) {
+    const root = $('#toastRoot');
+    root.innerHTML = `<div class="toast"><span>✓</span><div>${esc(text)}${mono ? `<div class="mono">${esc(mono)}</div>` : ''}</div></div>`;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => root.innerHTML = '', 3600);
+  }
+
+  /* ── история подачи ── */
+  function ensureSeed() {
+    const st = S();
+    if (st.seeded) return;
+    st.seeded = true;
+    st.history = (D().histSeed || []).slice();
+  }
+  function logEvent(code, text, who) {
+    const st = S();
+    const pref = MONTH === '2026-10' ? '31.10' : '18.12';
+    st.history.unshift({ t: `${pref} · 14:${String(st.clockMin++).padStart(2, '0')}`, code, text, who: who || 'Денис' });
+  }
+
+  /* ── мастер «Исправить все» ── */
+  let wizard = null;
+  function openWizard() {
+    const q = problems().map(p => p.code);
+    if (!q.length) { toast('Нет проблем для исправления', 'проверки 7/7'); return; }
+    wizard = { queue: q, idx: 0, fixed: 0, skipped: 0 };
+    renderWizard();
+  }
+  function wizProblem() {
+    const code = wizard.queue[wizard.idx];
+    return D().problems.find(p => p.code === code);
+  }
+  function renderWizard() {
+    const p = wizProblem(), n = wizard.queue.length;
+    const rows = p.rows.filter(r => !r.erid && r.shows > 0);
+    const canErid = rows.length > 0;
+    document.body.classList.add('overlay-open');
+    $('#modalRoot').innerHTML = `
+      <div class="scrim">
+        <div class="modal" role="dialog" aria-modal="true">
+          <div class="modal-head">
+            <div style="min-width:0;flex:1">
+              <div class="modal-title">Исправление проблем · РК ${wizard.idx + 1} из ${n}</div>
+              <div class="modal-sub"><span class="mono">${p.code}</span> · ${esc(p.title)}</div>
+              <div class="wiz-bar"><i style="width:${wizard.idx / n * 100}%"></i></div>
+            </div>
+            <button class="modal-x" data-act="wiz-close">✕</button>
+          </div>
+          <div class="modal-body">
+            ${p.prio ? '<div class="modal-note">Приоритезация: «только акт» запрещён — нужен ЕРИД на каждой строке со статистикой.</div>' : ''}
+            ${canErid ? `
+            <table class="grid">
+              <thead><tr><th>Площадка</th><th class="r">Показы</th><th class="r">Сумма, ₽</th><th style="width:320px">ЕРИД</th></tr></thead>
+              <tbody>
+                ${rows.map((r, i) => `
+                  <tr>
+                    <td class="mono">${esc(r.domain)}</td>
+                    <td class="mono r">${fmtInt(r.shows)}</td>
+                    <td class="mono r" style="font-weight:700">${fmtMoney(r.amount)}</td>
+                    <td>
+                      <input class="erid-input" name="erid-${i}" placeholder="2SDnj…" autocomplete="off" spellcheck="false">
+                      <div class="field-err" data-err="${i}" hidden>нужен токен: буквы/цифры/дефис, несколько — через запятую</div>
+                    </td>
+                  </tr>`).join('')}
+              </tbody>
+            </table>` : `
+            <div class="modal-note">Факта за месяц нет: сайта, показов и ЕРИД не будет. Такая РК возвращается в авто-список «только акт» — статистика для неё не подаётся.</div>`}
+          </div>
+          <div class="modal-foot">
+            <button class="btn btn-ghost" data-act="wiz-skip">Пропустить <span class="arr">→</span></button>
+            <div style="margin-left:auto;display:flex;gap:8px">
+              
+              ${canErid
+                ? '<button class="btn btn-hot" data-act="wiz-save">Сохранить и дальше</button>'
+                : '<button class="btn btn-hot" data-act="wiz-backauto">Вернуть «только акт» и дальше</button>'}
+            </div>
+          </div>
+        </div>
+      </div>`;
+    const first = $('.erid-input', $('#modalRoot'));
+    if (first) first.focus();
+  }
+  function wizFinish() {
+    const left = problems().length;
+    $('#modalRoot').innerHTML = `
+      <div class="scrim">
+        <div class="modal" style="width:560px">
+          <div class="modal-body" style="text-align:center;padding:44px 30px 30px">
+            <div style="font-size:34px;font-weight:800;color:${left ? 'var(--bad-fg)' : 'var(--money-fg)'}">${left ? '!' : '✓'}</div>
+            <div class="modal-title" style="margin-top:10px">${wizard.fixed ? 'Исправлено: ' + wizard.fixed : 'Ничего не исправлено'}${wizard.skipped ? ' · пропущено: ' + wizard.skipped : ''}</div>
+            <div class="modal-sub" style="margin-top:6px">${left ? 'Осталось проблем: ' + left + ' — они видны на шаге 3' : 'Проблем не осталось — можно подтверждать список «только акт»'}</div>
+          </div>
+          <div class="modal-foot" style="justify-content:flex-end">
+            <button class="btn btn-ghost" data-act="wiz-close">К проверкам</button>
+            ${left ? '' : '<button class="btn btn-hot" data-act="wiz-goto2">Подтвердить список <span class="arr">→</span></button>'}
+          </div>
+        </div>
+      </div>`;
+  }
+  function wizNext() {
+    wizard.idx++;
+    if (wizard.idx >= wizard.queue.length) wizFinish();
+    else renderWizard();
+  }
+
+  /* ── дельта «что изменилось с прошлой подачи» ── */
+  function deltaHTML() {
+    const d = D().delta;
+    if (!d) return '';
+    const has = d.fresh.length || d.recalc.length || d.revoked;
+    const chips = [];
+    if (d.fresh.length) chips.push(`<span class="chip chip-attn">+${d.fresh.length} РК: ${d.fresh.map(c => `<span class="mono">${c}</span>`).join(', ')}</span>`);
+    d.recalc.forEach(r => chips.push(`<span class="chip chip-signal">УПД <span class="mono">${r.upd}</span> · пересчитан ${r.diff > 0 ? '+' : '−'} ${fmtMoney(Math.abs(r.diff))} ₽</span>`));
+    chips.push(`<span class="chip ${d.revoked ? 'chip-bad' : 'chip-neutral'}">отозвано: ${d.revoked}</span>`);
+    return `<div class="banner b-okt" style="margin-top:12px">
+      <div class="banner-ico">Δ</div>
+      <div class="banner-tx">
+        <div class="banner-title">Что изменилось с прошлой подачи · пересчёт ${d.date}</div>
+        ${has ? `<div class="banner-chips">${chips.join('')}</div>` : '<div class="banner-desc">Изменений нет — данные последней подачи актуальны.</div>'}
+      </div>
+    </div>`;
+  }
+
+  /* ── рендер ── */
+  function renderPanel() {
+    const host = $('#panelHost');
+    const n = S().step;
+    if (n === 1) renderStep1(host);
+    else if (n === 2) renderStep2(host);
+    else if (n === 3) renderStep3(host);
+    else if (n === 4) renderStep4(host);
+    else renderStep5(host);
+  }
+  function renderAll() {
+    ensureSeed();
+    renderTop(); renderKpi(); renderSteps(); renderPanel();
+  }
+  // Шаг 1: поиск/фильтр перерисовывают таблицу; без этого прокрутка прыгала бы вверх.
+  function renderAllKeepScroll() {
+    const y = window.scrollY;
+    renderAll();
+    window.scrollTo(0, Math.min(y, Math.max(0, document.documentElement.scrollHeight - window.innerHeight)));
+  }
+
+  /* ── отправка (симуляция) ── */
+  function runSend() {
+    const st = S();
+    st.sendState = 'sending';
+    D().upds.forEach(u => st.statuses[u.no] = 'reg');
+    logEvent('ord_send', `Отправка ${D().upds.length} актов в ОРД…`);
+    renderAll();
+    setTimeout(() => {
+      D().upds.forEach((u, i) => {
+        st.statuses[u.no] = 'active';
+        st.actIds[u.no] = `INV-${MONTH.replace('-', '')}-${String(101 + i).padStart(5, '0')}`;
+      });
+      st.sendState = 'done';
+      logEvent('ord_send', `${Object.keys(st.actIds).length} актов активны · Id получены`);
+      renderAll();
+      toast('Все акты активны в ОРД', `${Object.keys(st.actIds).length} Id получено · МедиаСкаут v3.1`);
+    }, 1500);
+  }
+
+  /* ── API для страницы CRM: стандартный MonthPicker и кнопка «Сбросить» ── */
+  window.ORD_ACTS = {
+    // Ленивая загрузка: HTML больше не везёт DATA всех месяцев. Страница отдаёт сюда
+    // JSON выбранного месяца (public/ord-acts/months/<YYYY-MM>.json), макет держит
+    // состояния месяцев в ST и перерисовывается. Так 2 месяца или 40 — старт одинаковый.
+    loadMonth(m, data) {
+      if (!m || !data) return false;
+      DATA[m] = data;
+      ST[m] = initState();
+      MONTH = m;
+      renderAll();
+      return true;
+    },
+    setMonth(m) { if (!ST[m]) return false; MONTH = m; renderAll(); return true; },
+    resetDemo() { if (!MONTH || !DATA[MONTH]) return false; Object.keys(DATA).forEach(m => { ST[m] = initState(); }); renderAll(); toast('Отчёт сброшен', 'исходное состояние отчёта'); return true; },
+    getMonth() { return MONTH; },
+    heroText() { return $('#heroMonth').textContent || ''; },
+    focusSearch() { if (!S()) return; if (S().step !== 1) { S().step = 1; renderAll(); } const i = $('.search input'); if (i) { i.focus(); i.select(); } },
+  };
+
+  /* ── события ── */
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest('[data-act], [data-m], [data-step], .seg button');
+    if (!t) return;
+
+    if (t.dataset.m) {
+      MONTH = t.dataset.m;
+      renderAll();
+      return;
+    }
+    if (t.dataset.step && !t.disabled) {
+      S().step = Number(t.dataset.step);
+      renderAll();
+      return;
+    }
+    if (t.closest('[data-role="modes"]')) {
+      $$('button', t.closest('.seg')).forEach(b => b.classList.toggle('on', b === t));
+      return;
+    }
+    if (t.closest('[data-role="stfilter"]')) {
+      S().statusFilter = t.dataset.f;
+      renderAll();
+      return;
+    }
+    const act = t.dataset.act;
+    if (!act) return;
+    const code = t.dataset.code;
+
+    switch (act) {
+      case 'reset': break;
+      case 'goto-report': S().step = 1; S().probOnly = true; renderAll(); break;
+      case 'goto-step2': S().step = 2; renderAll(); break;
+      case 'goto-step3': S().step = 3; renderAll(); break;
+      case 'goto-step4': if (canBuild()) { S().step = 4; renderAll(); } break;
+    case 'goto-step5': if (S().built) { S().step = 5; renderAll(); window.scrollTo(0, 0); } break;
+      case 'prob-filter': S().probOnly = !S().probOnly; renderAllKeepScroll(); break;
+
+      case 'erid-all': openWizard(); break;
+      case 'erid': openEridModal(code); break;
+      case 'modal-close': closeModal(); break;
+      case 'wiz-close': closeModal(); renderAll(); break;
+      case 'wiz-goto2': closeModal(); S().step = 2; renderAll(); break;
+      case 'wiz-skip': wizard.skipped++; wizNext(); break;
+      case 'wiz-save': {
+        const code = wizard.queue[wizard.idx];
+        const inputs = $$('.erid-input', $('#modalRoot'));
+        const re = /^[A-Za-z0-9-]+(\s*,\s*[A-Za-z0-9-]+)*$/;
+        let ok = true;
+        inputs.forEach((inp, i) => {
+          const valid = re.test(inp.value.trim());
+          inp.classList.toggle('bad', !valid);
+          $(`[data-err="${i}"]`, $('#modalRoot')).hidden = valid;
+          if (!valid) ok = false;
+        });
+        if (!ok) return;
+        S().fixed[code] = inputs.map(i => i.value.trim());
+        logEvent('ord_erid', `ЕРИД довнесён · ${code} · ${inputs.length} стр.`);
+        wizard.fixed++;
+        invalidate(false);
+        wizNext();
+        renderAll();
+        break;
+      }
+      case 'wiz-backauto': {
+        const code = wizard.queue[wizard.idx];
+        S().autoRemoved = S().autoRemoved.filter(c => c !== code);
+        logEvent('ord_onlyact', `${code} возвращена в авто-список «только акт»`);
+        wizard.fixed++;
+        invalidate(false);
+        wizNext();
+        renderAll();
+        break;
+      }
+      case 'modal-bg': if (e.target.classList.contains('scrim')) closeModal(); break;
+      case 'erid-save': {
+        const inputs = $$('.erid-input', $('#modalRoot'));
+        const re = /^[A-Za-z0-9-]+(\s*,\s*[A-Za-z0-9-]+)*$/;
+        let ok = true;
+        inputs.forEach((inp, i) => {
+          const valid = re.test(inp.value.trim());
+          inp.classList.toggle('bad', !valid);
+          $(`[data-err="${i}"]`, $('#modalRoot')).hidden = valid;
+          if (!valid) ok = false;
+        });
+        if (!ok) return;
+        const wasConfirmed = !!S().listConfirmedAt;
+        S().fixed[code] = inputs.map(i => i.value.trim());
+        logEvent('ord_erid', `ЕРИД довнесён · ${code} · ${inputs.length} стр.`);
+        closeModal();
+        invalidate(false);
+        renderAll();
+        toast(`ЕРИД довнесён по ${code} — проверки пересчитаны`, wasConfirmed ? 'подтверждение списка сброшено' : `${7 - failsCount()}/7 проверок`);
+        break;
+      }
+      case 'only-act': {
+        const had = !!S().listConfirmedAt;
+        S().manualOnlyAct.push(code);
+        invalidate(false); renderAll();
+        toast(`${code} отмечена «только акт» — статистика не требуется`, had ? 'подтверждение списка сброшено' : '');
+        break;
+      }
+      case 'back-auto': {
+        const had = !!S().listConfirmedAt;
+        S().autoRemoved = S().autoRemoved.filter(c => c !== code);
+        invalidate(false); renderAll();
+        toast(`${code} возвращена в авто-список «только акт»`, had ? 'подтверждение списка сброшено' : '');
+        break;
+      }
+      case 'deal': if (code) window.top.location.assign('/sales/deals/' + encodeURIComponent(code) + '#sec-ord'); break;
+
+      case 'toggle-auto': {
+        const had = !!S().listConfirmedAt;
+        if (S().manualOnlyAct.includes(code)) {
+          S().manualOnlyAct = S().manualOnlyAct.filter(c => c !== code);
+        } else if (S().autoRemoved.includes(code)) {
+          S().autoRemoved = S().autoRemoved.filter(c => c !== code);
+        } else {
+          S().autoRemoved.push(code);
+        }
+        invalidate(had); renderAll();
+        break;
+      }
+      case 'confirm': {
+        S().listConfirmedAt = '18.12.2026, 14:32';
+        logEvent('ord_list', `Список «только акт» подтверждён · ${onlyActList().length} РК`);
+        renderAll();
+        toast('Список «только акт» подтверждён', `${onlyActList().length} РК · сбор разрешён`);
+        break;
+      }
+      case 'sel-upd': S().selUpd = t.dataset.no; renderPanel(); break;
+      case 'build': {
+        D().upds.forEach(u => S().statuses[u.no] = 'draft');
+        S().built = true;
+        logEvent('ord_build', `Собрано ${D().upds.length} черновиков · суммы сходятся до копейки`);
+        renderAll();
+        toast('Черновики актов собраны', `${D().upds.length} УПД → ${D().upds.length} актов · суммы сходятся до копейки`);
+        break;
+      }
+      case 'send': runSend(); break;
+      case 'retry': {
+        const no = t.dataset.no;
+        S().statuses[no] = 'active';
+        S().actIds[no] = `INV-${MONTH.replace('-', '')}-00999`;
+        S().demoErrUpd = null;
+        logEvent('ord_retry', `Повторная отправка · УПД ${no} · акт активен`);
+        renderAll();
+        toast('Повторная отправка прошла', `УПД ${no} · акт активен`);
+        break;
+      }
+      case 'retry-all': {
+        const errs = D().upds.filter(u => S().statuses[u.no] === 'err').map(u => u.no);
+        if (!errs.length) break;
+        errs.forEach(no => { S().statuses[no] = 'reg'; });
+        S().demoErrUpd = null;
+        renderAll();
+        setTimeout(() => {
+          errs.forEach((no, i) => {
+            S().statuses[no] = 'active';
+            S().actIds[no] = `INV-${MONTH.replace('-', '')}-${String(900 + i).padStart(5, '0')}`;
+          });
+          logEvent('ord_retry', `Повтор упавших: ${errs.length} · все активны`);
+          renderAll();
+          toast('Повторная отправка прошла', `УПД ${errs.join(', ')} · акты активны`);
+        }, 900);
+        break;
+      }
+      case 'edit-act': {
+        S().statuses[t.dataset.no] = 'reg';
+        logEvent('ord_edit', `Акт изменён (edit + overwrite) · УПД ${t.dataset.no} · ожидает регистрации`);
+        renderAll();
+        toast('Акт изменён (edit + overwrite)', `УПД ${t.dataset.no} · ожидает регистрации`);
+        break;
+      }
+    }
+  });
+
+  // Поиск по строкам отчёта: состояние на месяц, фокус и каретка сохраняются при перерисовке.
+  document.addEventListener('input', (e) => {
+    const inp = e.target.closest?.('.search input');
+    if (!inp) return;
+    S().q = inp.value;
+    const pos = inp.selectionStart;
+    renderAllKeepScroll();
+    const ni = $('.search input');
+    if (ni) { ni.focus(); try { ni.setSelectionRange(pos, pos); } catch (_) { /* noop */ } }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'k') {
+      e.preventDefault();
+      if (S().step !== 1) { S().step = 1; renderAll(); }
+      const inp = $('.search input');
+      if (inp) { inp.focus(); inp.select(); }
+      return;
+    }
+    if (e.key === 'Escape' && (modalCode || wizard)) closeModal();
+  });
+
+  $('#resetDemo').addEventListener('click', () => {
+    if (!MONTH || !DATA[MONTH]) return;
+    Object.keys(DATA).forEach(m => { ST[m] = initState(); });
+    renderAll();
+    toast('Отчёт сброшен', 'исходное состояние отчёта');
+  });
+
+  window.addEventListener('resize', syncSt1HeadHeight);
+
+  /* ── deep-link для ревью: #oct / #extra / #fixed / #confirm / #built / #s1..s5 (через запятую) ── */
+  (function applyHash() {
+    if (!MONTH || !DATA[MONTH]) return;
+    const h = location.hash.replace('#', '');
+    if (!h) return;
+    h.split(',').forEach(p => {
+      if (p === 'oct' && ST['2026-10']) MONTH = '2026-10';
+      if (p === 'confirm') S().listConfirmedAt = '18.12.2026, 14:32';
+      if (p === 'built') {
+        S().listConfirmedAt = '18.12.2026, 14:32';
+        D().upds.forEach(u => S().statuses[u.no] = 'draft');
+        S().built = true;
+      }
+      if (p === 'eridmodal') setTimeout(() => { const pr = D().problems[0]; if (pr) openEridModal(pr.code); }, 60);
+      if (p === 'wiz') setTimeout(() => openWizard(), 60);
+      if (/^s[1-5]$/.test(p)) S().step = Number(p[1]);
+    });
+  })();
+
+  if (MONTH && DATA[MONTH]) renderAll();   // в CRM первый месяц приходит через ORD_ACTS.loadMonth
+  </script>
+</body>
+</html>

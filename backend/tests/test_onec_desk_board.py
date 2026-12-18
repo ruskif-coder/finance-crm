@@ -22,7 +22,7 @@ from app.master_deal import status as ST
 XML_503 = """<?xml version="1.0" encoding="windows-1251"?>
 <Файл ИдФайл="ON_NSCHFDOPPR_1" ВерсФорм="5.03">
  <Документ КНД="1115131" Функция="СЧФДОП">
-  <СвСчФакт НомерДок="405" ДатаДок="31.10.2026">
+  <СвСчФакт НомерДок="{number}" ДатаДок="31.10.2026">
    <СвПрод><ИдСв><СвЮЛУч НаимОрг="Мы" ИННЮЛ="7700000002" КПП="770002001"/></ИдСв></СвПрод>
    <СвПокуп><ИдСв><СвЮЛУч НаимОрг="Они" ИННЮЛ="{inn}" КПП="{kpp}"/></ИдСв></СвПокуп>
   </СвСчФакт>
@@ -37,7 +37,7 @@ XML_503 = """<?xml version="1.0" encoding="windows-1251"?>
 
 def _xml(**kw) -> bytes:
     d = {"inn": "7700000001", "kpp": "770001001", "net": "500000.20", "vat": "110000.04", "gross": "610000.24", "ct": "РМ 11-11-25",
-         "svc": "Размещение рекламных материалов бренда «Тестовый бренд», в сети SIMB-AD"}
+         "svc": "Размещение рекламных материалов бренда «Тестовый бренд», в сети SIMB-AD", "number": "405"}
     d.update(kw)
     return XML_503.format(**d).encode("cp1251")
 
@@ -193,6 +193,64 @@ def test_xml_of_another_buyer_blocks_submit(env, monkeypatch):
     with pytest.raises(SV.DeskError) as e:
         SV.submit(db, m, k, _form(req), req, user)
     assert "XML: не совпадает КПП покупателя" in e.value.message     # поле названо (04.12.2026), а не «одно из трёх»
+
+
+def test_xml_number_must_match_accountant_upd_no(env, monkeypatch):
+    """M-0063, 15.12.2026: бухгалтер ввела № УПД 296, в XML — 310; внесение должно блокироваться, а не проходить."""
+    db, m, k, user, _, files = env
+    from app.onec_desk import files as OF
+    from app.onec_desk import service as SV
+    files.update({"invoice": {"id": 1, "filename": "с.pdf"}, "upd": {"id": 2, "filename": "у.pdf"}, "xml": {"id": 3, "filename": "у.xml"}})
+    req = _req(db, m, k)
+    monkeypatch.setattr(OF, "get", lambda *a: None)
+    monkeypatch.setattr(OF, "read", lambda f: _xml(inn=req["buyer"]["inn"], kpp=req["buyer"]["kpp"],
+                                                   ct=req["contract"]["no"], number="310"))
+    with pytest.raises(SV.DeskError) as e:
+        SV.submit(db, m, k, _form(req, updNo="296"), req, user)
+    assert "№ УПД" in e.value.message and "310" in e.value.message
+    assert "296" in e.value.message, "в тексте должны быть оба номера — что ввели и что в XML"
+
+
+def test_enter_direct_also_checks_xml_number(env, monkeypatch):
+    """Прямой PUT /kit/{id} (правка внесённого) не должен обходить проверку № УПД против XML."""
+    db, m, k, user, _, files = env
+    from app.onec_desk import files as OF
+    from app.onec_desk import service as SV
+    files.update({"invoice": {"id": 1, "filename": "с.pdf"}, "upd": {"id": 2, "filename": "у.pdf"}, "xml": {"id": 3, "filename": "у.xml"}})
+    req = _req(db, m, k)
+    monkeypatch.setattr(OF, "get", lambda *a: None)
+    monkeypatch.setattr(OF, "read", lambda f: _xml(number="310"))
+    data = {"invoice_no": "411", "invoice_date": date(2026, 10, 31), "upd_no": "296", "upd_date": date(2026, 10, 31),
+            "net": sum(float(x["net"]) for x in req["lines"]), "vat": sum(float(x["vat"]) for x in req["lines"]),
+            "gross": sum(float(x["gross"]) for x in req["lines"]), "comment": None}
+    with pytest.raises(SV.DeskError) as e:
+        SV.enter(db, m, k, data, user)
+    assert e.value.status == 409 and "в XML 310" in e.value.message
+    assert k.onec_state is None, "номер не совпал — комплект не внесён"
+    data["upd_no"] = "310"
+    out = SV.enter(db, m, k, data, user)
+    assert k.onec_state == SV.DONE and k.onec_upd_no == "310" and "moved" in out
+
+
+def test_evaluate_compares_accountant_upd_no_with_xml():
+    """Чистое правило: 296 при XML 310 — не готово; тот же номер, что в XML, — готово (без БД)."""
+    from types import SimpleNamespace
+    from decimal import Decimal
+    from app.onec_desk import rules as R
+    req = SimpleNamespace(buyer_inn="7700000001", buyer_kpp="770001001", contract_no="РМ 11-11-25", basis="",
+                          ds_signed=True, channel="ЭДО")
+    base = dict(inv_no="411", inv_date="31.10.2026", inv_pdf_id=1, upd_date="31.10.2026", upd_pdf_id=2, upd_xml_id=3,
+                net="500 000,20", vat="110 000,04", gross="610 000,24", comment="",
+                xml_buyer_inn="7700000001", xml_buyer_kpp="770001001", xml_contract="РМ 11-11-25", xml_basis="",
+                xml_upd_no="310")
+    exp = {"net": Decimal("500000.20"), "vat": Decimal("110000.04"), "gross": Decimal("610000.24")}
+    bad = R.evaluate(req, R.Form(upd_no="296", **base), expected=exp, dup_inv=None, dup_upd=None,
+                     closed_until=None, period_end=date(2026, 10, 31))
+    assert not bad.ready and not bad.upd_ok
+    assert any("№ УПД" in label and "310" in label for label, _ in bad.missing)
+    good = R.evaluate(req, R.Form(upd_no="310", **base), expected=exp, dup_inv=None, dup_upd=None,
+                      closed_until=None, period_end=date(2026, 10, 31))
+    assert good.ready and good.upd_ok and not good.missing
 
 
 def test_draft_keeps_only_form_fields(env):

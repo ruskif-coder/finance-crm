@@ -367,6 +367,9 @@ function RequestPanel({ r, f, ev, readOnly, nowMs, cal, setF, copy, cstate, copy
   const st = r.status === 'done' ? ['внесено', 'ok'] : r.status === 'returned' ? ['возвращено аккаунту', 'warn'] : ev.ready ? ['готово к внесению', 'ok'] : ['ждёт бухгалтера', 'info'];
   const exp = ev.exp, line = r.lines[0], allCp = lastCopy === r.code + ':all';
   const paper = r.channel === 'бумага';   // выставляем на бумаге — XML для ЭДО не нужен (06.11.2026)
+  // № УПД против XML (15.12.2026, M-0063): расхождение подсвечиваем у поля и блокируем «Внести» (ev.xml.err).
+  const xmlNo = f.updXml && f.xml && f.xml.number != null ? String(f.xml.number).trim() : '';
+  const updNoBad = !!(f.updNo || '').trim() && !!xmlNo && String(f.updNo).trim() !== xmlNo;
   const c1done = ['inn', 'ct', 'basis', 'svc', 'net', 'vat', 'gross'].every(k => cstate(k)) || cstate('all');
   const S = ev.sum, sumTone = S.state === 'bad' ? 'bad' : S.state === 'diff' ? 'warn' : S.state === 'match' ? 'ok' : 'need';
   const verdict = (f.fromXml && !S.anyEmpty ? 'Из XML · ' : '') + ({ bad: 'Сумма не распознана — проверьте ввод', empty: 'Введите суммы из УПД в 1С — сверим с ДС', partial: 'Заполните все три суммы',
@@ -487,7 +490,7 @@ function RequestPanel({ r, f, ev, readOnly, nowMs, cal, setF, copy, cstate, copy
               : <FileRow kind="XML" label="УПД · XML для ЭДО" file={f.updXml} note="приложите — номер, дата и суммы заполнятся из файла" readOnly={readOnly} canAttach={lateAttach} onOpen={x => onOpenFile && onOpenFile(r.code, x)} onAttach={() => pick('updXml')} onRemove={() => removeFile('updXml', { updXml: null, xml: null, fromXml: false })} />}
             {ev.xml.on && !readOnly && (() => { const t = ev.xml.err ? TONE.bad : TONE.ok; return (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: ev.xml.err ? '10px 12px' : '7px 12px', borderRadius: 12, background: t.bg, border: `1px solid ${t.border}` }}>
-                <span style={{ fontSize: 12.5, fontWeight: 700, color: t.fg }}>{ev.xml.err ? 'XML не совпадает со сделкой — внести нельзя, проверьте УПД или верните аккаунту' : 'XML сверен со сделкой: ИНН, КПП, договор ✓'}</span>
+                <span style={{ fontSize: 12.5, fontWeight: 700, color: t.fg }}>{ev.xml.err ? 'XML не совпадает со сделкой — внести нельзя, проверьте УПД или верните аккаунту' : 'XML сверен со сделкой: № УПД, ИНН, КПП, договор ✓'}</span>
                 {/* аудит п.5: подробности — только при расхождении */}
                 {ev.xml.err && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: 8 }}>{ev.xml.rows.map(x => (
                   <span key={x.label} style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, gridColumn: x.label === 'основание' ? '1 / -1' : undefined }}>
@@ -499,7 +502,7 @@ function RequestPanel({ r, f, ev, readOnly, nowMs, cal, setF, copy, cstate, copy
               </div>); })()}
             <Requisites list={r.requisites} />
             <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 180px', gap: 10 }}>
-              <Field label="№ УПД" note={dupRow.upd ? 'такой № уже: ' + dupRow.upd : f.fromXml ? 'из XML' : ''} noteTone={dupRow.upd ? 'warn' : ''}><Input mono value={f.updNo} onChange={e => setF({ updNo: e.target.value })} placeholder="из 1С или XML" readOnly={readOnly} style={{ borderColor: borderFor(dupRow.upd ? 'warn' : '') }} /></Field>
+              <Field label="№ УПД" note={dupRow.upd ? 'такой № уже: ' + dupRow.upd : updNoBad ? `в XML ${xmlNo}` : f.fromXml ? 'из XML' : ''} noteTone={dupRow.upd ? 'warn' : updNoBad ? 'bad' : ''}><Input mono value={f.updNo} onChange={e => setF({ updNo: e.target.value })} placeholder="из 1С или XML" readOnly={readOnly} style={{ borderColor: borderFor(dupRow.upd ? 'warn' : updNoBad ? 'bad' : '') }} /></Field>
               <Field label="дата" note={updDN} noteTone={updDT}><Input mono value={f.updDate} onChange={e => setF({ updDate: e.target.value })} placeholder="дд.мм.гггг" readOnly={readOnly} style={{ borderColor: borderFor(updDT) }} /></Field>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px', borderRadius: 12, background: sumTone === 'need' ? 'var(--bg-subtle)' : sumTone === 'warn' ? 'var(--warning-bg)' : TONE[sumTone].bg, border: `1px solid ${TONE[sumTone].border}` }}>

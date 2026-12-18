@@ -18,9 +18,12 @@ const arrow = { width: 32, height: 34, borderRadius: 9, border: '1px solid var(-
 
 const launchTitle = (ym, marked) => (marked ? 'Есть РК со «Сбором запуска»' : 'РК со «Сбором запуска» нет')
 
-export default function MonthPicker({ value, onChange, marked = [] }) {
+export default function MonthPicker({ value, onChange, marked = [], min, max }) {
   const [open, setOpen] = useState(false)
   const [y, m] = value.split('-').map(Number)
+  const prevOff = !!min && value <= min
+  const nextOff = !!max && value >= max
+  const arrowStyle = (off) => (off ? { ...arrow, opacity: 0.35, cursor: 'default' } : arrow)
 
   useEffect(() => {
     if (!open) return undefined
@@ -31,7 +34,7 @@ export default function MonthPicker({ value, onChange, marked = [] }) {
 
   return (
     <span data-pop-root style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-      <button type="button" style={arrow} title="Предыдущий месяц" onClick={() => onChange(shiftMonth(value, -1))}>‹</button>
+      <button type="button" style={arrowStyle(prevOff)} disabled={prevOff} title="Предыдущий месяц" onClick={() => onChange(shiftMonth(value, -1))}>‹</button>
       <span style={{ position: 'relative' }}>
         <button type="button" onClick={() => setOpen(o => !o)}
           style={{ ...arrow, width: 'auto', padding: '0 12px', gap: 8, fontWeight: 700, fontSize: 13,
@@ -41,10 +44,10 @@ export default function MonthPicker({ value, onChange, marked = [] }) {
           {MONTHS[m - 1]} {y}
         </button>
         <PortalPopover open={open} minWidth={236}>
-          <MonthGrid value={value} marked={marked} markTitle={launchTitle} onPick={(ym) => { onChange(ym); setOpen(false) }} />
+          <MonthGrid value={value} marked={marked} markTitle={launchTitle} min={min} max={max} onPick={(ym) => { onChange(ym); setOpen(false) }} />
         </PortalPopover>
       </span>
-      <button type="button" style={arrow} title="Следующий месяц" onClick={() => onChange(shiftMonth(value, 1))}>›</button>
+      <button type="button" style={arrowStyle(nextOff)} disabled={nextOff} title="Следующий месяц" onClick={() => onChange(shiftMonth(value, 1))}>›</button>
     </span>
   )
 }

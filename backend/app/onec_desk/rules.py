@@ -65,6 +65,7 @@ class Form:
     upd_pdf_id: int | None = None; upd_xml_id: int | None = None
     xml_buyer_inn: str | None = None; xml_buyer_kpp: str | None = None; xml_contract: str | None = None
     xml_basis: str | None = None   # наименование услуги из XML — должно совпасть с согласованным основанием (05.11.2026)
+    xml_upd_no: str | None = None  # № УПД из XML — должен совпасть с тем, что ввела бухгалтер (15.12.2026, M-0063)
     xml_lines: list | None = None       # строки XML УПД: наименование и суммы (25.11.2026)
     lines_expected: list | None = None  # наши строки: service/net/vat/gross — с ними сверяем строки XML
     comment: str = ""
@@ -80,6 +81,14 @@ def xml_mismatch(inn, kpp, contract, basis, req) -> list[str]:
     if getattr(req, "basis", ""):
         pairs.append(("основание", basis, req.basis))
     return [label for label, got, want in pairs if got != want]
+
+
+def upd_number_mismatch(entered, xml_no) -> bool:
+    """№ УПД, который ввёл бухгалтер, против номера в XML (15.12.2026, M-0063: ввели 296 при XML 310).
+
+    Одно правило для `evaluate` (XML уже лежит при внесении), `check_late_xml` и `service.enter`.
+    """
+    return str(entered or "").strip() != str(xml_no or "").strip()
 
 
 def _norm_text(s) -> str:
@@ -137,7 +146,11 @@ def evaluate(req, f: Form, *, expected: dict[str, Decimal], dup_inv: str | None,
     # не говорило, что сверять, а на многорочном УПД виновато было только основание.
     xml_bad = (xml_mismatch(f.xml_buyer_inn, f.xml_buyer_kpp, f.xml_contract, f.xml_basis, req)
                if (f.upd_xml_id and f.xml_buyer_inn is not None) else [])
-    xml_err = bool(xml_bad) or bool(line_bad)
+    # № УПД: если XML уже приложен, введённый бухгалтером номер обязан совпасть с документом (15.12.2026, M-0063).
+    # Раньше номер сверялся только при догрузке XML во внесённую заявку (`check_late_xml`), поэтому 296 при XML 310 прошёл.
+    upd_no_bad = bool(f.upd_no and f.upd_xml_id and f.xml_upd_no is not None
+                      and upd_number_mismatch(f.upd_no, f.xml_upd_no))
+    xml_err = bool(xml_bad) or bool(line_bad) or upd_no_bad
 
     inv_d, upd_d = ru_date(f.inv_date), ru_date(f.upd_date)
     inv_date_bad = bool(f.inv_date) and inv_d is None
@@ -162,6 +175,8 @@ def evaluate(req, f: Form, *, expected: dict[str, Decimal], dup_inv: str | None,
     if need_xml and not f.upd_xml_id: missing.append(("XML УПД", "need"))
     if xml_bad: missing.append(("XML: не совпадает " + ", ".join(xml_bad), "bad"))
     if line_bad: missing.append(("XML: строки — " + "; ".join(line_bad), "bad"))
+    if upd_no_bad:
+        missing.append((f"XML: № УПД не совпадает — введено {str(f.upd_no).strip()}, в XML {f.xml_upd_no}", "bad"))
 
     warns: list[str] = []
     if not req.ds_signed: warns.append("ДС не подписан")

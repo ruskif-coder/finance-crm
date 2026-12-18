@@ -44,6 +44,17 @@ def _clean(v) -> Optional[str]:
     return (str(v).strip() or None) if v is not None else None
 
 
+def _xml_upd_no(db: Session, m, k) -> Optional[str]:
+    """№ УПД из приложенного XML; None — XML ещё нет. Читаем на сервере, а не верим форме (15.12.2026, M-0063)."""
+    from app.onec_desk import files as OF
+    from app.onec_desk import xmlparse as XP
+    fl = OF.files_of(db, m, k)
+    if not fl.get("xml"):
+        return None
+    raw = OF.read(OF.get(db, m, k, fl["xml"]["id"]))
+    return XP.parse(raw).get("number") or ""
+
+
 def kits(db: Session, m) -> list:
     return db.query(MasterDealUpd).filter(MasterDealUpd.master_deal_id == m.id).order_by(MasterDealUpd.upd_no).all()
 
@@ -65,6 +76,12 @@ def enter(db: Session, m, k, data: dict, user) -> dict:
     for f, label in (("invoice_no", "№ счёта"), ("upd_no", "№ УПД")):
         if len(str(data[f]).strip()) > NO_LEN:
             raise DeskError(400, f"{label} длиннее {NO_LEN} знаков — впишите только номер, без «Счёт на оплату … от …»")
+    # Проверка номера против XML — на всех путях ввода: и POST /submit, и прямой PUT /kit/{id} (правка внесённого).
+    # Иначе номер можно было бы поправить в обход экранных правил (15.12.2026, M-0063: ввели 296 при XML 310).
+    from app.onec_desk import rules as R
+    xml_no = _xml_upd_no(db, m, k)
+    if xml_no is not None and R.upd_number_mismatch(data["upd_no"], xml_no):
+        raise DeskError(409, f"№ УПД не совпадает с XML: введено {str(data['upd_no']).strip()}, в XML {xml_no}")
     try:
         net, vat, gross = (round(float(data[f]), 2) for f in ("net", "vat", "gross"))
     except (TypeError, ValueError):
@@ -237,6 +254,7 @@ def submit(db: Session, m, k, form: dict, req: dict, user, closed_until=None) ->
                 upd_pdf_id=(fl.get("upd") or {}).get("id"), upd_xml_id=(fl.get("xml") or {}).get("id"),
                 xml_buyer_inn=xml["buyer"]["inn"] if xml else None, xml_buyer_kpp=xml["buyer"]["kpp"] if xml else None,
                 xml_contract=xml["contract"] if xml else None, xml_basis=xml["basis"] if xml else None,
+                xml_upd_no=xml["number"] if xml else None,
                 xml_lines=xml_lines, lines_expected=req["lines"], comment=g("comment"))
     exp = {key: R.Decimal(str(round(sum(float(x[key]) for x in req["lines"]), 2))) for key in ("net", "vat", "gross")}
     who = SimpleNamespace(buyer_inn=req["buyer"]["inn"], buyer_kpp=req["buyer"]["kpp"],
@@ -265,8 +283,8 @@ def check_late_xml(m, k, content: bytes, req: dict) -> None:
                           basis=req["basis"])
     bad = R.xml_mismatch(x["buyer"]["inn"], x["buyer"]["kpp"], x["contract"], x["basis"], who)
     bad += R.lines_mismatch(XP.upd_document(content).get("lines"), req.get("lines"))   # строки: сколько и какие (25.11.2026)
-    if (x["number"] or "").strip() != (k.onec_upd_no or "").strip():
-        bad.append("№ УПД")
+    if R.upd_number_mismatch(k.onec_upd_no, x["number"]):
+        bad.append(f"№ УПД (в XML {x['number'] or '—'})")
     if bad:
         raise DeskError(409, "XML не от этой УПД — не совпадает: " + ", ".join(bad))
 

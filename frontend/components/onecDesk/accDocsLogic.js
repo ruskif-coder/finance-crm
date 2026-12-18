@@ -95,13 +95,18 @@ export function sumCheck(f, exp, tol = SUM_TOLERANCE) {
 /** Наименование услуги к сравнению — как на сервере (`rules._norm_text`): пробелы в один, «N°» → «№». */
 const normText = (s) => String(s || '').replace(/N[°º]/g, '№').replace(/\s+/g, ' ').trim();
 
-/** Сверка покупателя/договора из XML со сделкой. xml = ответ разбора (см. sampleData) */
-export function xmlCheck(xml, req) {
+/** Сверка XML со сделкой: № УПД (что ввёл бухгалтер), покупатель, договор, основание и строки. xml = ответ разбора. */
+export function xmlCheck(xml, req, updNo) {
   if (!xml) return { on: false, err: false, rows: [] };
-  const rows = [['ИНН покупателя', xml.buyer && xml.buyer.inn, req.buyer.inn], ['КПП покупателя', xml.buyer && xml.buyer.kpp, req.buyer.kpp], ['договор', xml.contract, req.contract.no]]
+  // № УПД (15.12.2026, M-0063): ввели 296, а в XML 310 — до этого номер сверялся только при поздней догрузке XML.
+  // Пустое поле не красим здесь: его закроет обычное «№ УПД» в missing. Расхождение введённого с XML блокирует «Внести».
+  const xno = String(xml.number ?? '').trim(), ino = String(updNo ?? '').trim();
+  const rows = [];
+  if (xml.number != null) rows.push({ label: '№ УПД', value: xno || '—', want: ino || '—', ok: !ino || xno === ino });
+  rows.push(...[['ИНН покупателя', xml.buyer && xml.buyer.inn, req.buyer.inn], ['КПП покупателя', xml.buyer && xml.buyer.kpp, req.buyer.kpp], ['договор', xml.contract, req.contract.no]]
     // стенд: согласованное основание — наименование услуги в строке УПД (владелец 05.11.2026); сервер сравнивает без оформления
     .concat(req.basis ? [['основание', xml.basis, req.basis]] : [])
-    .map(([label, value, want]) => ({ label, value: value || '—', want, ok: value === want }));
+    .map(([label, value, want]) => ({ label, value: value || '—', want, ok: value === want })));
   // строки (25.11.2026, M-0043): у УПД из двух услуг 1С могла склеить их в одну с той же суммой — итоги тогда сходятся
   const xl = xml.lines || [], ol = req.lines || [];
   if (xl.length || ol.length) {
@@ -129,7 +134,7 @@ const closedLabel = d => MONTHS[+d.slice(3, 5) - 1] + ' и раньше';
  * ctx: { dupInv, dupUpd — строка «M-0004 · внесено 05.11 10:02» | null; closedUntil; readOnly — архив: без предупреждений по датам }
  */
 export function evaluate(req, f, ctx = {}) {
-  const exp = expectedOf(req), sum = sumCheck(f, exp), xml = xmlCheck(f.updXml ? f.xml : null, req);
+  const exp = expectedOf(req), sum = sumCheck(f, exp), xml = xmlCheck(f.updXml ? f.xml : null, req, f.updNo);
   const periodEnd = isoToRuDate(req.period.to);
   const invDateBad = !!f.invDate && !isDate(f.invDate), updDateBad = !!f.updDate && !isDate(f.updDate);
   const invDW = invDateBad || ctx.readOnly ? '' : dateWarn(f.invDate, { isUpd: false, periodEnd, closedUntil: ctx.closedUntil });
@@ -145,7 +150,7 @@ export function evaluate(req, f, ctx = {}) {
   if (sum.needComment && !(f.comment || '').trim()) prob('комментарий к расхождению', 'warn');
   if (!f.updPdf) need('PDF УПД');
   if (needXml && !f.updXml) need('XML УПД');
-  if (xml.err) prob('XML: покупатель, договор или основание не совпадает', 'bad');
+  if (xml.err) prob('XML: № УПД, покупатель, договор или основание не совпадает', 'bad');
 
   const warns = [];
   if (!req.ds_signed) warns.push('ДС не подписан');

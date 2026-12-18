@@ -329,6 +329,12 @@ export default function OrdDirectory() {
               )}
             </button>
           ))}
+          <button type="button" onClick={() => { window.location.assign('/accounts/ord/acts') }}
+            title="Подача актов и статистики в ОРД — новый экран (дизайн-макет от 18.12.2026)"
+            style={{ ...btnSm(false), display: 'inline-flex', alignItems: 'center', gap: 6,
+              borderColor: 'var(--accent-border)', color: 'var(--accent)' }}>
+            Подача актов ↗
+          </button>
           {tab === 'finals' && (
             <select value={finState} onChange={e => setFinState(e.target.value)}
               title="Что показывать из зеркала доходных договоров кабинета"

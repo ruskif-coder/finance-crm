@@ -84,7 +84,19 @@ def visit(page, url: str, timeout: int) -> dict:
         try:
             page.wait_for_load_state("networkidle", timeout=timeout)
         except Exception:
-            errs.append("не затихла сеть за отведённое время")
+            # Playwright 1.48 не всегда получает lifecycle networkidle на экране с iframe srcdoc
+            # («Подача актов в ОРД», 18.12.2026): запросов в полёте 0, макет уже отрисован.
+            # В этом случае ждём готовности содержимого iframe, а не красим экран;
+            # ошибки JS и ответы 5xx по-прежнему собираются.
+            try:
+                page.wait_for_function(
+                    "() => { const f = document.querySelector('iframe[srcdoc]'); "
+                    "const d = f && f.contentDocument; const h = d && d.querySelector('#panelHost'); "
+                    "return !!(d && d.readyState === 'complete' && h && (h.innerText || '').trim()); }",
+                    timeout=min(timeout, 10000))
+                notes.append("networkidle не наступил (srcdoc-iframe) — дождались контента макета")
+            except Exception:
+                errs.append("не затихла сеть за отведённое время")
         page.wait_for_timeout(600)                     # эффекты после первых ответов
         text = page.inner_text("body")
         errs += [f"на экране: {c}" for c in CRASH if c in text]

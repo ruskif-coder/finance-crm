@@ -21,7 +21,7 @@ export const navBtn = { width: 28, height: 28, borderRadius: 9, border: '1px sol
 
 // Сетка месяцев одного года со стрелками по годам — общая для MonthInput и MonthPicker.
 // marked — месяцы, помеченные точкой; markTitle(ym, isMarked) — подсказка у кнопки месяца.
-export function MonthGrid({ value, onPick, marked, markTitle }) {
+export function MonthGrid({ value, onPick, marked, markTitle, min, max }) {
   const [year, setYear] = useState(() => (isYm(value) ? Number(value.slice(0, 4)) : new Date().getFullYear()))
   const has = new Set(marked || [])
   return (
@@ -35,10 +35,11 @@ export function MonthGrid({ value, onPick, marked, markTitle }) {
         {SHORT.map((label, i) => {
           const ym = `${year}-${String(i + 1).padStart(2, '0')}`
           const on = ym === value
+          const out = (min && ym < min) || (max && ym > max)
           const dim = marked && !has.has(ym)
           return (
-            <button type="button" key={ym} onClick={() => onPick(ym)} title={markTitle ? markTitle(ym, has.has(ym)) : undefined}
-              style={{ position: 'relative', height: 34, borderRadius: 8, cursor: 'pointer',
+            <button type="button" key={ym} disabled={!!out} onClick={() => { if (!out) onPick(ym) }} title={out ? 'Нет данных за этот месяц' : (markTitle ? markTitle(ym, has.has(ym)) : undefined)}
+              style={{ position: 'relative', height: 34, borderRadius: 8, cursor: out ? 'default' : 'pointer', opacity: out ? 0.35 : 1,
                 fontFamily: MONO, fontSize: 12, fontWeight: 700,
                 border: `1px solid ${on ? 'var(--accent)' : 'var(--border-card)'}`,
                 background: on ? 'var(--accent)' : 'var(--bg-card)',
