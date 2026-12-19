@@ -226,8 +226,6 @@ export default function OrdActsPage() {
   return (
     <>
       <Head><title>Подача актов и статистики · ОРД | SIMB-AD ERP</title></Head>
-      {/* Снег _app рисует canvas поверх всего — под экраном макета он не нужен. */}
-      <style jsx global>{`[data-snow]{display:none!important}`}</style>
       <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden', background: 'var(--page-bg)' }}>
         <div style={{ flex: '0 0 auto' }}><Navbar /></div>
 
