@@ -9,6 +9,7 @@ import React, { useMemo, useState } from 'react';
 import { Z } from '@/components/salesTableKit'
 import { overlayClose } from '@/lib/overlay'
 import { rowClicks, rowImp } from '@/lib/mpRow'
+import { itemPrice } from '@/lib/yearPlanServices.mjs'
 
 // Локальные токены (не импортируем из YearPlan — иначе циклический импорт рушит сборку).
 const T = {
@@ -71,7 +72,8 @@ export default function BrandBrief({ open, onClose, brandLabel, advertiserId, br
   // кликов как от показов.
   const lineVol = (it) => {
     const s = svcMap[it.ref_id]; if (!s) return 0;
-    const price = s.separate_price ? (it.inventory === 'app' ? s.unit_price_app : s.unit_price_web) : s.unit_price;
+    // Цена — редактируемая в строке (unit_price), иначе из справочника (web/app по inventory).
+    const price = itemPrice(it, svcMap, {});
     if (!(price > 0)) return 0;
     const mult = String(s.calc_form || '').toUpperCase() === 'CPM' ? 1000 : 1;
     return (+it.amount || 0) / price * mult;

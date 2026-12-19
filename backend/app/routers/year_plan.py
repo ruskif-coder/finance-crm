@@ -39,6 +39,7 @@ from app.sales.models import (SalesYearPlan, SalesYearPlanLine, SalesAdvertiser,
                               SalesStage, SalesRep, SalesMediaPlan, SalesMediaPlanRow,
                               SalesMediaPlanExtra)
 from app.final_recon.money import r2
+from app.sales import mp_row
 from app.year_plan_core import _month_items, _intended_amount, _is_locked, _planned_months  # noqa: F401 — перенесено 07.10.2026: кронам не нужен слой HTTP
 
 # Ставка НДС — не константой: текущая из карточки юрлица для новых расчётов (`app/vat.py`,
@@ -274,9 +275,52 @@ def _norm_products(products: Any) -> dict:
                     o["inventory"] = it["inventory"]
                 if it.get("mode"):
                     o["mode"] = it["mode"]
+                # Своя цена единицы (правили в модалке услуг) — НЕ терять при выдаче,
+                # иначе после сохранения она снова подменялась бы прайсом справочника.
+                if it.get("unit_price") not in (None, ""):
+                    o["unit_price"] = mp_row.num(it["unit_price"])
                 norm.append(o)
             else:  # легаси: голый service_id
                 norm.append({"ref_id": it, "type": "service", "amount": 0, "units": 0, "deal_idx": 0})
+        out[m] = norm
+    return out
+
+
+def _fill_amounts_from_units(products: Any, svc_by_id: dict) -> dict:
+    """Услуга-размещение с ОДНИМИ единицами (amount пуст/0) получает бюджет:
+    units × цена / (CPM ? 1000 : 1). Цена — своя `unit_price` строки, иначе из
+    справочника (web/app по inventory). Доп. услуги не трогаем: у бонуса amount=0 —
+    это режим, а не незаполненный бюджет. Формула — `mp_row.row_net`, одна на проект.
+    """
+    out: Dict[str, list] = {}
+    for m, items in (products or {}).items():
+        if not isinstance(items, list):
+            out[m] = items
+            continue
+        norm = []
+        for it in items:
+            if not isinstance(it, dict):
+                norm.append(it)
+                continue
+            it = dict(it)
+            if ((it.get("type") or "service") != "addon"
+                    and mp_row.num(it.get("amount")) <= 0 and mp_row.num(it.get("units")) > 0):
+                s = svc_by_id.get(it.get("ref_id"))
+                raw_price = it.get("unit_price")
+                if raw_price not in (None, ""):
+                    price = mp_row.num(raw_price)
+                elif s is not None:
+                    if s.separate_price:
+                        price = mp_row.num(s.unit_price_app if it.get("inventory") == "app" else s.unit_price_web)
+                    else:
+                        price = mp_row.num(s.unit_price)
+                else:
+                    price = 0
+                if price > 0:
+                    it["amount"] = mp_row.row_net(s.calc_form if s else None, it.get("units"), price)
+                    if raw_price in (None, ""):
+                        it["unit_price"] = price
+            norm.append(it)
         out[m] = norm
     return out
 
@@ -549,6 +593,12 @@ def _guard_advertiser_change(db, row: SalesYearPlanLine, new_adv):
     прежнем рекламодателе — строка и пакет расходились."""
     if new_adv is None or new_adv == row.advertiser_id:
         return
+    # Пустой сохранённый ряд (без рекламодателя) заполнить можно, если к нему не
+    # привязаны сделки: прежнего рекламодателя у него нет, его услуги/факт никуда
+    # не уедут. Пакет поправим ниже в save_year_plan.
+    if row.advertiser_id is None:
+        if not db.query(SalesDeal.id).filter(SalesDeal.year_plan_line_id == row.id).first():
+            return
     deals = db.query(SalesDeal.id).filter(SalesDeal.year_plan_line_id == row.id).count()
     raise HTTPException(status_code=400, detail=(
         "Нельзя сменить рекламодателя у сохранённой строки плана"
@@ -561,6 +611,10 @@ def _guard_advertiser_change(db, row: SalesYearPlanLine, new_adv):
 class LineIn(BaseModel):
     id: Optional[int] = None
     plan_id: Optional[int] = None
+    # Временный ключ НОВОЙ группы-расчёта: строки с одним токеном попадают в один новый
+    # пакет. Нужен, когда у рекламодателя уже есть расчёты, а человек добавил ещё один:
+    # без него find-or-create склеил бы новую группу со старым пакетом.
+    plan_token: Optional[str] = None
     advertiser_id: Optional[int] = None
     brand_id: Optional[int] = None
     plan_amount: float = 0
@@ -624,9 +678,12 @@ def save_year_plan(payload: SaveIn, db: Session = Depends(get_db),
                     "Ничего не сохранено — обновите страницу."))
 
     own = set(_own_rep_ids(db, current_user))
+    svc_by_id = {s.id: s for s in db.query(SalesService).all()}
+    made_plans: Dict[str, int] = {}   # plan_token → id нового пакета в этом сохранении
     for i, ln in enumerate(payload.lines):
         months = ((ln.months_on or [])[:12]) + [0] * (12 - len(ln.months_on or []))
         row = existing.get(ln.id) if ln.id else None
+        old_adv = row.advertiser_id if row is not None else None
         seller, manager = _line_owners(db, ln.brief, row, ln.advertiser_id, eff_rep)
         # Не-мастер не переносит строку в чужую корзину ни брифом, ни чужим планом
         # (аудит 23.09.2026, 1.M3).
@@ -639,6 +696,19 @@ def save_year_plan(payload: SaveIn, db: Session = Depends(get_db),
             if target is None:
                 raise HTTPException(status_code=404, detail="План не найден")
             _guard_plan_owner(db, target, current_user)
+        if not plan_id and ln.plan_token:
+            # Новая группа-расчёт = новый пакет, даже если у рекламодателя уже есть
+            # расчёты. Один токен — один пакет (несколько брендов группы едут вместе).
+            if ln.plan_token not in made_plans:
+                new_plan = SalesYearPlan(
+                    advertiser_id=ln.advertiser_id, year=payload.year,
+                    sales_rep_id=seller, account_manager_id=manager,
+                    title=_auto_title(db, ln.advertiser_id, payload.year),
+                    created_by=current_user.id)
+                db.add(new_plan)
+                db.flush()
+                made_plans[ln.plan_token] = new_plan.id
+            plan_id = made_plans[ln.plan_token]
         if not plan_id:  # без явного пакета — под дефолтный (find-or-create)
             plan_id = _default_plan(db, ln.advertiser_id, payload.year, seller,
                                     current_user, manager).id
@@ -646,7 +716,8 @@ def save_year_plan(payload: SaveIn, db: Session = Depends(get_db),
             plan_id=plan_id, advertiser_id=ln.advertiser_id, brand_id=ln.brand_id,
             sales_rep_id=seller, account_manager_id=manager,
             plan_amount=ln.plan_amount or 0, months_on=months,
-            sums=ln.sums or {}, locks=ln.locks or {}, products=ln.products or {},
+            sums=ln.sums or {}, locks=ln.locks or {},
+            products=_fill_amounts_from_units(ln.products or {}, svc_by_id),
             deals=ln.deals or {}, brief=ln.brief or {},
             service_forecast=ln.service_forecast or {},
             sort_order=ln.sort_order if ln.sort_order else i)
@@ -655,6 +726,15 @@ def save_year_plan(payload: SaveIn, db: Session = Depends(get_db),
             for f, v in fields.items():
                 setattr(row, f, v)
             seen.add(row.id)
+            # Пустой сохранённый ряд заполнили рекламодателем — подтягиваем и пакет,
+            # иначе он остался бы «Без рекламодателя», а заголовок спорил бы с содержимым.
+            if old_adv is None and ln.advertiser_id is not None:
+                target = db.get(SalesYearPlan, plan_id)
+                if target is not None and target.advertiser_id is None:
+                    old_title = _auto_title(db, None, payload.year)
+                    target.advertiser_id = ln.advertiser_id
+                    if (target.title or '') in ('', old_title):
+                        target.title = _auto_title(db, ln.advertiser_id, payload.year)
         else:
             row = SalesYearPlanLine(year=payload.year, created_by=current_user.id, **fields)
             db.add(row)
@@ -675,7 +755,11 @@ def save_year_plan(payload: SaveIn, db: Session = Depends(get_db),
     lines = (_mine(db.query(SalesYearPlanLine)
                    .filter(SalesYearPlanLine.year == payload.year), reps, master)
              .order_by(SalesYearPlanLine.sort_order, SalesYearPlanLine.id).all())
-    return {"year": payload.year, "rep_id": eff_rep, "lines": [_line_out(l) for l in lines]}
+    plan_ids = {l.plan_id for l in lines if l.plan_id}
+    plans = (db.query(SalesYearPlan).filter(SalesYearPlan.id.in_(plan_ids)).all()
+             if plan_ids else [])
+    return {"year": payload.year, "rep_id": eff_rep, "lines": [_line_out(l) for l in lines],
+            "plans": [_plan_out(p) for p in plans]}
 
 
 # ── жёсткий линк сделки ↔ ячейка плана ────────────────────────────────────
@@ -864,25 +948,36 @@ SEASON_FIELDS = ("ctr", "cr", "sov")
 
 
 def _apply_season(fc: dict, k: float) -> dict:
-    """Прогноз услуги с поправкой на сезонность месяца."""
+    """Прогноз услуги с поправкой на сезонность месяца.
+
+    Значения брифа — то, что человек набрал: «0,5», «8%», «1 500» (запятая/проценты —
+    обычный ввод). `float("0,5")` падал в except, и CR/CTR/SOV с запятой молча не
+    масштабировались (владелец 19.12.2026: «сезонность не применяется к CR, если он не
+    целый»). Поэтому разбираем общей `mp_row.num`, как медиаплан и Excel; «-»/«—»
+    (нет значения) оставляем как есть, чтобы не превратить в 0.
+    """
     if not fc or k == 1.0:
         return dict(fc or {})
     out = dict(fc)
     for f in SEASON_FIELDS:
         v = out.get(f)
-        try:
-            if v not in (None, ""):
-                out[f] = round(float(v) * k, 4)
-        except (TypeError, ValueError):
-            pass
+        if v in (None, ""):
+            continue
+        if isinstance(v, str) and not any(ch.isdigit() for ch in v):
+            continue   # «-» / «—» / текст — нет числа, не трогаем
+        out[f] = round(mp_row.num(v) * k, 4)
     return out
 
 
-def _target_lines(db, reps, master, year, advertiser_id, line_id):
+def _target_lines(db, reps, master, year, advertiser_id, line_id, plan_id=None):
     q = _mine(db.query(SalesYearPlanLine).filter(SalesYearPlanLine.year == year),
               reps, master)
     if line_id:
         q = q.filter(SalesYearPlanLine.id == line_id)
+    elif plan_id:
+        # Расчёт = пакет: у одного рекламодателя их может быть несколько, поэтому
+        # кнопка «Создать сделки» у расчёта не должна захватывать чужие пакеты.
+        q = q.filter(SalesYearPlanLine.plan_id == plan_id)
     elif advertiser_id:
         q = q.filter(SalesYearPlanLine.advertiser_id == advertiser_id)
     return q.order_by(SalesYearPlanLine.sort_order, SalesYearPlanLine.id).all()
@@ -928,13 +1023,17 @@ def mp_parts(line, m, svc, add, items=None) -> tuple:
     fc = line.service_forecast or {}
     rows, extras = [], []
     for it in mp_items:
+        # Своя цена единицы (правили в модалке услуг) важнее прайса справочника —
+        # иначе строка МП/Excel считалась бы по старой цене, пока на экране новая.
+        raw_price = it.get("unit_price")
+        own_price = mp_row.num(raw_price) if raw_price not in (None, "") else None
         if it.get("type") == "addon":
             a = add.get(it["ref_id"])
             # price — базовая цена по прайсу, total — что реально в счёте (с учётом
             # режима 100/50/бонус; в плане это уже посчитано в amount). БЕЗ total
             # конструктор считает доп. услугу нулём и итог МП расходится с суммой сделки.
             charged = float(it.get("amount") or 0)
-            base = float((a.unit_price if a else None) or charged)
+            base = own_price if own_price is not None else float((a.unit_price if a else None) or charged)
             extras.append({"name": (a.name if a else None), "period": period,
                            "mode": it.get("mode", "full"), "price": base, "total": charged})
         else:
@@ -942,17 +1041,22 @@ def mp_parts(line, m, svc, add, items=None) -> tuple:
             # inventory строго по прайсу услуги: раздельный → web/app (как выбрали), иначе cross
             if s and s.separate_price:
                 inv = "app" if it.get("inventory") == "app" else "web"
-                price = s.unit_price_app if inv == "app" else s.unit_price_web
+                cat_price = s.unit_price_app if inv == "app" else s.unit_price_web
             else:
                 inv = "cross"
-                price = s.unit_price if s else None
+                cat_price = s.unit_price if s else None
+            price = own_price if own_price is not None else cat_price
             # volume из суммы (до НДС) и цены: бюджет строки = volume×price/(CPM?1000:1) = amount
             amt = float(it.get("amount") or 0)
+            units = float(it.get("units") or 0)
             model = str((s.calc_form if s else "") or "").upper()
+            if amt <= 0 and units > 0 and price and price > 0:
+                # старые/внешние данные с одними единицами: бюджет считаем той же формулой
+                amt = mp_row.row_net(model, units, price)
             if price and price > 0:
                 volume = amt / price * (1000 if model == "CPM" else 1)
             else:
-                volume = float(it.get("units") or 0)
+                volume = units
             rows.append({"position": (s.name if s else None),
                          "format": (s.placement_type if s else None),
                          "model": (s.calc_form if s else None),
@@ -1096,6 +1200,7 @@ class ConveyorIn(BaseModel):
     rep_id: Optional[int] = None
     advertiser_id: Optional[int] = None   # запуск по всей строке рекламодателя
     line_id: Optional[int] = None         # запуск по одной строке-бренду
+    plan_id: Optional[int] = None         # запуск по одному расчёту (пакету)
 
 
 def _rewrite_from_cell(db: Session, deal, fields: dict, line, m, svc, add, user_id, items) -> None:
@@ -1126,7 +1231,8 @@ def create_deals_preview(payload: ConveyorIn, db: Session = Depends(get_db),
     if eff_rep is None or eff_rep < 0:
         return {"new": [], "changed": [], "unchanged": 0, "in_work": []}
     lines = _target_lines(db, *_scope_reps(db, current_user, payload.rep_id),
-                          payload.year, payload.advertiser_id, payload.line_id)
+                          payload.year, payload.advertiser_id, payload.line_id,
+                          plan_id=payload.plan_id)
     brand_names = {b.id: b.name for b in db.query(SalesBrand).all()}
     new_items, changed, unchanged, blocked, locked = [], [], 0, [], []
     in_work = []                      # дошедшие сделки: их конвейер не трогает
@@ -1189,7 +1295,8 @@ def create_deals(payload: ConveyorIn, db: Session = Depends(get_db),
     if eff_rep is None or eff_rep < 0:
         raise HTTPException(status_code=400, detail="Не удалось определить сейлза")
     lines = _target_lines(db, *_scope_reps(db, current_user, payload.rep_id),
-                          payload.year, payload.advertiser_id, payload.line_id)
+                          payload.year, payload.advertiser_id, payload.line_id,
+                          plan_id=payload.plan_id)
     # ДВОЙНОЙ ЗАПУСК (двойной клик, два окна): без блокировки оба прогона видели пустые
     # ячейки и создавали по сделке и медиаплану каждый (аудит 23.09.2026, 3.M4). Второй
     # ждёт первого и видит его сделки.

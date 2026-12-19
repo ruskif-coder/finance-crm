@@ -14,10 +14,12 @@ from app.routers.media_plans import subtotal_formulas
 from app.year_mp_export import (
     DISCOUNT_FILL,
     DISCOUNT_HEADER,
+    METRICS_FIRST,
     METRICS_SLOTS,
     brand_groups,
     highlight_discounts,
     metrics_extra_rows,
+    sheet_metrics,
     year_row_hook,
 )
 
@@ -396,3 +398,83 @@ def test_inserted_rows_right_of_metrics_take_the_background_row_below():
         assert ws.cell(r, 17).fill.fgColor.rgb == grey.fgColor.rgb
         assert ws.cell(r, 17).border.left.style is None
     assert ws.cell(20, 17).fill.fgColor.rgb == grey.fgColor.rgb
+
+
+# ── CPC рядом с CPM: единицы не смешивать (19.12.2026) ──────────────────────
+def test_kpi_cpm_and_cpc_are_counted_by_their_own_model():
+    """У бренда есть и CPM, и CPC. CPM = только CPM-бюджет / CPM-показы,
+    CPC = только CPC-бюджет / CPC-клики. Раньше делили ВЕСЬ бюджет бренда:
+    для строки 331 это давало CPM 391 ₽ и CPC 218 ₽ вместо 301,5 и 50."""
+    from app.year_mp_export import _kpi_table
+
+    wb = Workbook()
+    ws = wb.active
+    brands = [{"name": "Бренд", "services": [
+        {"cost": [100] + [0] * 11, "vol": [1000] + [0] * 11, "is_cpm": True},
+        {"cost": [250] + [0] * 11, "vol": [5000] + [0] * 11, "is_cpm": False},
+    ]}]
+    cols = {"model": "H", "net_nodisc": "N", "disc_rub": "P", "net": "Q", "gross": "S",
+            "clicks": "X", "checks": "AC", "revenue": "AF"}
+    year_ref = ("Годовой МП", cols, [("БРЕНД", 13, 15)])
+
+    _kpi_table(ws, 10, brands, year_ref, 0.22)
+
+    assert ws["E11"].value == 1000     # «Объём показов» — только CPM, клики CPC сюда не идут
+    k, l = ws["K11"].value, ws["L11"].value
+    assert 'SUMIF(\'Годовой МП\'!H13:H15,"CPM",\'Годовой МП\'!Q13:Q15)/E11*1000' in k
+    assert 'SUMIF(\'Годовой МП\'!H13:H15,"CPC",\'Годовой МП\'!X13:X15)' in l
+    assert 'SUMIF(\'Годовой МП\'!H13:H15,"CPC",\'Годовой МП\'!Q13:Q15)' in l
+    assert "SUMIF" in ws["K12"].value and "SUMIF" in ws["L12"].value
+
+
+def test_month_metrics_cpm_uses_only_cpm_rows():
+    """Блок показателей месяца: CPM = CPM-бюджет / CPM-показы, а не весь бюджет месяца."""
+    ws = Workbook().active
+    cols = {"model": "H", "imp": "V", "net": "Q", "gross": "S", "checks": "AC", "revenue": "AF"}
+    sheet_metrics(ws, [("БРЕНД", 22, 24)], cols)
+    f = ws.cell(METRICS_FIRST, 8).value
+    assert 'SUMIF(H22:H24,"CPM",V22:V24)' in f
+    assert 'SUMIF(H22:H24,"CPM",Q22:Q24)' in f
+    assert "SUM(V22:V24)" not in f
+
+
+def test_brand_volume_subtotal_is_cpm_only():
+    """Объём в подытоге бренда — только CPM-показы: у CPC в I лежат клики."""
+    ws = Workbook().active
+    ws["H11"], ws["I11"] = "CPM", 1000
+    ws["H12"], ws["I12"] = "CPM", 2000
+    ws["H13"], ws["I13"] = "CPC", 5000
+    ws["N11"], ws["N12"], ws["N13"] = 1, 2, 3
+    cols = {"place": "B", "model": "H", "volume": "I", "net": "N", "gross": "S"}
+    tcol = {"volume": "I", "net": "N", "gross": "S"}
+    year_row_hook(ws, cols, tcol, 10, 14,
+                  [(14, {"_subtotal": "Итого · Бренд за год", "_kind": "brand"})])
+    f = ws["I14"].value
+    # В диапазон входит пустая строка-полоса (H10 пуст) — SUMIF/COUNTIF её игнорируют.
+    assert 'COUNTIF(H10:H13,"CPM")' in f
+    assert 'SUMIF(H10:H13,"CPM",I10:I13)' in f
+    assert ws["N14"].value == "=SUM(N10:N13)"
+
+
+def test_month_total_volume_formula_is_cpm_only():
+    """ИТОГО месяца по объёму: только CPM-показы; клики CPC не прибавляются."""
+    from app.routers.media_plans import cpm_volume_total
+
+    assert cpm_volume_total("H", "I", 21, 24) == (
+        '=IF(COUNTIF(H21:H24,"CPM")>0,SUMIF(H21:H24,"CPM",I21:I24),"")')
+
+
+def test_summary_header_title_merged_from_e_to_o():
+    """Длинный заголовок «Сводный медиаплан · 2027 · ФармВИЛАР» обрезался слева в I:O;
+    шапка тянется от E (после логотипа B:D) до O (C_TOTAL, правый край таблиц), а не P."""
+    from types import SimpleNamespace
+    from app.year_mp_export import _header_band
+
+    wb = Workbook()
+    ws = wb.active
+    _header_band(ws, SimpleNamespace(year=2027), "ФармВИЛАР", "—", 1)
+    merges = {str(m) for m in ws.merged_cells.ranges}
+    assert "E3:O4" in merges and "E5:O5" in merges
+    assert "E3:P4" not in merges and "E5:P5" not in merges
+    assert "B3:D5" in merges
+    assert ws["E3"].value == "Сводный медиаплан · 2027 · ФармВИЛАР"

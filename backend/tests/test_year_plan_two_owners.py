@@ -30,8 +30,10 @@ import pytest
 
 from app.database import SessionLocal
 from app.models import User
-from app.routers.year_plan import LineIn, SaveIn, get_year_plan, save_year_plan
-from app.sales.models import SalesAdvertiser, SalesRep, SalesYearPlanLine
+from app.routers.year_plan import (LineIn, SaveIn, get_year_plan, save_year_plan,
+                                   _scope_reps, _target_lines, committed_sum, mp_parts)
+from app.sales.models import (SalesAddonService, SalesAdvertiser, SalesRep, SalesService,
+                              SalesYearPlan, SalesYearPlanLine)
 
 YEAR = 2098          # заведомо пустой год: чужих строк в выборке быть не может
 MASTER = SimpleNamespace(role=SimpleNamespace(key="admin"), role_id=None, id=None,
@@ -235,3 +237,221 @@ def test_orphan_lines_are_not_handed_to_a_plain_employee(db, stand):
                              id=-999, email="none", name="без профиля")
     assert _ids(db, nobody) == set()
     assert _ids(db, MASTER), "мастер обязан видеть бесхозные строки"
+
+
+# ── несколько расчётов на одного рекламодателя ───────────────────────────────
+def _calc_line(brief, adv, token=None, **kw):
+    """Строка новой группы-расчёта: plan_token разводит два добавления по разным пакетам."""
+    return LineIn(advertiser_id=(adv.id if adv else None), plan_amount=100.0,
+                  months_on=[1] + [0] * 11, brief=brief, plan_token=token, **kw)
+
+
+def test_same_advertiser_added_twice_gives_two_calculations(db, stand):
+    """Два добавления одного рекламодателя — два расчёта, а не один слепок.
+
+    Раньше фронт группировал строки по advertiser_id, а сохранение без plan_id
+    звало find-or-create `_default_plan` — второй расчёт уезжал в первый пакет,
+    вместе с ним перекрывались и комментарии (adv_comment) двух ситуаций.
+    """
+    if stand.adv is None:
+        pytest.skip("нужен рекламодатель в справочнике")
+    base = {"sales_rep_id": stand.seller.user_id}
+    b1 = {**base, "adv_comment": "Ситуация 1", "brand_comment": "Коммент 1"}
+    b2 = {**base, "adv_comment": "Ситуация 2", "brand_comment": "Коммент 2"}
+    out = _save(db, stand.seller_user, [
+        _calc_line(b1, stand.adv, "new-1"),
+        _calc_line(b2, stand.adv, "new-2"),
+    ])
+    db.flush()
+    plans = db.query(SalesYearPlan).filter(SalesYearPlan.year == YEAR).all()
+    assert len(plans) == 2, "два добавления одного рекламодателя слиплись в один расчёт"
+    rows = _rows(db).order_by(SalesYearPlanLine.id).all()
+    assert len(rows) == 2 and len({r.plan_id for r in rows}) == 2
+    assert {r.brief["adv_comment"] for r in rows} == {"Ситуация 1", "Ситуация 2"}
+    assert {r.brief["brand_comment"] for r in rows} == {"Коммент 1", "Коммент 2"}
+    assert len(out.get("plans") or []) == 2, "ответ сохранения не отдал пакеты — фронт снова слепит группы"
+
+
+def test_new_brand_in_existing_calculation_keeps_its_plan(db, stand):
+    """Новый бренд в уже сохранённом расчёте едет в тот же пакет (plan_id из группы)."""
+    if stand.adv is None:
+        pytest.skip("нужен рекламодатель в справочнике")
+    brief = {"sales_rep_id": stand.seller.user_id}
+    _save(db, stand.seller_user, [_calc_line(brief, stand.adv, "new-1")])
+    db.flush()
+    row = _rows(db).one()
+    same = LineIn(id=row.id, plan_id=row.plan_id, advertiser_id=row.advertiser_id,
+                  plan_amount=100.0, months_on=[1] + [0] * 11, brief=brief)
+    new_brand = LineIn(plan_id=row.plan_id, advertiser_id=row.advertiser_id,
+                       plan_amount=100.0, months_on=[1] + [0] * 11, brief=brief)
+    _save(db, stand.seller_user, [same, new_brand])
+    db.flush()
+    assert db.query(SalesYearPlan).filter(SalesYearPlan.year == YEAR).count() == 1
+    rows = _rows(db).all()
+    assert len(rows) == 2 and len({r.plan_id for r in rows}) == 1
+
+
+def test_two_brands_of_one_new_group_share_one_plan(db, stand):
+    """Два бренда одной новой группы (один plan_token) — один расчёт, а не два."""
+    if stand.adv is None:
+        pytest.skip("нужен рекламодатель в справочнике")
+    brief = {"sales_rep_id": stand.seller.user_id}
+    _save(db, stand.seller_user, [
+        _calc_line(brief, stand.adv, "new-1"),
+        _calc_line(brief, stand.adv, "new-1"),
+    ])
+    db.flush()
+    assert db.query(SalesYearPlan).filter(SalesYearPlan.year == YEAR).count() == 1
+    rows = _rows(db).all()
+    assert len(rows) == 2 and len({r.plan_id for r in rows}) == 1
+
+
+def test_empty_saved_line_can_get_its_advertiser(db, stand):
+    """Пустой сохранённый ряд (без рекламодателя) можно заполнить — и пакет догоняет."""
+    if stand.adv is None:
+        pytest.skip("нужен рекламодатель в справочнике")
+    brief = {"sales_rep_id": stand.seller.user_id}
+    _save(db, stand.seller_user, [_calc_line(brief, None, "new-1")])
+    db.flush()
+    row = _rows(db).one()
+    fixed = LineIn(id=row.id, plan_id=row.plan_id, advertiser_id=stand.adv.id,
+                   plan_amount=100.0, months_on=[1] + [0] * 11, brief=brief)
+    _save(db, stand.seller_user, [fixed])
+    db.flush()
+    db.refresh(row)
+    plan = db.get(SalesYearPlan, row.plan_id)
+    assert row.advertiser_id == stand.adv.id
+    assert plan.advertiser_id == stand.adv.id, "пакет остался «Без рекламодателя»"
+    assert plan.title != f"Без рекламодателя · {YEAR}"
+
+
+def test_conveyor_target_by_plan_does_not_touch_another_calculation(db, stand):
+    """Кнопка «Создать сделки» у одного расчёта не захватывает второй расчёт того же рекламодателя."""
+    if stand.adv is None:
+        pytest.skip("нужен рекламодатель в справочнике")
+    brief = {"sales_rep_id": stand.seller.user_id}
+    _save(db, stand.seller_user, [
+        _calc_line(brief, stand.adv, "new-1"),
+        _calc_line(brief, stand.adv, "new-2"),
+    ])
+    db.flush()
+    rows = _rows(db).order_by(SalesYearPlanLine.id).all()
+    assert len(rows) == 2 and rows[0].plan_id != rows[1].plan_id
+    reps, master = _scope_reps(db, stand.seller_user, None)
+    one = _target_lines(db, reps, master, YEAR, None, None, rows[0].plan_id)
+    both = _target_lines(db, reps, master, YEAR, stand.adv.id, None)
+    assert [r.id for r in one] == [rows[0].id]
+    assert {r.id for r in both} == {rows[0].id, rows[1].id}
+
+
+# ── цена единицы и бюджет из единиц (19.12.2026) ────────────────────────────
+def _cpm_service(db, separate=False):
+    q = db.query(SalesService).filter(SalesService.calc_form == "CPM",
+                                      SalesService.separate_price.is_(bool(separate)))
+    q = (q.filter(SalesService.unit_price_app.isnot(None), SalesService.unit_price_web.isnot(None))
+         if separate else q.filter(SalesService.unit_price.isnot(None)))
+    return q.order_by(SalesService.id).first()
+
+
+def test_units_only_compute_budget_for_cpm(db, stand):
+    """Задали только количество показов — сумма месяца считается (units × цена / 1000)."""
+    svc = _cpm_service(db)
+    if stand.adv is None or svc is None:
+        pytest.skip("нужен рекламодатель и CPM-услуга с ценой")
+    brief = {"sales_rep_id": stand.seller.user_id}
+    units = 500000
+    out = _save(db, stand.seller_user, [_calc_line(
+        brief, stand.adv, "new-1",
+        products={"0": [{"ref_id": svc.id, "type": "service", "amount": 0,
+                         "units": units, "inventory": "web"}]})])
+    db.flush()
+    row = _rows(db).one()
+    it = row.products["0"][0]
+    want = round(units * float(svc.unit_price) / 1000, 2)
+    assert it["amount"] == want and want > 0, "бюджет из одних единиц остался нулём"
+    assert float(it["unit_price"]) == float(svc.unit_price), "цена, по которой посчитали, не сохранилась"
+    assert committed_sum(row) == want, "итог месяца/строка не увидели бюджет из единиц"
+    api_it = out["lines"][0]["products"]["0"][0]
+    assert api_it["amount"] == want and float(api_it["unit_price"]) == float(svc.unit_price), \
+        "выдача после сохранения потеряла unit_price/amount"
+
+
+def test_units_only_uses_inventory_price_for_separate_price_service(db, stand):
+    """У услуги с раздельным прайсом: Web → unit_price_web, Моб → unit_price_app."""
+    svc = _cpm_service(db, separate=True)
+    if stand.adv is None or svc is None:
+        pytest.skip("нужен рекламодатель и услуга с раздельным web/app прайсом")
+    brief = {"sales_rep_id": stand.seller.user_id}
+    units = 100000
+    _save(db, stand.seller_user, [_calc_line(
+        brief, stand.adv, "new-1",
+        products={"0": [
+            {"ref_id": svc.id, "type": "service", "amount": 0, "units": units, "inventory": "web"},
+            {"ref_id": svc.id, "type": "service", "amount": 0, "units": units, "inventory": "app"},
+        ]})])
+    db.flush()
+    items = _rows(db).one().products["0"]
+    assert items[0]["amount"] == round(units * float(svc.unit_price_web) / 1000, 2)
+    assert items[1]["amount"] == round(units * float(svc.unit_price_app) / 1000, 2)
+    assert items[0]["amount"] != items[1]["amount"] or svc.unit_price_web == svc.unit_price_app
+
+
+def test_units_only_compute_budget_for_cpc(db, stand):
+    """CPC: единицы — КЛИКИ, цена за клик; 5 000 × 50 = 250 000, а не /1000."""
+    svc = (db.query(SalesService)
+           .filter(SalesService.calc_form == "CPC", SalesService.unit_price.isnot(None))
+           .order_by(SalesService.id).first())
+    if stand.adv is None or svc is None:
+        pytest.skip("нужен рекламодатель и CPC-услуга с ценой")
+    brief = {"sales_rep_id": stand.seller.user_id}
+    units = 5000
+    _save(db, stand.seller_user, [_calc_line(
+        brief, stand.adv, "new-1",
+        products={"0": [{"ref_id": svc.id, "type": "service", "amount": 0,
+                         "units": units, "unit_price": float(svc.unit_price)}]})])
+    db.flush()
+    row = _rows(db).one()
+    it = row.products["0"][0]
+    want = round(units * float(svc.unit_price), 2)
+    assert want == 250000 and it["amount"] == want
+    assert committed_sum(row) == want
+    rows, _extras = mp_parts(row, 0, {svc.id: svc}, {})
+    assert rows[0]["model"] == "CPC"
+    assert rows[0]["volume"] == units and rows[0]["unit_price"] == float(svc.unit_price)
+
+
+def test_edited_unit_price_is_saved_and_used_by_mp_parts(db, stand):
+    """Своя цена единицы: сохраняется в строке и уходит в строки МП/Excel."""
+    svc = _cpm_service(db)
+    if stand.adv is None or svc is None:
+        pytest.skip("нужен рекламодатель и CPM-услуга с ценой")
+    brief = {"sales_rep_id": stand.seller.user_id}
+    own = float(svc.unit_price) + 60
+    units = 1000000
+    _save(db, stand.seller_user, [_calc_line(
+        brief, stand.adv, "new-1",
+        products={"0": [{"ref_id": svc.id, "type": "service", "amount": 0,
+                         "units": units, "unit_price": own, "inventory": "web"}]})])
+    db.flush()
+    row = _rows(db).one()
+    it = row.products["0"][0]
+    assert float(it["unit_price"]) == own
+    assert it["amount"] == round(units * own / 1000, 2)
+    rows, _extras = mp_parts(row, 0, {svc.id: svc}, {})
+    assert len(rows) == 1
+    assert rows[0]["unit_price"] == own, "МП/Excel считают по старой цене справочника"
+    assert rows[0]["volume"] == units
+
+
+def test_bonus_addon_with_zero_amount_is_not_filled_from_units(db, stand):
+    """Доп. услуга «Бонус» (amount=0) — это режим, а из units её бюджет не выдумываем."""
+    addon = db.query(SalesAddonService).order_by(SalesAddonService.id).first()
+    if stand.adv is None or addon is None:
+        pytest.skip("нужен рекламодатель и доп. услуга")
+    brief = {"sales_rep_id": stand.seller.user_id}
+    _save(db, stand.seller_user, [_calc_line(
+        brief, stand.adv, "new-1",
+        products={"0": [{"ref_id": addon.id, "type": "addon", "amount": 0, "units": 7, "mode": "bonus"}]})])
+    db.flush()
+    it = _rows(db).one().products["0"][0]
+    assert it["amount"] == 0, "бонусу приписали бюджет из units"

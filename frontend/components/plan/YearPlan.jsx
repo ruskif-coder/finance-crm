@@ -16,9 +16,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { markDirty, markClean } from '@/lib/unsaved';
 import { PortalPopover, Z } from '../salesTableKit';
 import BrandBrief from './BrandBrief';
+import MonthServicesModal from './MonthServicesModal';
 import { DownloadOverlay } from '../LogoLoader';
 import { overlayClose } from '@/lib/overlay'
 import { detailText } from '@/lib/loadError'
+import { unitCountLabel } from '@/lib/yearPlanServices.mjs'
 
 /* ── токены ─────────────────────────────────────────────────────────── */
 export const T = {
@@ -58,19 +60,6 @@ const stop = e => e && e.stopPropagation && e.stopPropagation();
 // Сумма услуг месяца (Σ amount по продуктам). Есть услуги → месяц считается ОТ них.
 export const svcSum = (b, i) => (b.products[i] || []).reduce((a, it) => a + (+((it && it.amount) || 0) || 0), 0);
 export const hasSvc = (b, i) => (b.products[i] || []).length > 0;
-// Услуги месяца, разложенные по сделкам (разделитель «+ сделка»): [{idx, rows:[{it,j}]}].
-// idx — deal_idx услуги; НЕ переиндексируем при удалении группы (дырки допустимы),
-// иначе у уже созданных сделок разъехался бы жёсткий линк (line+month+idx).
-export const groupsOf = (items) => {
-  const by = new Map();
-  (items || []).forEach((it, j) => {
-    const k = +(it && it.deal_idx) || 0;
-    if (!by.has(k)) by.set(k, []);
-    by.get(k).push({ it, j });
-  });
-  return [...by.entries()].sort((a, c) => a[0] - c[0]).map(([idx, rows]) => ({ idx, rows }));
-};
-const mainCount = (rows) => rows.filter(r => r.it.type !== 'addon').length;
 // Прогнозные поля, без которых МП соберётся кривым (охват/клики/чеки/доход не посчитаются).
 // SOV не требуем — он справочный и на расчёт МП не влияет.
 const FC_REQUIRED = ['freq', 'ctr', 'cr', 'price'];
@@ -139,7 +128,10 @@ const Dot = ({ color, size = 8 }) => (
 // Портальная выпадашка из общего кита — не обрезается overflow'ом таблицы и не уходит
 // под соседние карточки (раньше был локальный position:absolute → клип).
 const Popover = ({ children, minWidth = 200 }) => (
-  <PortalPopover open minWidth={minWidth} maxHeight={260} style={{ boxShadow: T.pop, animation: `m-drop var(--dur-base) ${T.ease} both` }}>{children}</PortalPopover>
+  // flip: у нижней кромки экрана раскрываемся ВВЕРХ. Новая строка добавляется в конец
+  // таблицы, и её выбор рекламодателя без flip открывался ниже вьюпорта — клик выглядел
+  // «непрокликанным», пока не добавишь ещё строку и не сдвинешь старую вверх.
+  <PortalPopover open flip minWidth={minWidth} maxHeight={260} style={{ boxShadow: T.pop, animation: `m-drop var(--dur-base) ${T.ease} both` }}>{children}</PortalPopover>
 );
 
 const Option = ({ active, label, onPick }) => (
@@ -206,12 +198,7 @@ export default function YearPlan({
   const [pwBusy, setPwBusy] = useState(false);
   const [sel, setSel] = useState(null);       // открытый поповер
   const [edit, setEdit] = useState(null);     // редактируемая ячейка суммы `${brandId}_${month}`
-  // Открытая (ещё пустая) группа-сделка в конструкторе месяца: {popKey: deal_idx}.
-  // Группы выводятся из услуг, поэтому пустая новая сделка живёт только тут, пока
-  // в неё не добавили первую услугу.
-  const [pendGrp, setPendGrp] = useState({});
-  const dragRow = useRef(null);               // {popKey, j} — перетаскиваемая строка услуги
-  const [dragOver, setDragOver] = useState(null);   // `${popKey}_${idx}` — подсветка цели
+  const [cellSvc, setCellSvc] = useState(null);   // {gid,bid,m} — открытая модалка «Услуги месяца»
   const [openProg, setOpenProg] = useState(null);
   const [briefFor, setBriefFor] = useState(null);   // {gid,bid} — открытый бриф бренда
   // Поля брифа, наследуемые от соседнего бренда того же рекламодателя (если пусты)
@@ -305,13 +292,26 @@ export default function YearPlan({
   const totals = useMemo(() => {
     const filled = groups.filter(g => g.adv_id);
     const allBrands = groups.flatMap(g => g.brands);
+    // Группа = расчёт (пакет), не рекламодатель: у одного рекламодателя их может быть
+    // несколько. Показываем это явно, чтобы «14» не читалось как «14 разных клиентов».
+    const advCount = new Set(filled.map(g => g.adv_id)).size;
+    const brandCount = filled.reduce((a, g) => a + g.brands.filter(b => b.brand_id).length, 0);
+    const ru = (n, one, few, many) => {
+      const m = Math.abs(n) % 100, k = m % 10;
+      return m > 10 && m < 20 ? many : k === 1 ? one : k >= 2 && k <= 4 ? few : many;
+    };
+    const advLabel = `${advCount} ${ru(advCount, 'рекламодатель', 'рекламодателя', 'рекламодателей')}`;
+    const brandLabel = `${brandCount} ${ru(brandCount, 'бренд', 'бренда', 'брендов')}`;
+    const counter = filled.length === advCount
+      ? `${advLabel} · ${brandLabel}`
+      : `${filled.length} ${ru(filled.length, 'расчёт', 'расчёта', 'расчётов')} · ${advLabel} · ${brandLabel}`;
     const plan = allBrands.reduce((a, b) => a + effPlan(b), 0);
     const fact = allBrands.reduce((a, b) => a + sumMonths(b, factOf), 0);
     const booked = allBrands.reduce((a, b) => a + sumMonths(b, bookedOf), 0);
     return {
       plan, fact, booked,
       pct: plan ? (fact / plan) * 100 : 0,
-      counter: `${filled.length} рекламодателей · ${filled.reduce((a, g) => a + g.brands.filter(b => b.brand_id).length, 0)} брендов`,
+      counter,
     };
   }, [groups]);
 
@@ -344,7 +344,13 @@ export default function YearPlan({
     patchBrand(gid, b.id, { sums });
   };
 
-  const addGroup = () => setGroups(gs => [...gs, { id: ++seq.current, adv: '', adv_id: null, open: true, brands: [blankBrand(++seq.current)] }]);
+  const addGroup = () => {
+    const gid = ++seq.current;
+    const brand = blankBrand(++seq.current);
+    setGroups(gs => [...gs, { id: gid, adv: '', adv_id: null, open: true, brands: [brand] }]);
+    setOptSearch('');
+    setSel('g' + gid);   // сразу открываем выбор рекламодателя: поле поиска и список видны
+  };
   // копия настроек года бренда: те же план/месяцы/суммы/закрепления/продукты, но с пустым
   // (активным) выбором бренда и без привязанных сделок — вставляется сразу под исходным
   const copyBrand = (gid, b) => setGroups(gs => gs.map(g => (g.id !== gid ? g : {
@@ -364,7 +370,10 @@ export default function YearPlan({
     setGroups(gs => gs.map(g => (g.adv_id == null ? g : {
       ...g,
       brands: g.brands.map(b => {
-        const m = matched.find(x => x.advertiser_id === g.adv_id && x.brand_id === b.brand_id);
+        // Сначала по line_id: у одного рекламодателя может быть несколько расчётов с
+        // одинаковым брендом — привязка по паре advertiser+brand раздала бы им одни и те же сделки.
+        const m = (b.line_id && matched.find(x => x.line_id === b.line_id))
+          || matched.find(x => x.advertiser_id === g.adv_id && x.brand_id === b.brand_id);
         return m ? { ...b, deals: m.deals || {} } : { ...b, deals: {} };
       }),
     })));
@@ -404,6 +413,25 @@ export default function YearPlan({
             catalogs={{ ...briefCatalogs, svcName, addonName, services }}
             readOnly={readOnly} isMaster={isMaster} onAddTargeting={onAddTargeting}
             onChange={patch => patchBrand(g.id, b.id, patch.brief ? { brief: patch.brief } : { service_forecast: patch.forecast })} />
+        );
+      })()}
+
+      {cellSvc && (() => {
+        const g = groups.find(x => x.id === cellSvc.gid);
+        const b = g && g.brands.find(x => x.id === cellSvc.bid);
+        if (!g || !b) return null;
+        return (
+          <MonthServicesModal
+            monthLabel={`${MONTHS[cellSvc.m]} ${year}`}
+            advertiserLabel={g.adv}
+            brandLabel={b.brand}
+            items={b.products[cellSvc.m] || []}
+            services={services} addons={addons}
+            svcById={svcById} addonById={addonById} nameOf={nameOf}
+            onChange={next => setMonthProducts(g.id, b.id, cellSvc.m, next)}
+            onClose={() => setCellSvc(null)}
+            canEdit={!readOnly}
+          />
         );
       })()}
 
@@ -670,7 +698,7 @@ export default function YearPlan({
         {/* главная таблица */}
         <Card delay={0.21} pad="20px 24px 14px" gap={4}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <span style={capTitle}>План по рекламодателям</span>
+            <span style={capTitle}>План по расчётам</span>
             <span style={{ display: 'inline-flex', alignItems: 'center', background: T.nested, color: T.accent, borderRadius: 8, padding: '4px 9px', fontSize: 10.5, fontWeight: 700 }}>
               клик по строке — детализация по брендам
             </span>
@@ -684,7 +712,7 @@ export default function YearPlan({
           <div style={{ overflow: 'auto hidden', paddingBottom: 14 }}>
             <div style={{ minWidth: 1180, display: 'flex', flexDirection: 'column' }}>
               <div style={{ display: 'grid', gridTemplateColumns: PLAN_COLS, gap: 6, padding: '0 8px 9px', borderBottom: `1px solid ${T.border}`, ...colHead }}>
-                <span>Рекламодатель / бренд</span>
+                <span>Расчёт / бренд</span>
                 <span style={{ textAlign: 'right' }}>Годовой план, ₽</span>
                 <span />
                 {MONTHS.map(m => <span key={m} style={{ textAlign: 'center' }}>{m}</span>)}
@@ -698,8 +726,10 @@ export default function YearPlan({
               {groups.map(g => {
                 const plan = g.brands.reduce((a, b) => a + effPlan(b), 0);
                 const emptyAdv = !g.adv_id;
-                // Группа считается сохранённой, как только у любой её строки есть line_id.
-                const advLocked = g.brands.some(b => b.line_id);
+                // Рекламодатель сохранённого расчёта не меняется: к нему привязаны услуги,
+                // суммы, бриф и сделки. Исключение — пустой сохранённый ряд без рекламодателя:
+                // заполнить его можно (прежнего рекламодателя, чьи данные могли бы уехать, нет).
+                const advLocked = g.adv_id != null && g.brands.some(b => b.line_id);
                 return (
                   <div key={g.id} style={{ display: 'flex', flexDirection: 'column' }}>
                     {/* строка рекламодателя */}
@@ -712,13 +742,15 @@ export default function YearPlan({
                       <span style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
                         <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 18, height: 18, borderRadius: 6, background: T.accentTint, color: T.accent, fontSize: 8, flex: '0 0 18px' }}>{g.open ? '▲' : '▼'}</span>
                         <span data-pop-root style={{ position: 'relative', minWidth: 0 }}>
-                          {/* Рекламодатель меняется только у НЕсохранённой группы — как и бренд.
+                          {/* Рекламодатель меняется только у НЕсохранённой группы (как и бренд).
                               У сохранённой строки к нему привязаны услуги, суммы, бриф и сделки;
-                              смена назначения делается удалением строки (бэкенд вернёт 400). */}
+                              смена назначения делается удалением строки (бэкенд вернёт 400).
+                              Пустой сохранённый ряд без рекламодателя заполнить можно. */}
                           <span onClick={e => { stop(e); if (!readOnly && !advLocked) toggleSel('g' + g.id); }}
-                            title={advLocked ? 'Рекламодатель сохранённой строки не меняется — удалите строку и заведите у нужного' : undefined}
-                            style={{ display: 'inline-block', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', verticalAlign: 'middle', fontSize: 13, fontWeight: 700, color: emptyAdv ? T.warning : T.t1, cursor: (readOnly || advLocked) ? 'default' : 'pointer', whiteSpace: 'nowrap' }}>
-                            {g.adv || 'выберите рекламодателя'} {!readOnly && !advLocked && <span style={{ color: T.t4, fontSize: 9 }}>▾</span>}
+                            title={advLocked ? 'Рекламодатель сохранённой строки не меняется — удалите строку и заведите у нужного' : (emptyAdv ? 'Выберите рекламодателя — откроется список с поиском' : undefined)}
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 28, padding: '0 10px', maxWidth: 250, boxSizing: 'border-box', borderRadius: 9, border: `1px solid ${(readOnly || advLocked) ? 'transparent' : (emptyAdv ? T.emptyBorder : T.border)}`, background: (readOnly || advLocked) ? 'transparent' : T.card, fontSize: 12.5, fontWeight: 700, color: emptyAdv ? T.warning : T.t1, cursor: (readOnly || advLocked) ? 'default' : 'pointer', whiteSpace: 'nowrap' }}>
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{g.adv || 'выберите рекламодателя'}</span>
+                            {!readOnly && !advLocked && <span style={{ color: T.t4, fontSize: 9, flex: '0 0 auto' }}>▾</span>}
                           </span>
                           {sel === ('g' + g.id) && !advLocked && (
                             <Popover minWidth={260}>
@@ -747,10 +779,9 @@ export default function YearPlan({
                           )}
                         </span>
                         <span style={{ fontFamily: T.mono, fontSize: 9.5, color: T.t4, whiteSpace: 'nowrap' }}>{g.brands.length} бренд.</span>
-                        {/* Свободный комментарий к рекламодателю. Отдельной сущности «группа» в БД
-                            нет (группа = строки одного рекламодателя), поэтому пишем в brief.adv_comment
-                            всех его строк — так он едет обычным сохранением плана без новой колонки.
-                            Читаем первый непустой. */}
+                        {/* Свободный комментарий к расчёту. Группа = пакет SalesYearPlan; пишем
+                            в brief.adv_comment всех его строк — так он едет обычным сохранением
+                            плана без новой колонки. Читаем первый непустой. */}
                         {!readOnly && g.adv_id && (
                           <input value={(g.brands.find(x => (x.brief || {}).adv_comment) || {}).brief?.adv_comment || ''}
                             placeholder="комментарий…" onClick={stop}
@@ -789,15 +820,15 @@ export default function YearPlan({
                             поэтому кнопка живёт в строке рекламодателя, а не на бренде.
                             Доступна и в режиме просмотра — это чтение, а не правка. */}
                         {onExport && g.adv_id && (
-                          <span title={dirty ? 'Сохраните план перед выгрузкой' : `Выгрузить годовой МП «${g.adv}» (${g.brands.length} бренд(ов)) в Excel`}
+                          <span title={dirty ? 'Сохраните план перед выгрузкой' : `Выгрузить годовой МП «${g.adv}» (все бренды рекламодателя) в Excel`}
                             onClick={dirty ? undefined : e => { stop(e); onExport(g.adv_id, g.adv); }}
                             style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 26, borderRadius: 8, cursor: dirty ? 'default' : 'pointer', background: T.card, border: `1px solid ${T.border}`, color: T.t3, opacity: dirty ? 0.5 : 1 }}>
                             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="M7 10l5 5 5-5" /><path d="M12 15V3" /></svg>
                           </span>
                         )}
                         {!readOnly && g.adv_id && (
-                          <span title={dirty ? 'Сохраните план перед созданием сделок' : `Создать сделки по всем брендам «${g.adv}»`}
-                            onClick={dirty ? undefined : e => { stop(e); startConveyor({ advertiser_id: g.adv_id }, `Рекламодатель «${g.adv}»`); }}
+                          <span title={dirty ? 'Сохраните план перед созданием сделок' : `Создать сделки по расчёту «${g.adv}»`}
+                            onClick={dirty ? undefined : e => { stop(e); startConveyor(g.plan_id ? { plan_id: g.plan_id } : { advertiser_id: g.adv_id }, `Расчёт «${g.adv}»`); }}
                             style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 26, borderRadius: 8, cursor: dirty ? 'default' : 'pointer', background: dirty ? T.subtle : T.onBg, border: `1px solid ${dirty ? T.border : T.onBorder}`, color: dirty ? T.t4 : T.factText, opacity: dirty ? 0.5 : 1 }}>
                             <ConveyorIcon />
                           </span>
@@ -820,8 +851,8 @@ export default function YearPlan({
                           </span>
                         )}
                         {!readOnly && (
-                          <IconBtn size={26} title="Удалить рекламодателя из плана"
-                            onClick={() => { stop(); g.adv_id ? askDelete({ kind: 'group', gid: g.id, label: `Рекламодатель «${g.adv}»` }) : removeGroup(g.id); }}>
+                            <IconBtn size={26} title="Удалить расчёт из плана"
+                              onClick={() => { stop(); g.adv_id ? askDelete({ kind: 'group', gid: g.id, label: `Расчёт «${g.adv}»` }) : removeGroup(g.id); }}>
                             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13" /></svg>
                           </IconBtn>
                         )}
@@ -852,13 +883,13 @@ export default function YearPlan({
                               style={{ display: 'grid', gridTemplateColumns: PLAN_COLS, gap: 6, alignItems: 'center', padding: '7px 0', borderTop: `1px solid ${T.nestedRow}`, background: overLocked ? 'var(--danger-tint)' : undefined, borderRadius: overLocked ? 8 : undefined }}>
                               <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, rowGap: 6, minWidth: 0, paddingLeft: 27 }}>
                                 <span data-pop-root style={{ position: 'relative', minWidth: 0, flex: '0 1 auto' }}>
-                                  <span className={readOnly || brandLocked ? undefined : 'yp-field'} title={brandLocked ? 'Бренд зафиксирован. Для нового — кнопка «копировать» в конце строки' : undefined}
-                                    onClick={() => { if (!readOnly && !brandLocked) toggleSel('b' + b.id); }} style={{
+                                  <span className={readOnly || brandLocked ? undefined : 'yp-field'} title={brandLocked ? 'Бренд зафиксирован. Для нового — кнопка «копировать» в конце строки' : (!g.adv_id ? 'Сначала выберите рекламодателя — откроется его список' : undefined)}
+                                    onClick={() => { if (!readOnly && !brandLocked) toggleSel(g.adv_id ? ('b' + b.id) : ('g' + g.id)); }} style={{
                                     display: 'inline-flex', alignItems: 'center', gap: 7, height: 28, padding: '0 10px', maxWidth: 190, boxSizing: 'border-box',
                                     background: brandLocked ? T.subtle : T.card, border: `1px solid ${b.brand_id ? T.border : T.emptyBorder}`, borderRadius: 9,
                                     fontSize: 12, fontWeight: 600, color: b.brand_id ? T.t1 : T.warning, cursor: (readOnly || brandLocked) ? 'default' : 'pointer', whiteSpace: 'nowrap',
                                   }}><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{b.brand || 'выберите бренд'}</span>{!readOnly && !brandLocked && <span style={{ color: T.t4, fontSize: 9, flex: '0 0 auto' }}>▾</span>}</span>
-                                  {sel === ('b' + b.id) && (
+                                  {g.adv_id && sel === ('b' + b.id) && (
                                     <Popover minWidth={220}>
                                       {brandList.length
                                         ? [
@@ -869,7 +900,7 @@ export default function YearPlan({
                                               onPick={() => { patchBrand(g.id, b.id, { brand: x.name, brand_id: x.id }); setSel(null); }} />
                                           )),
                                         ]
-                                        : <Option active={false} label="— выберите рекламодателя" onPick={() => setSel(null)} />}
+                                        : <Option active={false} label="— у рекламодателя нет брендов" onPick={() => setSel(null)} />}
                                     </Popover>
                                   )}
                                 </span>
@@ -1059,152 +1090,27 @@ export default function YearPlan({
                                           }}
                                           style={{ position: 'absolute', top: 3, left: 3, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 15, height: 15, borderRadius: 4, background: locked ? T.accent : 'rgba(255,255,255,.4)', color: locked ? 'var(--bg-card)' : 'var(--income)' }}><Lock locked={locked} /></span>
                                       )}
-                                      {/* счётчик услуг — справа от суммы (сверху), открывает редактор */}
+                                      {/* счётчик услуг — справа от суммы (сверху), открывает модалку */}
                                       {on && !readOnly && (
                                         <span data-pop-root style={{ position: 'absolute', top: 3, right: 3 }}>
-                                          <span title="Услуги месяца (сумма = Σ услуг)" onClick={e => { stop(e); toggleSel(popKey); }}
+                                          <span title="Услуги месяца — открыть редактор (цена, количество, сумма)" onClick={e => { stop(e); setCellSvc({ gid: g.id, bid: b.id, m: i }); setSel(null) }}
                                             style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: 15, height: 15, padding: '0 3px', borderRadius: 4, background: items.length ? 'rgba(255,255,255,.8)' : 'rgba(255,255,255,.4)', color: items.length ? T.factText : 'var(--income)', fontFamily: T.mono, fontSize: 8.5, fontWeight: 700 }}>
                                             {items.length || '+'}
                                           </span>
-                                          {sel === popKey && (
-                                            <Popover minWidth={300}>
-                                              <span style={{ ...colHead, padding: '4px 10px 6px' }}>{MONTHS[i]} · услуги{items.length ? ` · Σ ${num(svcSum(b, i))} ₽` : ''}</span>
-                                              {(() => {
-                                                const grps = groupsOf(items);
-                                                const pend = pendGrp[popKey];
-                                                // куда падают новые услуги: открытая пустая сделка, иначе последняя
-                                                const lastIdx = grps.length ? grps[grps.length - 1].idx : 0;
-                                                const target = pend != null ? pend : lastIdx;
-                                                const shown = pend != null && !grps.some(x => x.idx === pend)
-                                                  ? [...grps, { idx: pend, rows: [] }] : grps;
-                                                const multi = shown.length > 1;
-                                                // перенос услуги в другую сделку (drag за ⠿)
-                                                const moveTo = (j, toIdx) => setMonthProducts(g.id, b.id, i,
-                                                  items.map((x, k) => (k === j ? { ...x, deal_idx: toIdx } : x)));
-                                                return shown.map((gr, gi) => (
-                                                  <div key={gr.idx}
-                                                    onDragOver={e => { e.preventDefault(); setDragOver(`${popKey}_${gr.idx}`); }}
-                                                    onDragLeave={() => setDragOver(null)}
-                                                    onDrop={e => {
-                                                      e.preventDefault(); setDragOver(null);
-                                                      const d = dragRow.current;
-                                                      if (d && d.popKey === popKey) moveTo(d.j, gr.idx);
-                                                      dragRow.current = null;
-                                                    }}
-                                                    style={{
-                                                      borderTop: gi ? `1px dashed ${T.accentBorder}` : 'none',
-                                                      background: dragOver === `${popKey}_${gr.idx}` ? T.accentTint : 'transparent',
-                                                      paddingBottom: 2,
-                                                    }}>
-                                                    {(multi || gr.rows.length === 0) && (
-                                                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 8px 2px' }}>
-                                                        <span style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: '.04em', textTransform: 'uppercase', color: gr.idx === target ? T.accent : T.t4 }}>
-                                                          Сделка {gi + 1}{gr.rows.length ? ` · ${kk(gr.rows.reduce((a, r) => a + (+r.it.amount || 0), 0))}` : ' · пусто'}
-                                                        </span>
-                                                        <span style={{ flex: 1 }} />
-                                                        <span title="Удалить эту сделку из месяца (услуги будут убраны)"
-                                                          onClick={e => {
-                                                            stop(e);
-                                                            setPendGrp(p => { const n = { ...p }; if (n[popKey] === gr.idx) delete n[popKey]; return n; });
-                                                            if (gr.rows.length) setMonthProducts(g.id, b.id, i, items.filter(x => (+(x.deal_idx) || 0) !== gr.idx));
-                                                          }}
-                                                          style={{ cursor: 'pointer', color: T.danger, fontSize: 14, lineHeight: 1, padding: '0 2px' }}>×</span>
-                                                      </div>
-                                                    )}
-                                                    {mainCount(gr.rows) > 1 && (
-                                                      <div style={{ margin: '0 8px 3px', padding: '3px 7px', borderRadius: 6, background: 'var(--warning-bg)', border: `1px solid ${T.warning}`, color: T.warning, fontSize: 9.5, fontWeight: 700, lineHeight: 1.3 }}>
-                                                        Сделка будет создана по 1 услуге из списка. Разделите кнопкой «+ сделка».
-                                                      </div>
-                                                    )}
-                                                    {gr.rows.length === 0 && (
-                                                      <div style={{ padding: '2px 10px 6px', fontSize: 10, color: T.t4 }}>Выберите услуги ниже — попадут сюда</div>
-                                                    )}
-                                                    {gr.rows.map(({ it, j: idx }) => (
-                                                <div key={idx} draggable={multi} onDragStart={() => { dragRow.current = { popKey, j: idx }; }}
-                                                  onDragEnd={() => { dragRow.current = null; setDragOver(null); }}
-                                                  style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '3px 8px' }}>
-                                                  {multi && <span title="Перетащить в другую сделку" style={{ cursor: 'grab', color: T.t4, fontSize: 11, userSelect: 'none', flex: '0 0 auto' }}>⠿</span>}
-                                                  <span title={nameOf(it)} style={{ flex: '1 1 auto', minWidth: 0, fontSize: 11, fontWeight: 600, color: it.type === 'addon' ? T.addon : T.t1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{nameOf(it)}</span>
-                                                  {it.type === 'service' && svcById[it.ref_id] && svcById[it.ref_id].separate_price && (
-                                                    <span style={{ display: 'inline-flex', flex: '0 0 auto', border: `1px solid ${T.border}`, borderRadius: 6, overflow: 'hidden' }}>
-                                                      {[['web', 'Web'], ['app', 'Моб']].map(([inv, lbl]) => {
-                                                        const act = (it.inventory || 'web') === inv;
-                                                        return (
-                                                          <span key={inv} title={`Прайс: ${lbl}`} onClick={e => { stop(e); setMonthProducts(g.id, b.id, i, items.map((x, j) => (j === idx ? { ...x, inventory: inv } : x))); }}
-                                                            style={{ padding: '3px 6px', fontSize: 9, fontWeight: 700, cursor: 'pointer', background: act ? T.accent : 'transparent', color: act ? 'var(--bg-card)' : T.t3 }}>{lbl}</span>
-                                                        );
-                                                      })}
-                                                    </span>
-                                                  )}
-                                                  {it.type === 'addon' && (
-                                                    <span style={{ display: 'inline-flex', flex: '0 0 auto', border: `1px solid ${T.addonBorder}`, borderRadius: 6, overflow: 'hidden' }}>
-                                                      {[['full', '100%', 1], ['half', '50%', 0.5], ['bonus', 'Бонус', 0], ['fix', '₽', null]].map(([m, lbl, rate]) => {
-                                                        const act = (it.mode || 'full') === m;
-                                                        const base = (addonById[it.ref_id] && addonById[it.ref_id].unit_price) || 0;
-                                                        return (
-                                                          <span key={m} title={m === 'fix' ? 'Фикс в рублях — впишите сумму в поле ₽' : `Режим цены: ${lbl}`} onClick={e => { stop(e); setMonthProducts(g.id, b.id, i, items.map((x, j) => (j === idx ? { ...x, mode: m, amount: rate == null ? (x.amount || 0) : Math.round(base * rate) } : x))); }}
-                                                            style={{ padding: '3px 6px', fontSize: 9, fontWeight: 700, cursor: 'pointer', background: act ? T.addon : 'transparent', color: act ? 'var(--bg-card)' : T.t3 }}>{lbl}</span>
-                                                        );
-                                                      })}
-                                                    </span>
-                                                  )}
-                                                  <input value={it.amount || ''} placeholder="₽" onClick={stop}
-                                                    onChange={e => setMonthProducts(g.id, b.id, i, items.map((x, j) => (j === idx ? { ...x, amount: parseN(e.target.value), ...(x.type === 'addon' ? { mode: 'fix' } : {}) } : x)))}
-                                                    style={{ width: 64, boxSizing: 'border-box', height: 22, padding: '0 5px', border: `1px solid ${T.border}`, borderRadius: 6, fontFamily: T.mono, fontSize: 10.5, fontWeight: 700, textAlign: 'right', outline: 'none' }} />
-                                                  <input value={it.units || ''} placeholder="ед" onClick={stop}
-                                                    onChange={e => setMonthProducts(g.id, b.id, i, items.map((x, j) => (j === idx ? { ...x, units: parseN(e.target.value) } : x)))}
-                                                    style={{ width: 48, boxSizing: 'border-box', height: 22, padding: '0 5px', border: `1px solid ${T.border}`, borderRadius: 6, fontFamily: T.mono, fontSize: 10.5, fontWeight: 600, textAlign: 'right', outline: 'none' }} />
-                                                  <span title="Убрать" onClick={() => setMonthProducts(g.id, b.id, i, items.filter((_, j) => j !== idx))}
-                                                    style={{ cursor: 'pointer', color: T.danger, fontSize: 15, lineHeight: 1, padding: '0 2px' }}>×</span>
-                                                </div>
-                                                    ))}
-                                                  </div>
-                                                ));
-                                              })()}
-                                              {(() => {
-                                                const grps = groupsOf(items);
-                                                const pend = pendGrp[popKey];
-                                                const lastIdx = grps.length ? grps[grps.length - 1].idx : 0;
-                                                const target = pend != null ? pend : lastIdx;
-                                                const freeIdx = Math.max(lastIdx, pend != null ? pend : 0) + 1;
-                                                const canAdd = items.length > 0 && pend == null;   // пустую сделку не плодим
-                                                const add = (obj) => {
-                                                  setMonthProducts(g.id, b.id, i, [...items, { ...obj, deal_idx: target }]);
-                                                  setPendGrp(p => { const n = { ...p }; delete n[popKey]; return n; });
-                                                };
-                                                return (<>
-                                                  <div style={{ padding: '5px 8px 2px' }}>
-                                                    <span title={canAdd ? 'Следующие выбранные услуги пойдут в новую сделку' : (pend != null ? 'Сначала добавьте услугу в открытую сделку' : 'Сначала добавьте услугу')}
-                                                      onClick={canAdd ? e => { stop(e); setPendGrp(p => ({ ...p, [popKey]: freeIdx })); } : undefined}
-                                                      style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 24, padding: '0 10px', borderRadius: 8, border: `1px dashed ${canAdd ? T.accent : T.border}`, color: canAdd ? T.accent : T.t4, background: canAdd ? T.accentTint : 'transparent', fontSize: 10.5, fontWeight: 800, cursor: canAdd ? 'pointer' : 'default' }}>
-                                                      + сделка
-                                                    </span>
-                                                  </div>
-                                                  <span style={{ ...colHead, padding: '6px 10px 2px' }}>+ размещение{grps.length > 1 || pend != null ? ` → в сделку ${(pend != null && !grps.some(x => x.idx === pend) ? grps.length : grps.findIndex(x => x.idx === target)) + 1}` : ''}</span>
-                                                  {services.map(pr => (
-                                                    <Option key={'s' + pr.id} active={false} label={pr.name}
-                                                      onPick={() => add({ ref_id: pr.id, type: 'service', amount: 0, units: 0, ...(pr.separate_price ? { inventory: 'web' } : {}) })} />
-                                                  ))}
-                                                  {addons.length > 0 && <span style={{ ...colHead, padding: '6px 10px 2px', color: T.addon }}>+ доп услуга</span>}
-                                                  {addons.map(ad => (
-                                                    <Option key={'a' + ad.id} active={false} label={ad.name}
-                                                      onPick={() => add({ ref_id: ad.id, type: 'addon', amount: ad.unit_price || 0, units: 0, mode: 'full' })} />
-                                                  ))}
-                                                </>);
-                                              })()}
-                                            </Popover>
-                                          )}
                                         </span>
                                       )}
                                       {/* пины услуг — ВНУТРИ ячейки, под суммой; сумма первой */}
                                       {on && items.length > 0 && (
                                         <span style={{ display: 'flex', flexDirection: 'column', gap: 1, width: '100%', marginTop: 1 }}>
-                                          {items.map((it, idx) => (
-                                            <span key={idx} title={`${nameOf(it)} · ${num(it.amount || 0)} ₽${it.units ? ' · ' + num(it.units) + ' ед' : ''}`}
-                                              style={{ padding: '1px 4px', borderRadius: 4, background: it.type === 'addon' ? T.addonTint : T.accentTint, color: it.type === 'addon' ? T.addon : T.accent, fontSize: 8, fontWeight: 700, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                              {kk(it.amount || 0)} · {nameOf(it)}
-                                            </span>
-                                          ))}
+                                          {items.map((it, idx) => {
+                                            const cf = it.type === 'addon' ? '' : ((svcById[it.ref_id] || {}).calc_form || '');
+                                            return (
+                                              <span key={idx} title={`${nameOf(it)} · ${num(it.amount || 0)} ₽${it.units ? ` · ${num(it.units)} ${unitCountLabel(cf)}` : ''}`}
+                                                style={{ padding: '1px 4px', borderRadius: 4, background: it.type === 'addon' ? T.addonTint : T.accentTint, color: it.type === 'addon' ? T.addon : T.accent, fontSize: 8, fontWeight: 700, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                {kk(it.amount || 0)} · {nameOf(it)}
+                                              </span>
+                                            );
+                                          })}
                                         </span>
                                       )}
                                     </span>
@@ -1282,11 +1188,11 @@ export default function YearPlan({
               </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Dot color={T.booked} />бронь</span>
             </span>
-            <span style={meta}>по рекламодателям · факт из закрытых сделок</span>
+            <span style={meta}>по расчётам · факт из закрытых сделок</span>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: PROG_COLS, gap: 12, padding: '0 4px 8px', borderBottom: `1px solid ${T.border}`, ...colHead }}>
-            <span>Рекламодатель / бренд</span><span style={{ textAlign: 'right' }}>План</span>
+            <span>Расчёт / бренд</span><span style={{ textAlign: 'right' }}>План</span>
             <span style={{ textAlign: 'right' }}>Факт</span><span>Выполнение</span>
             <span style={{ textAlign: 'right' }}>Бронь</span><span style={{ textAlign: 'right' }}>Δ</span>
           </div>

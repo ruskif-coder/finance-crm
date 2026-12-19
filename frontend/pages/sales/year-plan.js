@@ -12,54 +12,12 @@ import { hasUnsaved } from '@/lib/unsaved'
 import { nowTime, todayMsk } from '@/lib/dates'
 import { detailText } from '@/lib/loadError'
 import { useDialogs } from '@/components/dialogs'
+import { linesToGroups, groupsToLines } from '@/lib/yearPlanGroups.mjs'
 const NotOnMobile = dynamic(() => import('@/components/mobile/NotOnMobile'), { ssr: false, loading: () => <div style={{ padding: 24 }} /> })
 
 // Годовой план продаж: план по рекламодателям/брендам × 12 месяцев, персональный по сейлзам.
 // Мастер (year_plan:edit scope=all / admin) выбирает чей план смотреть + режим «Показать все».
 const CUR_YEAR = Number(todayMsk().slice(0, 4))
-
-const linesToGroups = (lines, advertisers) => {
-  const advById = Object.fromEntries(advertisers.map(a => [a.id, a]))
-  const brandName = {}
-  advertisers.forEach(a => (a.brands || []).forEach(b => { brandName[b.id] = b.name }))
-  const groups = []
-  const byAdv = new Map()
-  let gid = 1, bid = 1
-  const mkBrand = (l) => ({
-    id: bid++, line_id: l.id || null, plan_id: l.plan_id || null,
-    brand: l.brand_id ? (brandName[l.brand_id] || '') : '', brand_id: l.brand_id || null,
-    plan: l.plan_amount || 0,
-    on: (l.months_on || []).slice(0, 12).concat(Array(12).fill(0)).slice(0, 12),
-    sums: l.sums || {}, locks: l.locks || {}, products: l.products || {}, deals: l.deals || {},
-    brief: l.brief || {}, service_forecast: l.service_forecast || {},
-  })
-  for (const l of lines) {
-    if (l.advertiser_id == null) { groups.push({ id: gid++, adv: '', adv_id: null, open: true, brands: [mkBrand(l)] }); continue }
-    let g = byAdv.get(l.advertiser_id)
-    if (!g) {
-      const a = advById[l.advertiser_id]
-      g = { id: gid++, adv: a ? a.name : `#${l.advertiser_id}`, adv_id: l.advertiser_id, open: true, brands: [] }
-      byAdv.set(l.advertiser_id, g); groups.push(g)
-    }
-    g.brands.push(mkBrand(l))
-  }
-  return groups
-}
-
-const groupsToLines = (groups) => {
-  const lines = []
-  groups.forEach((g, gi) => g.brands.forEach((b, bi) => {
-    lines.push({
-      id: b.line_id || undefined, plan_id: b.plan_id || null,
-      advertiser_id: g.adv_id || null, brand_id: b.brand_id || null, plan_amount: b.plan || 0,
-      months_on: b.on.map(v => (v ? 1 : 0)),
-      sums: b.sums || {}, locks: b.locks || {}, products: b.products || {}, deals: b.deals || {},
-      brief: b.brief || {}, service_forecast: b.service_forecast || {},
-      sort_order: gi * 100 + bi,
-    })
-  }))
-  return lines
-}
 
 export default function YearPlanPage() {
   const { alert } = useDialogs()
@@ -142,7 +100,7 @@ export default function YearPlanPage() {
       setAdvertisers(advs)
       setServices(r.data.catalog?.services || [])
       setAddons(r.data.catalog?.addons || [])
-      setGroups(linesToGroups(r.data.lines || [], advs))
+      setGroups(linesToGroups(r.data.lines || [], advs, r.data.plans || []))
       setMe(r.data.me || { is_master: false, rep_id: null, own_rep_id: null })
       setYearVat(r.data.vat_rate ?? null)
       setReps(r.data.reps || [])
@@ -210,7 +168,7 @@ export default function YearPlanPage() {
       // при непустом плане отклоняет.
       const r = await api.post('/sales/year-plan', { year, rep_id: scopeRepId, lines, confirm_empty: lines.length === 0 }, auth())
       if (sentFor !== reqNo.current) return
-      setGroups(linesToGroups(r.data.lines || [], advertisers))
+      setGroups(linesToGroups(r.data.lines || [], advertisers, r.data.plans || []))
       setSavedAt(nowTime())
       api.get('/sales/year-plan/years', auth()).then(r2 => setYears(r2.data.years || [])).catch(() => {})
     } catch (e) {

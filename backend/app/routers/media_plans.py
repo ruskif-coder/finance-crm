@@ -2068,6 +2068,16 @@ def subtotal_formulas(cols, tcol, ranges):
     return out
 
 
+def cpm_volume_total(model_col, volume_col, first, last):
+    """Формула «Объём размещения» в строке ИТОГО — только CPM-показы.
+    У CPC в объёме клики, у Фикса/Пакета — штуки; складывать их с показами нельзя.
+    Если CPM-строк нет, пусто (а не ложный ноль). Строки-полосы/подытоги модель не
+    заполняют — SUMIF/COUNTIF их игнорируют."""
+    return (f'=IF(COUNTIF({model_col}{first}:{model_col}{last},"CPM")>0,'
+            f'SUMIF({model_col}{first}:{model_col}{last},"CPM",'
+            f'{volume_col}{first}:{volume_col}{last}),"")')
+
+
 def render_mp_sheet(ws, full, rows=None, extras=None, row_hook=None):
     """Заполнить ОДИН лист-шаблон МП данными плана.
 
@@ -2108,6 +2118,14 @@ def render_mp_sheet(ws, full, rows=None, extras=None, row_hook=None):
                     for f, col in tcol.items()}
         else:
             tctx = {f"t.{f}": f"=SUM({rcol.get(f, col)}{first}:{rcol.get(f, col)}{last})" for f, col in tcol.items()}
+        # «Объём размещения» в ИТОГО — только CPM-показы: у CPC в объёме КЛИКИ,
+        # у Фикса/Пакета — штуки; складывать их с показами нельзя. Для «Годового МП»
+        # SUMIF по колонке модели сам отбирает CPM-строки (полосы/подытоги модель не
+        # заполняют), поэтому итог не двоится и не смешивает единицы. Если CPM-строк
+        # нет — пусто, а не ложный ноль.
+        if "volume" in tcol and rcol.get("volume") and rcol.get("model"):
+            vc, mc = rcol["volume"], rcol["model"]
+            tctx["t.volume"] = cpm_volume_total(mc, vc, first, last)
         for c in range(1, ws.max_column + 1):
             _sub_cell(ws.cell(tot_row, c), tctx)
         t_map = {"net": f'{rcol.get("net", "Q")}{tot_row}', "gross": f'{rcol.get("gross", "S")}{tot_row}'}

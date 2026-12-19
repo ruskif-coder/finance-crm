@@ -38,6 +38,7 @@ QUARTERS = ["I кв", "II кв", "III кв", "IV кв"]
 # RUB — крупные итоги с рублём, PCT — доля бренда.
 MONEY = "#\\ ##0"
 INT = "#\\ ##0"
+VOL = "#\\ ##0.##"      # объём не-CPM (клики CPC, штуки): до сотых, не режем формой
 ACC = '_-* #,##0_-;\\-* #,##0_-;_-* "-"??_-;_-@_-'
 RUB = '_-* #,##0\\ "₽"_-;\\-* #,##0\\ "₽"_-;_-* "-"??\\ "₽"_-;_-@_-'
 PCT = "#,#00%"
@@ -328,7 +329,7 @@ def _caption(ws, r, c1, c2, text, rule_to=None):
 #
 # (ключ, колонка, заголовок, формат). Ширина колонки «Флайты» — две клетки.
 KPI_HEAD = [("brand", 2, "Бренд", "@"), ("flights", 3, "Флайты", "@"),
-            ("imp", 5, "Объём показов", ACC), ("nodisc", 6, "Стоимость до НДС", ACC),
+            ("imp", 5, "Объём показов (CPM)", ACC), ("nodisc", 6, "Стоимость до НДС", ACC),
             ("disc_pct", 7, "Скидка, %", PCT), ("disc_rub", 8, "Скидка, руб", ACC),
             ("net", 9, "Итоговая цена до НДС", ACC), ("gross", 10, "Итоговая цена с НДС", ACC),
             ("cpm", 11, "CPM", MONEY), ("cpc", 12, "CPC", MONEY), ("cpo", 13, "CPO", MONEY),
@@ -354,6 +355,7 @@ def _kpi_table(ws, r, brands, year_ref, vat_rate):
         return taken[idx]
 
     cur = {"i": None, "name": None}
+    model_col = cols.get("model")
 
     def s(field, name):
         """SUM по строкам бренда на листе закупки. Нет листа или колонки — None."""
@@ -361,6 +363,15 @@ def _kpi_table(ws, r, brands, year_ref, vat_rate):
         if not (sheet and col and rng):
             return None
         return f"SUM('{sheet}'!{col}{rng[0]}:{col}{rng[1]})"
+
+    def sif(field, model, name):
+        """SUMIF по МОДЕЛИ строки: CPM — только по CPM-строкам, CPC — только по CPC.
+        Без колонки модели (старые/урезанные вызовы) — None, вызывающий берёт старую формулу."""
+        col, rng = cols.get(field), take(cur["i"], name)
+        if not (sheet and col and rng and model_col):
+            return None
+        return (f"SUMIF('{sheet}'!{model_col}{rng[0]}:{model_col}{rng[1]},\"{model}\","
+                f"'{sheet}'!{col}{rng[0]}:{col}{rng[1]})")
 
     hdr = _f(10, True, WHITE)
     nt = Border(left=_dash, right=_dash, bottom=_dash)
@@ -381,6 +392,8 @@ def _kpi_table(ws, r, brands, year_ref, vat_rate):
         nodisc, disc, net = s("net_nodisc", name), s("disc_rub", name), s("net", name)
         gross, clicks = s("gross", name), s("clicks", name)
         checks, revenue = s("checks", name), s("revenue", name)
+        cpm_net, cpc_net, cpc_clicks = (sif("net", "CPM", name), sif("net", "CPC", name),
+                                        sif("clicks", "CPC", name))
         vals = {
             "brand": name,
             "flights": flight_label(active),
@@ -395,8 +408,13 @@ def _kpi_table(ws, r, brands, year_ref, vat_rate):
             # CPM/CPC/CPO — от цены БЕЗ НДС (решение владельца): построчно на листе
             # «Годовой МП» они считаются так же, и две цифры под одним именем в одной
             # книге расходиться не должны.
-            "cpm": f'=IF(E{r}>0,I{r}/E{r}*1000,"")',
-            "cpc": f'=IF({clicks}>0,I{r}/{clicks},"")' if clicks else None,
+            # CPM/CPC — по строкам СВОЕЙ модели: у бренда с CPM+CPC общий бюджет
+            # дал бы «CPM» с чужими кликами и «CPC» с чужими показами. E — объём
+            # показов (только CPM), cpc_clicks — клики только CPC-строк.
+            "cpm": (f'=IF(E{r}>0,{cpm_net or 0}/E{r}*1000,"")' if model_col
+                    else f'=IF(E{r}>0,I{r}/E{r}*1000,"")'),
+            "cpc": (f'=IF({cpc_clicks or 0}>0,{cpc_net or 0}/{cpc_clicks or 0},"")' if model_col
+                    else (f'=IF({clicks}>0,I{r}/{clicks},"")' if clicks else None)),
             "cpo": f'=IF({checks}>0,I{r}/{checks},"")' if checks else None,
             "revenue": f"={revenue}" if revenue else None,
             # ROI считается от стоимости С НДС — столько денег реально уходит клиенту.
@@ -422,7 +440,19 @@ def _kpi_table(ws, r, brands, year_ref, vat_rate):
         parts = [p for p in parts if p]
         return "+".join(parts) if parts else None
 
+    def all_rows_sif(field, model):
+        parts = []
+        for bi, b in enumerate(brands):
+            cur["i"] = bi
+            p = sif(field, model, b["name"])
+            if p:
+                parts.append(p)
+        return "+".join(parts) if parts else None
+
     clicks_all, checks_all = all_rows("clicks"), all_rows("checks")
+    cpm_net_all = all_rows_sif("net", "CPM") if model_col else None
+    cpc_net_all = all_rows_sif("net", "CPC") if model_col else None
+    cpc_clicks_all = all_rows_sif("clicks", "CPC") if model_col else None
     totals = {
         "brand": "ИТОГО", "flights": f"{len({m for b in brands for sv in b['services'] for m in range(12) if sv['cost'][m]})} мес.",
         "imp": col_sum(5), "nodisc": col_sum(6), "disc_rub": col_sum(8),
@@ -430,8 +460,11 @@ def _kpi_table(ws, r, brands, year_ref, vat_rate):
         "net": col_sum(9), "gross": col_sum(10), "revenue": col_sum(14),
         # Удельные показатели в итоге считаются ВЗВЕШЕННО, а не суммой по брендам:
         # сумма трёх CPO дала бы «2700 ₽ за заказ» — правдоподобную чепуху.
-        "cpm": f'=IF(E{r}>0,I{r}/E{r}*1000,"")',
-        "cpc": f'=IF({clicks_all}>0,I{r}/({clicks_all}),"")' if clicks_all else None,
+        "cpm": (f'=IF(E{r}>0,{cpm_net_all or 0}/E{r}*1000,"")' if model_col
+                else f'=IF(E{r}>0,I{r}/E{r}*1000,"")'),
+        "cpc": ((f'=IF({cpc_clicks_all or 0}>0,{cpc_net_all or 0}/({cpc_clicks_all or 0}),"")'
+                 if cpc_clicks_all else None) if model_col
+                else (f'=IF({clicks_all}>0,I{r}/({clicks_all}),"")' if clicks_all else None)),
         "cpo": f'=IF({checks_all}>0,I{r}/({checks_all}),"")' if checks_all else None,
         "roi": f'=IF(J{r}>0,(N{r}-J{r})/J{r},"")',
     }
@@ -502,10 +535,15 @@ def _header_band(ws, plan, adv, agency, n_brands):
     from app.routers.media_plans import _insert_logo
     ws.merge_cells(start_row=3, end_row=5, start_column=C_NAME, end_column=C_NAME + 2)
     _insert_logo(ws, f"{get_column_letter(C_NAME)}3")
-    ws.merge_cells(start_row=3, end_row=4, start_column=9, end_column=C_TOTAL)
-    _put(ws, 3, 9, f"Сводный медиаплан · {plan.year} · {adv}",
+    # Заголовок и подпись — от E до O (было I:O): длинное «Сводный медиаплан · год ·
+    # рекламодатель» не влезало в 7 колонок и обрезалось слева у правого выравнивания
+    # (владелец 19.12.2026, «ФармВИЛАР»). Логотип занимает B:D, поэтому E — первый
+    # свободный столбец; правый край — O (C_TOTAL, как у таблиц). P — узкий отступ:
+    # туда заголовок не залезает (владелец: «уехало дальше чем надо на 1 колонку»).
+    ws.merge_cells(start_row=3, end_row=4, start_column=5, end_column=C_TOTAL)
+    _put(ws, 3, 5, f"Сводный медиаплан · {plan.year} · {adv}",
          font=_f(28, True, NAVY_700), fill=GREY_BG, align=RIGHT, border=None)
-    _span(ws, 5, 9, C_TOTAL,
+    _span(ws, 5, 5, C_TOTAL,
           f"SIMB-AD · {agency} · брендов: {n_brands} · суммы в таблицах до НДС",
           font=_f(10, color="3D3D3D"), fill=GREY_BG, align=RIGHT, border=None)
 
@@ -514,7 +552,7 @@ def _matrix(ws, top, brands):
     """Матрица «бренд/услуга × 12 месяцев». Возвращает строку ИТОГО ПОРТФЕЛЬ."""
     _span(ws, top, C_NAME, C_TOTAL,
           "БАЗОВЫЕ УСЛУГИ ПО МЕСЯЦАМ (в строке услуги — стоимость до НДС, "
-          "ниже — объём; «—» месяц вне флайта)",
+          "ниже — объём; «—» месяц вне флайта; объём в подытогах — показы CPM)",
           font=_f(10, True, NAVY_700), fill=GREY_BG, align=LEFT, border=UNDERLINE)
     ws.row_dimensions[top].height = 15
 
@@ -557,10 +595,11 @@ def _matrix(ws, top, brands):
                      font=_f(10), align=RIGHT if on else CTR, fmt=MONEY if on else None,
                      fill=WHITE if on else GREY_BG)
                 _put(ws, r + 1, C_JAN + i, s["vol"][i] if on else None,
-                     font=_f(8, color=TEXT_MUTED), align=RIGHT, fmt=INT,
+                     font=_f(8, color=TEXT_MUTED), align=RIGHT, fmt=INT if s["is_cpm"] else VOL,
                      fill=WHITE if on else GREY_BG)
             _sum_row_cell(ws, r, fill=WHITE, bold=True, fmt=ACC)
-            _sum_row_cell(ws, r + 1, fill=WHITE, font=_f(8, color=TEXT_MUTED), fmt=ACC)
+            _sum_row_cell(ws, r + 1, fill=WHITE, font=_f(8, color=TEXT_MUTED),
+                          fmt=ACC if s["is_cpm"] else VOL)
             cost_rows.append(r)
             r += 2
         # подытог бренда — самая тёмная строка блока
@@ -822,10 +861,20 @@ def sheet_metrics(ws, groups, cols):
         col = cols.get(field)
         return f"SUM({col}{a}:{col}{b})" if col else "0"
 
+    model_col = cols.get("model")
+
+    def rngif(field, model, a, b):
+        """SUMIF по модели: CPM месяца — только по CPM-строкам (у CPC объём — клики)."""
+        col = cols.get(field)
+        if not (col and model_col):
+            return rng(field, a, b)
+        return f'SUMIF({model_col}{a}:{model_col}{b},"{model}",{col}{a}:{col}{b})'
+
     for i, (name, a, b) in enumerate(groups):
         R = METRICS_FIRST + i
         ws.row_dimensions[R].height = METRICS_ROW_H
         gross, rev = f"C{R}", f"D{R}"
+        cpm_imp, cpm_net = rngif("imp", "CPM", a, b), rngif("net", "CPM", a, b)
         vals = [band_caps(name),
                 f"={rng('gross', a, b)}",
                 f"={rng('revenue', a, b)}",
@@ -834,7 +883,7 @@ def sheet_metrics(ws, groups, cols):
                 # таблица давали бы по одному бренду два разных числа.
                 f'=IF({gross}>0,({rev}-{gross})/{gross},"")',
                 f'=IF({rng("checks", a, b)}>0,{rng("net", a, b)}/{rng("checks", a, b)},"")',
-                f'=IF({rng("imp", a, b)}>0,{rng("net", a, b)}/{rng("imp", a, b)}*1000,"")']
+                f'=IF({cpm_imp}>0,{cpm_net}/{cpm_imp}*1000,"")']
         for j, ((_f, _l, fmt), v) in enumerate(zip(METRICS_COLS, vals)):
             c = 2 + j + (1 if j >= 3 else 0)
             cell = ws.cell(R, c)
@@ -954,7 +1003,16 @@ def year_row_hook(ws, cols, tcol, first, last, specials):
                 pending_months = []
                 brand_rows.append(R)
             if ranges:
-                for col, f in subtotal_formulas(cols, tcol, ranges).items():
+                formulas = subtotal_formulas(cols, tcol, ranges)
+                # Объём бренда — только CPM-показы (у CPC в I лежат клики): SUMIF по
+                # колонке модели в фактических строках блока. Иначе подытог складывал
+                # 1 000 000 показов + 5 000 кликов в одно «2 790 714».
+                vc, mc, vt = cols.get("volume"), cols.get("model"), tcol.get("volume")
+                if vc and mc and vt and own:
+                    chk = ",".join(f'COUNTIF({mc}{a}:{mc}{b},"CPM")>0' for a, b in own)
+                    sums = "+".join(f'SUMIF({mc}{a}:{mc}{b},"CPM",{vc}{a}:{vc}{b})' for a, b in own)
+                    formulas[vt] = f'=IF(OR({chk}),{sums},"")'
+                for col, f in formulas.items():
                     ws[f"{col}{R}"] = f
             # Подпись — в самую левую колонку, которая НЕ суммируется: иначе она
             # затрёт только что проставленную формулу, и подытог молча станет текстом.
